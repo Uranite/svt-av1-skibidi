@@ -27,6 +27,9 @@
 #include "enc_settings.h"
 #include "entropy_coding.h"
 #include "film_grain_seeds.h"
+#if CONFIG_ENABLE_GPL_MVUTENSILS
+#include "mc_denoise_chain.h"
+#endif
 
 #include "svt_log.h"
 #include "utility.h"
@@ -978,12 +981,13 @@ EbErrorType svt_av1_verify_settings(SequenceControlSet* scs) {
             SVT_ERROR("The mc-denoise signal can only have a value of 0 or 1\n");
             return_error = EB_ErrorBadParameter;
         }
-        if (config->mc_denoise_tr < 1 || config->mc_denoise_tr > 3) {
-            SVT_ERROR("The mc-denoise temporal radius is only supported for values in [1,3]\n");
+        if (config->mc_denoise_tr < 1 || config->mc_denoise_tr > MCD_MAX_TR) {
+            SVT_ERROR("The mc-denoise temporal radius is only supported for values in [1,%d]\n", MCD_MAX_TR);
             return_error = EB_ErrorBadParameter;
         }
-        if (config->mc_denoise_blksize != 8 && config->mc_denoise_blksize != 16 && config->mc_denoise_blksize != 32) {
-            SVT_ERROR("The mc-denoise block size is only supported for values of 8, 16 or 32\n");
+        if (config->mc_denoise_blksize != 4 && config->mc_denoise_blksize != 8 && config->mc_denoise_blksize != 16 &&
+            config->mc_denoise_blksize != 32 && config->mc_denoise_blksize != 64 && config->mc_denoise_blksize != 128) {
+            SVT_ERROR("The mc-denoise block size is only supported for values of 4, 8, 16, 32, 64 or 128\n");
             return_error = EB_ErrorBadParameter;
         }
         if (config->mc_denoise_prefilter != 0 && config->mc_denoise_prefilter != 1) {
@@ -1008,6 +1012,15 @@ EbErrorType svt_av1_verify_settings(SequenceControlSet* scs) {
         if (config->mc_denoise_limit > 255) {
             SVT_ERROR("The mc-denoise pixel delta limit is only supported for values in [0,255]\n");
             return_error = EB_ErrorBadParameter;
+        }
+        {
+            McdPipelineConfig pipe;
+            char              errbuf[256];
+            errbuf[0] = '\0';
+            if (svt_mcd_pipeline_resolve(config, &pipe, errbuf, sizeof(errbuf)) != EB_ErrorNone) {
+                SVT_ERROR("Invalid mc-denoise configuration: %s\n", errbuf[0] ? errbuf : "bad parameter");
+                return_error = EB_ErrorBadParameter;
+            }
         }
         if (config->enc_mode > 6) {
             SVT_WARN(
@@ -1341,15 +1354,18 @@ EbErrorType svt_av1_set_default_params(EbSvtAv1EncConfiguration* config_ptr) {
     config_ptr->enable_photon_noise_chroma  = 0;
 
     // Motion-compensated temporal denoising
-    config_ptr->mc_denoise           = 0;
-    config_ptr->mc_denoise_tr        = 1;
-    config_ptr->mc_denoise_thsad     = 100;
-    config_ptr->mc_denoise_blksize   = 16;
-    config_ptr->mc_denoise_prefilter = 1;
-    config_ptr->mc_denoise_sigma     = 50;
-    config_ptr->mc_denoise_thscd1    = 400;
-    config_ptr->mc_denoise_thscd2    = 51;
-    config_ptr->mc_denoise_limit     = 0;
+    config_ptr->mc_denoise            = 0;
+    config_ptr->mc_denoise_tr         = 1;
+    config_ptr->mc_denoise_thsad      = 100;
+    config_ptr->mc_denoise_blksize    = 16;
+    config_ptr->mc_denoise_prefilter  = 1;
+    config_ptr->mc_denoise_sigma      = 50;
+    config_ptr->mc_denoise_thscd1     = 400;
+    config_ptr->mc_denoise_thscd2     = 51;
+    config_ptr->mc_denoise_limit      = 0;
+    config_ptr->mc_denoise_chain      = NULL;
+    config_ptr->mc_denoise_preset     = 0;
+    config_ptr->mc_denoise_comp_sharp = 0.0f;
 
     // CPU Flags
     config_ptr->use_cpu_flags = EB_CPU_FLAGS_ALL;
@@ -1768,6 +1784,12 @@ void svt_av1_print_lib_params(SequenceControlSet* scs) {
                      config->mc_denoise_thscd1,
                      config->mc_denoise_thscd2,
                      config->mc_denoise_limit);
+            if (config->mc_denoise_preset || config->mc_denoise_comp_sharp > 0.0f || config->mc_denoise_chain) {
+                SVT_INFO("SVT [config]: mc denoise preset / comp-sharp / chain \t\t\t: %u / %.2f / %s\n",
+                         config->mc_denoise_preset,
+                         config->mc_denoise_comp_sharp,
+                         config->mc_denoise_chain ? config->mc_denoise_chain : "(none)");
+            }
         }
         SVT_INFO("SVT [config]: sharpness / luminance-based QP bias \t\t\t\t: %d / %d\n",
                  config->sharpness,
@@ -2842,6 +2864,41 @@ EB_API EbErrorType svt_av1_enc_parse_parameter(EbSvtAv1EncConfiguration* config_
         free(config_struct->fgs_seeds);
         config_struct->fgs_seeds      = seeds;
         config_struct->fgs_seed_count = count;
+        return EB_ErrorNone;
+    }
+
+    if (!strcmp(name, "mc-denoise-chain")) {
+        size_t len = strlen(value) + 1;
+        char*  dup = (char*)malloc(len);
+        if (!dup) {
+            return EB_ErrorInsufficientResources;
+        }
+        memcpy(dup, value, len);
+        free(config_struct->mc_denoise_chain);
+        config_struct->mc_denoise_chain = dup;
+        return EB_ErrorNone;
+    }
+
+    if (!strcmp(name, "mc-denoise-preset")) {
+#if CONFIG_ENABLE_GPL_MVUTENSILS
+        uint32_t preset = 0;
+        if (!svt_mcd_parse_preset(value, &preset)) {
+            return EB_ErrorBadParameter;
+        }
+        config_struct->mc_denoise_preset = preset;
+        return EB_ErrorNone;
+#else
+        (void)value;
+        return EB_ErrorBadParameter;
+#endif
+    }
+
+    if (!strcmp(name, "mc-denoise-comp-sharp")) {
+        double sharp = 0.0;
+        if (str_to_double(value, &sharp, NULL) != EB_ErrorNone || !(sharp >= 0.0 && sharp <= 1.0)) {
+            return EB_ErrorBadParameter;
+        }
+        config_struct->mc_denoise_comp_sharp = (float)sharp;
         return EB_ErrorNone;
     }
 

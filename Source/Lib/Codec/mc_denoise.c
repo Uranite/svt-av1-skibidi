@@ -221,8 +221,9 @@ typedef struct McdPopped {
 #define MCD_ME_POOL_MAX 16
 
 typedef struct SvtMcdState {
-    EbHandle  mutex;
-    McdConfig cfg;
+    EbHandle          mutex;
+    McdPipelineConfig pipe;
+    McdConfig         cfg;
     uint32_t  ring_len; /* 2*tr + 1                            */
     McdSlot*  ring;
     McdHold   hold[SVT_MCD_MAX_RELEASED]; /* sorted by picture_number           */
@@ -474,7 +475,7 @@ static void mcd_pix_pool_put(SvtMcdState* s, uint32_t p, void* buf, size_t bytes
 static void mcd_bufs_maybe_recycle_pix(SvtMcdState* s, McdBufs* b) {
     const McdFrame* fr = &b->frame;
     svt_block_on_mutex(b->build_mutex);
-    const int dead = b->denoised && fr->prefiltered && fr->pyr_valid && fr->pel_valid && fr->me_pel_valid;
+    const int dead = b->denoised && fr->pre_done && fr->prefiltered && fr->pyr_valid && fr->pel_valid && fr->me_pel_valid;
     if (dead) {
         for (uint32_t p = 0; p < 3; ++p) {
             mcd_pix_pool_put(s, p, b->pix_buf[p], b->pix_bytes[p]);
@@ -531,6 +532,7 @@ static int mcd_bufs_copy_pixels(SvtMcdState* s, McdBufs* b, const EbPictureBuffe
     b->frame.x_ss        = g.x_ss;
     b->frame.y_ss        = g.y_ss;
     b->frame.bitdepth    = g.bitdepth;
+    b->frame.pre_done    = false;
     b->frame.prefiltered = false;
     b->frame.pyr_valid   = false;
     b->frame.pel_valid   = false;
@@ -618,80 +620,184 @@ static void mcd_write_back(McdBufs* b, EbPictureBufferDesc* pic) {
 /* (or after having held it on the same thread), so there is           */
 /* deliberately no unlocked fast path in these builders.               */
 
-/* Build the padded search planes (dfttest prefilter + luma-mask merge when
- * enabled, edge-replicated copies of the originals otherwise) and the search
+static void mcd_copy_plane_core(const McdPlane* src, McdPlane* dst) {
+    const size_t   esz = src->highbd ? sizeof(uint16_t) : sizeof(uint8_t);
+    const uint8_t* sp  = (const uint8_t*)src->data;
+    uint8_t*       dp  = (uint8_t*)dst->data;
+    for (uint32_t y = 0; y < src->h; ++y) {
+        memcpy(dp + (size_t)y * dst->stride * esz, sp + (size_t)y * src->stride * esz, (size_t)src->w * esz);
+    }
+}
+
+/* Execute a single spatial filter spec from src_planes[] into dst_planes[].
+ * src_planes and dst_planes must not alias. */
+static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSpec* spec, const McdPlane* src_planes,
+                                  McdPlane* dst_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss,
+                                  uint32_t bitdepth) {
+    if (spec->kind == MCD_FILT_DFTTEST) {
+        const McdDftCfg* dcfg     = &spec->u.dft;
+        McdDftCtx*       temp_ctx = NULL;
+        const McdDftCtx* use_ctx  = s->dft_ctx;
+        if (!use_ctx || dcfg->legacy_sigma_pct != s->cfg.sigma_pct) {
+            uint32_t pct = dcfg->legacy_sigma_pct ? dcfg->legacy_sigma_pct
+                                                  : (uint32_t)(dcfg->sigma * 10.0f + 0.5f);
+            if (pct == 0) {
+                pct = 1;
+            }
+            if (svt_mcd_dfttest_ctx_create(pct, &temp_ctx) != MCD_SUCCESS) {
+                return MCD_ERR_NOMEM;
+            }
+            use_ctx = temp_ctx;
+        }
+        int rc = MCD_SUCCESS;
+        for (uint32_t p = 0; p < n_planes; ++p) {
+            if (dcfg->plane_mask & (1u << p)) {
+                rc = svt_mcd_dfttest_plane_with_ctx(use_ctx, &src_planes[p], &dst_planes[p], bitdepth);
+                if (rc != MCD_SUCCESS) {
+                    break;
+                }
+            } else {
+                mcd_copy_plane_core(&src_planes[p], &dst_planes[p]);
+            }
+        }
+        svt_mcd_dfttest_ctx_destroy(&temp_ctx);
+        if (rc == MCD_SUCCESS && dcfg->mask) {
+            rc = svt_mcd_prefilter_mask_merge(src_planes, dst_planes, dst_planes, n_planes, x_ss, y_ss, bitdepth);
+        }
+        return rc;
+    }
+    /* CAS and TBilateral are wired in subsequent commits; pass through cleanly
+     * here so pipeline/preset plumbing stays buildable and testable. */
+    for (uint32_t p = 0; p < n_planes; ++p) {
+        mcd_copy_plane_core(&src_planes[p], &dst_planes[p]);
+    }
+    return MCD_SUCCESS;
+}
+
+/* Apply a spatial filter branch (0..MCD_MAX_BRANCH_FILTERS) from src_planes[]
+ * into dst_planes[] (dst_planes may alias src_planes). */
+static int mcd_run_spatial_branch(const SvtMcdState* s, const McdFilterBranch* branch, const McdPlane* src_planes,
+                                  McdPlane* dst_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss,
+                                  uint32_t bitdepth) {
+    if (branch->count == 0) {
+        if (src_planes != dst_planes) {
+            for (uint32_t p = 0; p < n_planes; ++p) {
+                mcd_copy_plane_core(&src_planes[p], &dst_planes[p]);
+            }
+        }
+        return MCD_SUCCESS;
+    }
+
+    void*    tmp_base[2][3] = {{0}};
+    McdPlane tmp_pl[2][3];
+    int      rc = MCD_SUCCESS;
+
+    /* Allocate one or two compact scratch sets when chaining or running in-place */
+    const bool     in_place  = (src_planes == dst_planes);
+    const uint32_t need_tmps = (branch->count > 1 || in_place) ? (branch->count > 1 ? 2u : 1u) : 0u;
+    for (uint32_t t = 0; t < need_tmps; ++t) {
+        for (uint32_t p = 0; p < n_planes; ++p) {
+            const size_t esz   = src_planes[p].highbd ? sizeof(uint16_t) : sizeof(uint8_t);
+            const size_t bytes = (size_t)src_planes[p].w * src_planes[p].h * esz;
+            EB_MALLOC_NO_CHECK(tmp_base[t][p], bytes);
+            if (!tmp_base[t][p]) {
+                rc = MCD_ERR_NOMEM;
+                goto cleanup;
+            }
+            tmp_pl[t][p].w      = src_planes[p].w;
+            tmp_pl[t][p].h      = src_planes[p].h;
+            tmp_pl[t][p].stride = src_planes[p].w;
+            tmp_pl[t][p].highbd = src_planes[p].highbd;
+            tmp_pl[t][p].data   = tmp_base[t][p];
+        }
+    }
+
+    const McdPlane* cur_in = src_planes;
+    for (uint32_t i = 0; i < branch->count; ++i) {
+        const bool is_last = (i + 1 == branch->count);
+        McdPlane*  cur_out = (is_last && !in_place) ? dst_planes : tmp_pl[i & 1u];
+        rc                 = mcd_run_spatial_filter(s, &branch->filters[i], cur_in, cur_out, n_planes, x_ss, y_ss, bitdepth);
+        if (rc != MCD_SUCCESS) {
+            goto cleanup;
+        }
+        cur_in = cur_out;
+    }
+    if (in_place) {
+        for (uint32_t p = 0; p < n_planes; ++p) {
+            mcd_copy_plane_core(&cur_in[p], &dst_planes[p]);
+        }
+    }
+
+cleanup:
+    for (uint32_t t = 0; t < 2; ++t) {
+        for (uint32_t p = 0; p < 3; ++p) {
+            EB_FREE(tmp_base[t][p]);
+        }
+    }
+    return rc;
+}
+
+/* Apply the optional pre= spatial branch in place on b->frame.planes.
+ * Caller MUST hold b->build_mutex. */
+static int mcd_bufs_build_pre_locked(const SvtMcdState* s, McdBufs* b) {
+    McdFrame* fr = &b->frame;
+    if (fr->pre_done) {
+        return MCD_SUCCESS;
+    }
+    int rc = MCD_SUCCESS;
+    if (s->pipe.pre.count > 0) {
+        rc = mcd_run_spatial_branch(s, &s->pipe.pre, fr->planes, fr->planes, fr->num_planes, fr->x_ss, fr->y_ss,
+                                    fr->bitdepth);
+    }
+    if (rc == MCD_SUCCESS) {
+        fr->pre_done = true;
+    }
+    return rc;
+}
+
+static int mcd_bufs_build_pre(const SvtMcdState* s, McdBufs* b) {
+    svt_block_on_mutex(b->build_mutex);
+    int rc = mcd_bufs_build_pre_locked(s, b);
+    svt_release_mutex(b->build_mutex);
+    return rc;
+}
+
+/* Build the padded search planes (search= spatial branch when configured,
+ * edge-replicated copies of pre-processed planes otherwise) and the search
  * pyramid over them. */
 static int mcd_bufs_build_search(SvtMcdState* s, McdBufs* b) {
     McdFrame* fr = &b->frame;
     int       rc = MCD_SUCCESS;
 
     svt_block_on_mutex(b->build_mutex);
+    rc = mcd_bufs_build_pre_locked(s, b);
+    if (rc != MCD_SUCCESS) {
+        goto unlock;
+    }
     if (fr->prefiltered && fr->pyr_valid) {
         goto unlock;
     }
     if (!fr->prefiltered) {
         /* a previous failed attempt may have left partially built buffers */
         mcd_bufs_free_caches(b);
-        if (s->cfg.prefilter) {
-            /* dfttest pass into a first padded buffer set */
-            for (uint32_t p = 0; p < fr->num_planes; ++p) {
-                rc = mcd_alloc_padded_plane(fr->planes[p].w,
-                                            fr->planes[p].h,
-                                            fr->planes[p].highbd,
-                                            &fr->fplanes[p],
-                                            &b->dft_buf[p],
-                                            MCD_PAD_SEARCH);
-                if (rc) {
-                    goto unlock;
-                }
-                rc = svt_mcd_dfttest_plane_with_ctx(s->dft_ctx, &fr->planes[p], &fr->fplanes[p], fr->bitdepth);
-                if (rc) {
-                    goto unlock;
-                }
-                /* NOTE: no margin replication here. The luma-mask merge below
-                 * reads only the visible core of the dfttest output, and the
-                 * dft_buf set is scratch: margins are replicated once, after
-                 * the merge. */
-            }
-            /* luma-masked merge IN PLACE over the dfttest output: the merge
-             * reads filt(x,y)/src(x,y) strictly before writing out(x,y) at
-             * the same coordinate, so out == filt is per-pixel read-before-
-             * write safe; the original planes are never touched. */
-            rc = svt_mcd_prefilter_mask_merge(
-                fr->planes, fr->fplanes, fr->fplanes, fr->num_planes, fr->x_ss, fr->y_ss, fr->bitdepth);
+        for (uint32_t p = 0; p < fr->num_planes; ++p) {
+            rc = mcd_alloc_padded_plane(fr->planes[p].w,
+                                        fr->planes[p].h,
+                                        fr->planes[p].highbd,
+                                        &fr->fplanes[p],
+                                        &b->fplane_buf[p],
+                                        MCD_PAD_SEARCH);
             if (rc) {
                 goto unlock;
             }
-            for (uint32_t p = 0; p < fr->num_planes; ++p) {
-                /* the padded set becomes the search planes (ownership moves
-                 * from dft_buf to fplane_buf) */
-                b->fplane_buf[p] = b->dft_buf[p];
-                b->dft_buf[p]    = NULL;
-                mcd_replicate_margins(&fr->fplanes[p], MCD_PAD_SEARCH);
-            }
-        } else {
-            /* search over edge-replicated copies of the original pixels */
-            for (uint32_t p = 0; p < fr->num_planes; ++p) {
-                rc = mcd_alloc_padded_plane(fr->planes[p].w,
-                                            fr->planes[p].h,
-                                            fr->planes[p].highbd,
-                                            &fr->fplanes[p],
-                                            &b->fplane_buf[p],
-                                            MCD_PAD_SEARCH);
-                if (rc) {
-                    goto unlock;
-                }
-                const McdPlane* src     = &fr->planes[p];
-                const size_t    esz     = src->highbd ? sizeof(uint16_t) : sizeof(uint8_t);
-                uint8_t*        dst     = (uint8_t*)fr->fplanes[p].data;
-                const uint8_t*  s_bytes = (const uint8_t*)src->data;
-                for (uint32_t y = 0; y < src->h; ++y) {
-                    memcpy(dst + (size_t)y * fr->fplanes[p].stride * esz,
-                           s_bytes + (size_t)y * src->stride * esz,
-                           (size_t)src->w * esz);
-                }
-                mcd_replicate_margins(&fr->fplanes[p], MCD_PAD_SEARCH);
-            }
+        }
+        rc = mcd_run_spatial_branch(s, &s->pipe.search, fr->planes, fr->fplanes, fr->num_planes, fr->x_ss, fr->y_ss,
+                                    fr->bitdepth);
+        if (rc) {
+            goto unlock;
+        }
+        for (uint32_t p = 0; p < fr->num_planes; ++p) {
+            mcd_replicate_margins(&fr->fplanes[p], MCD_PAD_SEARCH);
         }
         fr->prefiltered = true;
     }
@@ -709,21 +815,56 @@ unlock:
     return rc;
 }
 
-/* Half-pel phase planes over the ORIGINAL pixels, used by degrain to
- * compensate reference blocks. */
+/* Half-pel phase planes over the (optionally comp=-filtered) pixels, used by
+ * degrain to compensate reference blocks. */
 static int mcd_bufs_build_pel(SvtMcdState* s, McdBufs* b) {
-    (void)s;
     int rc = MCD_SUCCESS;
     svt_block_on_mutex(b->build_mutex);
+    rc = mcd_bufs_build_pre_locked(s, b);
+    if (rc != MCD_SUCCESS) {
+        svt_release_mutex(b->build_mutex);
+        return rc;
+    }
     if (!b->frame.pel_valid) {
-        /* 32 (ME's candidate clamp) + blk/2 covers every degrain fetch for
-         * motion up to ~tens of pixels; the fetch clamps internally, so
-         * larger vectors stay in bounds (the content of the phase planes
-         * does not depend on the margin width, so normal-motion fetches are
-         * bit-identical to the previous 64-sample margin). */
-        const uint32_t pad = 32u + (s->cfg.blksize >> 1);
-        rc                 = svt_mcd_pelset_create(
-            b->frame.planes, b->frame.num_planes, b->frame.bitdepth, pad, (McdPelSet**)&b->frame.pel);
+        const uint32_t  pad          = 32u + (s->cfg.blksize >> 1);
+        const McdPlane* pel_src      = b->frame.planes;
+        void*           comp_buf[3]  = {0};
+        McdPlane        comp_pl[3];
+
+        if (s->pipe.comp.count > 0) {
+            for (uint32_t p = 0; p < b->frame.num_planes; ++p) {
+                const size_t esz   = b->frame.planes[p].highbd ? sizeof(uint16_t) : sizeof(uint8_t);
+                const size_t bytes = (size_t)b->frame.planes[p].w * b->frame.planes[p].h * esz;
+                EB_MALLOC_NO_CHECK(comp_buf[p], bytes);
+                if (!comp_buf[p]) {
+                    rc = MCD_ERR_NOMEM;
+                    break;
+                }
+                comp_pl[p]      = b->frame.planes[p];
+                comp_pl[p].stride = b->frame.planes[p].w;
+                comp_pl[p].data = comp_buf[p];
+            }
+            if (rc == MCD_SUCCESS) {
+                rc = mcd_run_spatial_branch(s,
+                                            &s->pipe.comp,
+                                            b->frame.planes,
+                                            comp_pl,
+                                            b->frame.num_planes,
+                                            b->frame.x_ss,
+                                            b->frame.y_ss,
+                                            b->frame.bitdepth);
+            }
+            if (rc == MCD_SUCCESS) {
+                pel_src = comp_pl;
+            }
+        }
+        if (rc == MCD_SUCCESS) {
+            rc = svt_mcd_pelset_create(
+                pel_src, b->frame.num_planes, b->frame.bitdepth, pad, (McdPelSet**)&b->frame.pel);
+        }
+        for (uint32_t p = 0; p < 3; ++p) {
+            EB_FREE(comp_buf[p]);
+        }
         if (rc == MCD_SUCCESS) {
             b->frame.pel_valid = true;
         }
@@ -838,7 +979,10 @@ static THREAD_FUNC_RETURN mcd_build_thread(void* arg) {
 
         /* the heavy part, outside the state mutex; failures leave the
          * cache flags false and are retried by the lazy path at use */
-        int rc = mcd_bufs_build_search(s, b);
+        int rc = mcd_bufs_build_pre(s, b);
+        if (rc == MCD_SUCCESS) {
+            rc = mcd_bufs_build_search(s, b);
+        }
         if (rc == MCD_SUCCESS) {
             rc = mcd_bufs_build_pel(s, b);
         }
@@ -898,7 +1042,10 @@ static void mcd_build_stop(SvtMcdState* s) {
 static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
     McdBufs*  center = pop->center;
     McdFrame* fr     = &center->frame;
-    int       rc     = mcd_bufs_build_search(s, center);
+    int       rc     = mcd_bufs_build_pre(s, center);
+    if (rc == MCD_SUCCESS) {
+        rc = mcd_bufs_build_search(s, center);
+    }
     if (rc) {
         return rc;
     }
@@ -934,8 +1081,15 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
         svt_release_mutex(s->mutex);
         McdMeResult* res = NULL;
         rc               = svt_mcd_me_analyze_s(fr, &neigh->frame, pop->neigh_delta[i], &s->cfg, pop->me_scratch, &res);
-        if (rc == MCD_SUCCESS) {
-            rc = svt_mcd_me_recalculate_s(fr, &neigh->frame, &s->cfg, pop->me_scratch, res);
+        for (uint32_t r = 0; rc == MCD_SUCCESS && r < s->pipe.num_recalc; ++r) {
+            McdConfig rcfg = s->cfg;
+            rcfg.satd      = s->pipe.recalc[r].satd;
+            if (s->pipe.recalc[r].thsad > 0) {
+                rcfg.thsad = (uint32_t)(s->pipe.recalc[r].thsad * 2);
+            }
+            if (res->blk_w >= 8) {
+                rc = svt_mcd_me_recalculate_s(fr, &neigh->frame, &rcfg, pop->me_scratch, res);
+            }
         }
         if (rc == MCD_ERR_PARAM) {
             /* geometry mismatch (e.g. dynamic resolution change): skip
@@ -1003,17 +1157,29 @@ EbErrorType svt_mcd_state_create(void** state_ptr, const EbSvtAv1EncConfiguratio
     EB_MALLOC(s, sizeof(*s));
     memset(s, 0, sizeof(*s));
 
-    s->cfg.tr         = (uint8_t)(cfg->mc_denoise_tr ? cfg->mc_denoise_tr : 1);
-    s->cfg.thsad      = cfg->mc_denoise_thsad;
-    s->cfg.blksize    = cfg->mc_denoise_blksize;
-    s->cfg.prefilter  = cfg->mc_denoise_prefilter != 0;
-    s->cfg.sigma_pct  = cfg->mc_denoise_sigma ? cfg->mc_denoise_sigma : 100;
-    s->cfg.thscd1     = cfg->mc_denoise_thscd1;
-    s->cfg.thscd2_pct = cfg->mc_denoise_thscd2;
-    s->cfg.limit      = cfg->mc_denoise_limit;
-    /* SATD (Hadamard) luma cost at the finest ME level, as in the
-     * vsdenoise MVToolsPreset.HQ_SAD port target; not exposed as a knob */
-    s->cfg.satd = true;
+    {
+        char        errbuf[256] = {0};
+        EbErrorType prc         = svt_mcd_pipeline_resolve(cfg, &s->pipe, errbuf, sizeof(errbuf));
+        if (prc != EB_ErrorNone) {
+            SVT_ERROR("mc-denoise pipeline error: %s\n", errbuf[0] ? errbuf : "invalid configuration");
+            EB_FREE(s);
+            return prc;
+        }
+    }
+
+    s->cfg.tr         = s->pipe.degrain.tr;
+    s->cfg.thsad      = (uint32_t)s->pipe.degrain.thsad[0];
+    s->cfg.blksize    = (uint32_t)s->pipe.analyse.blksize;
+    s->cfg.prefilter  = s->pipe.search.count > 0;
+    s->cfg.sigma_pct  = cfg->mc_denoise_sigma ? cfg->mc_denoise_sigma : 50u;
+    if (s->pipe.search.count > 0 && s->pipe.search.filters[0].kind == MCD_FILT_DFTTEST &&
+        s->pipe.search.filters[0].u.dft.legacy_sigma_pct > 0) {
+        s->cfg.sigma_pct = s->pipe.search.filters[0].u.dft.legacy_sigma_pct;
+    }
+    s->cfg.thscd1     = (uint32_t)s->pipe.degrain.thscd1;
+    s->cfg.thscd2_pct = (uint32_t)(s->pipe.degrain.thscd2 + 0.5f);
+    s->cfg.limit      = s->pipe.degrain.has_limit[0] ? (uint32_t)(s->pipe.degrain.limit[0] + 0.5f) : 0u;
+    s->cfg.satd       = s->pipe.analyse.satd;
 
     s->ring_len = 2u * s->cfg.tr + 1u;
     EB_MALLOC_NO_CHECK(s->ring, sizeof(McdSlot) * s->ring_len);

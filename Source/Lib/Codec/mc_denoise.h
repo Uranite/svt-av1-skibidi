@@ -53,12 +53,12 @@
 #include <stdbool.h>
 
 #include "EbSvtAv1.h"
+#include "mc_denoise_chain.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define MCD_MAX_TR 3
 #define MCD_MAX_PLANES 3
 
 #define MCD_PI 3.14159265358979323846
@@ -105,7 +105,8 @@ typedef struct McdFrame {
     uint32_t x_ss, y_ss; /* chroma subsampling shifts (0 or 1)                 */
     uint32_t bitdepth; /* 8, 10 or 12                                        */
     /* module caches (owned by mc_denoise.c glue) */
-    McdPlane fplanes[3]; /* prefiltered planes (prefilter==1)                  */
+    bool     pre_done; /* pre= spatial branch applied to planes[]            */
+    McdPlane fplanes[3]; /* prefiltered planes (search= branch)                */
     bool     prefiltered;
     void*    pyr; /* McdPyramid* over fplanes, for ME                   */
     bool     pyr_valid;

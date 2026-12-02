@@ -1,0 +1,152 @@
+/*
+ * Copyright (c) 2026, Simulp
+ *
+ * This source code is subject to the terms of the BSD 3-Clause Clear License
+ * and the Alliance for Open Media Patent License 1.0. If the BSD 3-Clause Clear
+ * License was not distributed with this source code in the LICENSE file, you
+ * can obtain it at https://www.aomedia.org/license. If the Alliance for Open
+ * Media Patent License 1.0 was not distributed with this source code in the
+ * PATENTS file, you can obtain it at
+ * https://www.aomedia.org/license/patent-license.
+ */
+#include <cstring>
+
+#include "gtest/gtest.h"
+#include "mc_denoise_chain.h"
+
+namespace {
+
+TEST(McDenoiseChainTest, ParsesTargetTbilateralCasRecalcPipeline) {
+    const char* chain =
+        "pre=tbilateral(diameter=3,sdev=1.0,idev=50.0,cs=3.0,restype=2);"
+        "comp=cas(sharpness=0.2);"
+        "super(hpad=16,vpad=16,rfilter=2);"
+        "analyse(blksize=32,overlap=16,search=3,searchparam=3,truemotion=1);"
+        "recalc(blksize=16,overlap=8,search=3,searchparam=3,dct=10);"
+        "degrain(tr=3,thsad=350,thscd1=400)";
+
+    McdPipelineConfig pipe;
+    svt_mcd_pipeline_set_defaults(&pipe);
+    char err[256] = {0};
+    ASSERT_EQ(svt_mcd_chain_parse(chain, &pipe, err, sizeof(err)), EB_ErrorNone) << err;
+
+    ASSERT_EQ(pipe.pre.count, 1u);
+    EXPECT_EQ(pipe.pre.filters[0].kind, MCD_FILT_TBILATERAL);
+    EXPECT_EQ(pipe.pre.filters[0].u.tbil.diameter[0], 3);
+    EXPECT_FLOAT_EQ(pipe.pre.filters[0].u.tbil.sdev[0], 1.0f);
+    EXPECT_FLOAT_EQ(pipe.pre.filters[0].u.tbil.idev[0], 50.0f);
+    EXPECT_FLOAT_EQ(pipe.pre.filters[0].u.tbil.cs[0], 3.0f);
+    EXPECT_EQ(pipe.pre.filters[0].u.tbil.restype, 2);
+
+    ASSERT_EQ(pipe.comp.count, 1u);
+    EXPECT_EQ(pipe.comp.filters[0].kind, MCD_FILT_CAS);
+    EXPECT_FLOAT_EQ(pipe.comp.filters[0].u.cas.sharpness, 0.2f);
+
+    EXPECT_EQ(pipe.search.count, 0u);
+    EXPECT_EQ(pipe.super_search.hpad, 16);
+    EXPECT_EQ(pipe.super_search.vpad, 16);
+    EXPECT_EQ(pipe.super_search.rfilter, 2);
+    EXPECT_EQ(pipe.super_comp.rfilter, 2);
+
+    EXPECT_EQ(pipe.analyse.blksize, 32);
+    EXPECT_EQ(pipe.analyse.overlap, 16);
+    EXPECT_EQ(pipe.analyse.search, 3);
+    EXPECT_EQ(pipe.analyse.searchparam, 3);
+    EXPECT_FALSE(pipe.analyse.satd);
+
+    ASSERT_EQ(pipe.num_recalc, 1u);
+    EXPECT_EQ(pipe.recalc[0].blksize, 16);
+    EXPECT_EQ(pipe.recalc[0].overlap, 8);
+    EXPECT_EQ(pipe.recalc[0].search, 3);
+    EXPECT_EQ(pipe.recalc[0].searchparam, 3);
+    EXPECT_TRUE(pipe.recalc[0].satd);
+
+    EXPECT_EQ(pipe.degrain.tr, 3);
+    EXPECT_EQ(pipe.degrain.thsad[0], 350);
+    EXPECT_EQ(pipe.degrain.thscd1, 400);
+}
+
+TEST(McDenoiseChainTest, SupportsZeroAndMultipleRecalcPasses) {
+    McdPipelineConfig pipe;
+    char              err[256] = {0};
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    ASSERT_EQ(svt_mcd_chain_parse("analyse(blksize=32);recalc(blksize=16);recalc(blksize=8);recalc(blksize=4)",
+                                  &pipe, err, sizeof(err)),
+              EB_ErrorNone)
+        << err;
+    ASSERT_EQ(pipe.num_recalc, 3u);
+    EXPECT_EQ(pipe.recalc[0].blksize, 16);
+    EXPECT_EQ(pipe.recalc[1].blksize, 8);
+    EXPECT_EQ(pipe.recalc[2].blksize, 4);
+
+    ASSERT_EQ(svt_mcd_chain_parse("recalc(none)", &pipe, err, sizeof(err)), EB_ErrorNone) << err;
+    EXPECT_EQ(pipe.num_recalc, 0u);
+}
+
+TEST(McDenoiseChainTest, PresetsParseAndResolve) {
+    uint32_t preset = 0;
+    EXPECT_TRUE(svt_mcd_parse_preset("tbilateral-cas", &preset));
+    EXPECT_EQ(preset, MCD_PRESET_TBILATERAL_CAS);
+    EXPECT_TRUE(svt_mcd_parse_preset("hq", &preset));
+    EXPECT_EQ(preset, MCD_PRESET_HQ);
+    EXPECT_FALSE(svt_mcd_parse_preset("nonexistent", &preset));
+
+    for (uint32_t p = 0; p < MCD_PRESET_COUNT; ++p) {
+        EbSvtAv1EncConfiguration cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.mc_denoise           = 1;
+        cfg.mc_denoise_tr        = 1;
+        cfg.mc_denoise_thsad     = 100;
+        cfg.mc_denoise_blksize   = 16;
+        cfg.mc_denoise_prefilter = 1;
+        cfg.mc_denoise_sigma     = 50;
+        cfg.mc_denoise_thscd1    = 400;
+        cfg.mc_denoise_thscd2    = 51;
+        cfg.mc_denoise_preset    = p;
+
+        McdPipelineConfig pipe;
+        char              err[256] = {0};
+        EXPECT_EQ(svt_mcd_pipeline_resolve(&cfg, &pipe, err, sizeof(err)), EB_ErrorNone)
+            << "preset=" << p << " err=" << err;
+    }
+}
+
+TEST(McDenoiseChainTest, RejectsInvalidChains) {
+    McdPipelineConfig pipe;
+    char              err[256] = {0};
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    EXPECT_EQ(svt_mcd_chain_parse("bogus(a=1)", &pipe, err, sizeof(err)), EB_ErrorBadParameter);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    EXPECT_EQ(svt_mcd_chain_parse("pre=tbilateral(diameter=4)", &pipe, err, sizeof(err)), EB_ErrorBadParameter);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    EXPECT_EQ(svt_mcd_chain_parse("analyse(blksize=16);recalc(blksize=32)", &pipe, err, sizeof(err)),
+              EB_ErrorBadParameter);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    EXPECT_EQ(svt_mcd_chain_parse("degrain(tr=26)", &pipe, err, sizeof(err)), EB_ErrorBadParameter);
+}
+
+TEST(McDenoiseChainTest, DfttestDefaultsMatchVsDfttest2) {
+    McdPipelineConfig pipe;
+    svt_mcd_pipeline_set_defaults(&pipe);
+    char err[256] = {0};
+    ASSERT_EQ(svt_mcd_chain_parse("search=dfttest(sigma=6.0,slocation=0.0:4.0|0.2:9.0|1.0:15.0)",
+                                  &pipe, err, sizeof(err)),
+              EB_ErrorNone)
+        << err;
+    ASSERT_EQ(pipe.search.count, 1u);
+    const McdDftCfg& d = pipe.search.filters[0].u.dft;
+    EXPECT_FALSE(d.mask);
+    EXPECT_EQ(d.ftype, 0);
+    EXPECT_EQ(d.sbsize, 16);
+    EXPECT_EQ(d.sosize, 12);
+    EXPECT_EQ(d.sloc_count, 3u);
+    EXPECT_FLOAT_EQ(d.sloc_freq[1], 0.2f);
+    EXPECT_FLOAT_EQ(d.sloc_val[1], 9.0f);
+}
+
+}  // namespace

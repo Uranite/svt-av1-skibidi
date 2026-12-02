@@ -103,6 +103,9 @@
 #define MC_DENOISE_THSCD1_TOKEN "--mc-denoise-thscd1"
 #define MC_DENOISE_THSCD2_TOKEN "--mc-denoise-thscd2"
 #define MC_DENOISE_LIMIT_TOKEN "--mc-denoise-limit"
+#define MC_DENOISE_CHAIN_TOKEN "--mc-denoise-chain"
+#define MC_DENOISE_PRESET_TOKEN "--mc-denoise-preset"
+#define MC_DENOISE_COMP_SHARP_TOKEN "--mc-denoise-comp-sharp"
 #define NOISE_TOKEN "--noise"
 #define NOISE_CHROMA_TOKEN "--noise-chroma"
 #define PHOTON_NOISE_TOKEN "--photon-noise"
@@ -1210,7 +1213,7 @@ ConfigDescription config_entry_specific[] = {
      "Motion-compensated temporal denoising of the input picture (runs before encoding), default is 0 [0: off, "
      "1: on]"},
 
-    {MC_DENOISE_TR_TOKEN, "Temporal radius of the motion-compensated denoiser, default is 1 [1-3]"},
+    {MC_DENOISE_TR_TOKEN, "Temporal radius of the motion-compensated denoiser, default is 1 [1-25]"},
 
     {MC_DENOISE_THSAD_TOKEN,
      "Denoiser SAD threshold (8x8 block at 8-bit depth); raise for noisier content, default is 100 [0-10000]"},
@@ -1231,6 +1234,17 @@ ConfigDescription config_entry_specific[] = {
     {MC_DENOISE_LIMIT_TOKEN,
      "Maximum absolute change vs. the source allowed by the motion-compensated denoiser (normalized 8-bit scale), "
      "default is 0 [0: off, 1-255]"},
+
+    {MC_DENOISE_CHAIN_TOKEN,
+     "Stage-chain pipeline string for motion-compensated denoising "
+     "(pre=, search=, comp=, super, super_comp, analyse, recalc, degrain)"},
+
+    {MC_DENOISE_PRESET_TOKEN,
+     "Named preset for motion-compensated denoising, default is 0 "
+     "[0: default, 1: fast, 2: balanced, 3: hq, 4: sharp, 5: tbilateral-cas]"},
+
+    {MC_DENOISE_COMP_SHARP_TOKEN,
+     "CAS sharpness applied to the compensation reference super clip, default is 0.0 [0.0-1.0]"},
 
     // --- start: SUPER-RESOLUTION SUPPORT
     {SUPERRES_MODE_INPUT,
@@ -1529,6 +1543,9 @@ ConfigEntry config_entry[] = {
     {MC_DENOISE_THSCD1_TOKEN, "McDenoiseThscd1", set_cfg_generic_token},
     {MC_DENOISE_THSCD2_TOKEN, "McDenoiseThscd2", set_cfg_generic_token},
     {MC_DENOISE_LIMIT_TOKEN, "McDenoiseLimit", set_cfg_generic_token},
+    {MC_DENOISE_CHAIN_TOKEN, "McDenoiseChain", set_cfg_generic_token},
+    {MC_DENOISE_PRESET_TOKEN, "McDenoisePreset", set_cfg_generic_token},
+    {MC_DENOISE_COMP_SHARP_TOKEN, "McDenoiseCompSharp", set_cfg_generic_token},
 
 #ifdef LIBHDR10PLUS_RS_FOUND
     {HDR10PLUS_JSON_TOKEN, "Hdr10PlusJson", set_cfg_hdr10plus_json},
@@ -1783,6 +1800,9 @@ void svt_config_dtor(EbConfig* app_cfg) {
     free(app_cfg->config.fgs_seeds);
     app_cfg->config.fgs_seeds      = NULL;
     app_cfg->config.fgs_seed_count = 0;
+
+    free(app_cfg->config.mc_denoise_chain);
+    app_cfg->config.mc_denoise_chain = NULL;
 
     for (size_t i = 0; i < app_cfg->forced_keyframes.count; ++i) {
         free(app_cfg->forced_keyframes.specifiers[i]);

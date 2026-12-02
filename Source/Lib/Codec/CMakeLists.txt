@@ -318,6 +318,8 @@ if(ENABLE_GPL_MVUTENSILS)
     list(APPEND all_files
         mc_denoise.c
         mc_denoise.h
+        mc_denoise_chain.c
+        mc_denoise_chain.h
         mc_denoise_degrain.c
         mc_denoise_dfttest.c
         mc_denoise_dfttest_ctx.h

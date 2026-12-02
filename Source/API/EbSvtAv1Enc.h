@@ -1434,6 +1434,22 @@ typedef struct EbSvtAv1EncConfiguration {
     * Default is 0. */
     uint32_t mc_denoise_limit;
 
+    /* Optional stage-chain specification string for --mc-denoise-chain.
+    * Owned by the app; deep-copied by the library on set_parameter.
+    * Default is NULL. */
+    char* mc_denoise_chain;
+
+    /* Named preset selector for --mc-denoise-preset.
+    * 0 = default (flat flags), 1 = fast, 2 = balanced, 3 = hq, 4 = sharp,
+    * 5 = tbilateral-cas.
+    * Default is 0. */
+    uint32_t mc_denoise_preset;
+
+    /* Convenience CAS sharpness for the compensation super clip [0.0, 1.0].
+    * 0.0 disables compensation sharpening unless configured by mc_denoise_chain.
+    * Default is 0.0f. */
+    float mc_denoise_comp_sharp;
+
     /* Film grain random seeds, cycled in display order.
     * Set through --fgs-seed / FilmGrainSeed; -1 selects the built-in pool.
     * Owned by the app; the library deep-copies it on set_parameter.

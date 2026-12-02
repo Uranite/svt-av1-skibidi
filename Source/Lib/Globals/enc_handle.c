@@ -4852,8 +4852,10 @@ static void copy_api_from_app(SequenceControlSet* scs, EbSvtAv1EncConfiguration*
     scs->static_config.mc_denoise_prefilter = config_struct->mc_denoise_prefilter;
     scs->static_config.mc_denoise_sigma     = config_struct->mc_denoise_sigma;
     scs->static_config.mc_denoise_thscd1    = config_struct->mc_denoise_thscd1;
-    scs->static_config.mc_denoise_thscd2    = config_struct->mc_denoise_thscd2;
-    scs->static_config.mc_denoise_limit     = config_struct->mc_denoise_limit;
+    scs->static_config.mc_denoise_thscd2     = config_struct->mc_denoise_thscd2;
+    scs->static_config.mc_denoise_limit      = config_struct->mc_denoise_limit;
+    scs->static_config.mc_denoise_preset     = config_struct->mc_denoise_preset;
+    scs->static_config.mc_denoise_comp_sharp = config_struct->mc_denoise_comp_sharp;
     if (scs->static_config.mc_denoise && scs->static_config.film_grain_denoise_strength > 0) {
         SVT_WARN(
             "Both mc-denoise and film-grain denoising are enabled. The motion-compensated denoiser runs first, and "
@@ -5449,6 +5451,14 @@ EB_API EbErrorType svt_av1_enc_set_parameter(EbComponentType*          svt_enc_c
     EB_FREE_ARRAY(scs->static_config.fgs_seeds);
     scs->static_config.fgs_seeds      = fgs_seeds;
     scs->static_config.fgs_seed_count = config_struct->fgs_seed_count;
+    char* mcd_chain                   = NULL;
+    if (config_struct->mc_denoise_chain && config_struct->mc_denoise_chain[0] != '\0') {
+        size_t clen = strlen(config_struct->mc_denoise_chain) + 1;
+        EB_MALLOC_ARRAY(mcd_chain, clen);
+        memcpy(mcd_chain, config_struct->mc_denoise_chain, clen);
+    }
+    EB_FREE_ARRAY(scs->static_config.mc_denoise_chain);
+    scs->static_config.mc_denoise_chain = mcd_chain;
     copy_api_from_app(scs, config_struct);
 
     EbErrorType return_error = svt_av1_verify_settings(scs);
