@@ -106,6 +106,7 @@
 
 #include "mc_denoise.h"
 #include "mc_denoise_cas.h"
+#include "mc_denoise_tbilateral.h"
 #include "mc_denoise_glue.h"
 
 #include "aom_dsp_rtcd.h"
@@ -247,8 +248,11 @@ typedef struct SvtMcdState {
     uint32_t   in_flight; /* denoises running outside the mutex  */
     uint32_t   in_copy; /* pixel copies running outside the
                                            mutex (defensive teardown wait)    */
-    EbHandle   done_semaphore; /* posted once per finished denoise    */
-    McdDftCtx* dft_ctx; /* shared dfttest constant tables      */
+    EbHandle    done_semaphore; /* posted once per finished denoise    */
+    McdDftCtx*  dft_ctx; /* shared dfttest constant tables      */
+    McdTbilCtx* pre_tbil_ctx[MCD_MAX_BRANCH_FILTERS];
+    McdTbilCtx* search_tbil_ctx[MCD_MAX_BRANCH_FILTERS];
+    McdTbilCtx* comp_tbil_ctx[MCD_MAX_BRANCH_FILTERS];
     /* scratch pools (all guarded by mutex) */
     McdMeScratch* me_pool[MCD_ME_POOL_MAX];
     uint32_t      me_pool_n;
@@ -632,9 +636,9 @@ static void mcd_copy_plane_core(const McdPlane* src, McdPlane* dst) {
 
 /* Execute a single spatial filter spec from src_planes[] into dst_planes[].
  * src_planes and dst_planes must not alias. */
-static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSpec* spec, const McdPlane* src_planes,
-                                  McdPlane* dst_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss,
-                                  uint32_t bitdepth) {
+static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSpec* spec,
+                                  const McdTbilCtx* cached_tbil, const McdPlane* src_planes, McdPlane* dst_planes,
+                                  uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth) {
     if (spec->kind == MCD_FILT_DFTTEST) {
         const McdDftCfg* dcfg     = &spec->u.dft;
         McdDftCtx*       temp_ctx = NULL;
@@ -681,7 +685,30 @@ static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSp
         }
         return MCD_SUCCESS;
     }
-    /* TBilateral is wired in the next commit; pass through cleanly here. */
+    if (spec->kind == MCD_FILT_TBILATERAL) {
+        const McdTbilCfg* tcfg     = &spec->u.tbil;
+        McdTbilCtx*       temp_ctx = NULL;
+        const McdTbilCtx* use_ctx  = (cached_tbil && cached_tbil->bitdepth == bitdepth) ? cached_tbil : NULL;
+        if (!use_ctx) {
+            if (svt_mcd_tbil_ctx_create(tcfg, bitdepth, &temp_ctx) != MCD_SUCCESS) {
+                return MCD_ERR_NOMEM;
+            }
+            use_ctx = temp_ctx;
+        }
+        int rc = MCD_SUCCESS;
+        for (uint32_t p = 0; p < n_planes; ++p) {
+            if (tcfg->plane_mask & (1u << p)) {
+                rc = svt_mcd_tbil_plane_with_ctx(use_ctx, p, &src_planes[p], &dst_planes[p]);
+                if (rc != MCD_SUCCESS) {
+                    break;
+                }
+            } else {
+                mcd_copy_plane_core(&src_planes[p], &dst_planes[p]);
+            }
+        }
+        svt_mcd_tbil_ctx_destroy(&temp_ctx);
+        return rc;
+    }
     for (uint32_t p = 0; p < n_planes; ++p) {
         mcd_copy_plane_core(&src_planes[p], &dst_planes[p]);
     }
@@ -690,9 +717,9 @@ static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSp
 
 /* Apply a spatial filter branch (0..MCD_MAX_BRANCH_FILTERS) from src_planes[]
  * into dst_planes[] (dst_planes may alias src_planes). */
-static int mcd_run_spatial_branch(const SvtMcdState* s, const McdFilterBranch* branch, const McdPlane* src_planes,
-                                  McdPlane* dst_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss,
-                                  uint32_t bitdepth) {
+static int mcd_run_spatial_branch(const SvtMcdState* s, const McdFilterBranch* branch,
+                                  McdTbilCtx* const* tbil_ctxs, const McdPlane* src_planes, McdPlane* dst_planes,
+                                  uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth) {
     if (branch->count == 0) {
         if (src_planes != dst_planes) {
             for (uint32_t p = 0; p < n_planes; ++p) {
@@ -730,7 +757,15 @@ static int mcd_run_spatial_branch(const SvtMcdState* s, const McdFilterBranch* b
     for (uint32_t i = 0; i < branch->count; ++i) {
         const bool is_last = (i + 1 == branch->count);
         McdPlane*  cur_out = (is_last && !in_place) ? dst_planes : tmp_pl[i & 1u];
-        rc                 = mcd_run_spatial_filter(s, &branch->filters[i], cur_in, cur_out, n_planes, x_ss, y_ss, bitdepth);
+        rc                 = mcd_run_spatial_filter(s,
+                                                    &branch->filters[i],
+                                                    tbil_ctxs ? tbil_ctxs[i] : NULL,
+                                                    cur_in,
+                                                    cur_out,
+                                                    n_planes,
+                                                    x_ss,
+                                                    y_ss,
+                                                    bitdepth);
         if (rc != MCD_SUCCESS) {
             goto cleanup;
         }
@@ -760,8 +795,8 @@ static int mcd_bufs_build_pre_locked(const SvtMcdState* s, McdBufs* b) {
     }
     int rc = MCD_SUCCESS;
     if (s->pipe.pre.count > 0) {
-        rc = mcd_run_spatial_branch(s, &s->pipe.pre, fr->planes, fr->planes, fr->num_planes, fr->x_ss, fr->y_ss,
-                                    fr->bitdepth);
+        rc = mcd_run_spatial_branch(
+            s, &s->pipe.pre, s->pre_tbil_ctx, fr->planes, fr->planes, fr->num_planes, fr->x_ss, fr->y_ss, fr->bitdepth);
     }
     if (rc == MCD_SUCCESS) {
         fr->pre_done = true;
@@ -805,7 +840,14 @@ static int mcd_bufs_build_search(SvtMcdState* s, McdBufs* b) {
                 goto unlock;
             }
         }
-        rc = mcd_run_spatial_branch(s, &s->pipe.search, fr->planes, fr->fplanes, fr->num_planes, fr->x_ss, fr->y_ss,
+        rc = mcd_run_spatial_branch(s,
+                                    &s->pipe.search,
+                                    s->search_tbil_ctx,
+                                    fr->planes,
+                                    fr->fplanes,
+                                    fr->num_planes,
+                                    fr->x_ss,
+                                    fr->y_ss,
                                     fr->bitdepth);
         if (rc) {
             goto unlock;
@@ -840,9 +882,9 @@ static int mcd_bufs_build_pel(SvtMcdState* s, McdBufs* b) {
         return rc;
     }
     if (!b->frame.pel_valid) {
-        const uint32_t  pad          = 32u + (s->cfg.blksize >> 1);
-        const McdPlane* pel_src      = b->frame.planes;
-        void*           comp_buf[3]  = {0};
+        const uint32_t  pad         = 32u + (s->cfg.blksize >> 1);
+        const McdPlane* pel_src     = b->frame.planes;
+        void*           comp_buf[3] = {0};
         McdPlane        comp_pl[3];
 
         if (s->pipe.comp.count > 0) {
@@ -854,13 +896,14 @@ static int mcd_bufs_build_pel(SvtMcdState* s, McdBufs* b) {
                     rc = MCD_ERR_NOMEM;
                     break;
                 }
-                comp_pl[p]      = b->frame.planes[p];
+                comp_pl[p]        = b->frame.planes[p];
                 comp_pl[p].stride = b->frame.planes[p].w;
-                comp_pl[p].data = comp_buf[p];
+                comp_pl[p].data   = comp_buf[p];
             }
             if (rc == MCD_SUCCESS) {
                 rc = mcd_run_spatial_branch(s,
                                             &s->pipe.comp,
+                                            s->comp_tbil_ctx,
                                             b->frame.planes,
                                             comp_pl,
                                             b->frame.num_planes,
@@ -1225,11 +1268,38 @@ EbErrorType svt_mcd_state_create(void** state_ptr, const EbSvtAv1EncConfiguratio
 
     /* One dfttest constant-table context per encoder instance: identical for
      * every frame and plane of the same sigma, shared read-only by all PA
-     * threads. */
+     * threads. Also pre-build any TBilateral lookup tables once per encoder. */
     EbErrorType rc = svt_mcd_dfttest_ctx_create(s->cfg.sigma_pct, &s->dft_ctx) == MCD_SUCCESS
         ? EB_ErrorNone
         : EB_ErrorInsufficientResources;
+    if (rc == EB_ErrorNone) {
+        const uint32_t bd = cfg->encoder_bit_depth >= 8 ? cfg->encoder_bit_depth : 8u;
+        for (uint32_t i = 0; rc == EB_ErrorNone && i < s->pipe.pre.count; ++i) {
+            if (s->pipe.pre.filters[i].kind == MCD_FILT_TBILATERAL &&
+                svt_mcd_tbil_ctx_create(&s->pipe.pre.filters[i].u.tbil, bd, &s->pre_tbil_ctx[i]) != MCD_SUCCESS) {
+                rc = EB_ErrorInsufficientResources;
+            }
+        }
+        for (uint32_t i = 0; rc == EB_ErrorNone && i < s->pipe.search.count; ++i) {
+            if (s->pipe.search.filters[i].kind == MCD_FILT_TBILATERAL &&
+                svt_mcd_tbil_ctx_create(&s->pipe.search.filters[i].u.tbil, bd, &s->search_tbil_ctx[i]) != MCD_SUCCESS) {
+                rc = EB_ErrorInsufficientResources;
+            }
+        }
+        for (uint32_t i = 0; rc == EB_ErrorNone && i < s->pipe.comp.count; ++i) {
+            if (s->pipe.comp.filters[i].kind == MCD_FILT_TBILATERAL &&
+                svt_mcd_tbil_ctx_create(&s->pipe.comp.filters[i].u.tbil, bd, &s->comp_tbil_ctx[i]) != MCD_SUCCESS) {
+                rc = EB_ErrorInsufficientResources;
+            }
+        }
+    }
     if (rc != EB_ErrorNone) {
+        for (uint32_t i = 0; i < MCD_MAX_BRANCH_FILTERS; ++i) {
+            svt_mcd_tbil_ctx_destroy(&s->pre_tbil_ctx[i]);
+            svt_mcd_tbil_ctx_destroy(&s->search_tbil_ctx[i]);
+            svt_mcd_tbil_ctx_destroy(&s->comp_tbil_ctx[i]);
+        }
+        svt_mcd_dfttest_ctx_destroy(&s->dft_ctx);
         EB_DESTROY_SEMAPHORE(s->done_semaphore);
         EB_DESTROY_MUTEX(s->mutex);
         EB_FREE(s->ring);
@@ -1323,6 +1393,11 @@ void svt_mcd_state_destroy(void** state_ptr) {
     EB_DESTROY_SEMAPHORE(s->done_semaphore);
     EB_FREE(s->ring);
     EB_DESTROY_MUTEX(s->mutex);
+    for (uint32_t i = 0; i < MCD_MAX_BRANCH_FILTERS; ++i) {
+        svt_mcd_tbil_ctx_destroy(&s->pre_tbil_ctx[i]);
+        svt_mcd_tbil_ctx_destroy(&s->search_tbil_ctx[i]);
+        svt_mcd_tbil_ctx_destroy(&s->comp_tbil_ctx[i]);
+    }
     svt_mcd_dfttest_ctx_destroy(&s->dft_ctx);
     EB_FREE(s);
     *state_ptr = NULL;

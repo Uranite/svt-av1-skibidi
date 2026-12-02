@@ -633,15 +633,15 @@ static EbErrorType mcd_kv_tbil(void* ctx, const char* key, const char* val, uint
         return EB_ErrorNone;
     }
     if (mcd_streq_ci(key, "kernS")) {
-        if (!mcd_parse_i32(val, &t->kern_s) || t->kern_s < 0 || t->kern_s > 4) {
-            mcd_set_err(errbuf, errbuf_sz, "tbilateral: kernS '%s' must be in [0, 4]", val);
+        if (!mcd_parse_i32(val, &t->kern_s) || t->kern_s < 0 || t->kern_s > 9) {
+            mcd_set_err(errbuf, errbuf_sz, "tbilateral: kernS '%s' must be in [0, 9]", val);
             return EB_ErrorBadParameter;
         }
         return EB_ErrorNone;
     }
     if (mcd_streq_ci(key, "kernI")) {
-        if (!mcd_parse_i32(val, &t->kern_i) || t->kern_i < 0 || t->kern_i > 4) {
-            mcd_set_err(errbuf, errbuf_sz, "tbilateral: kernI '%s' must be in [0, 4]", val);
+        if (!mcd_parse_i32(val, &t->kern_i) || t->kern_i < 0 || t->kern_i > 9) {
+            mcd_set_err(errbuf, errbuf_sz, "tbilateral: kernI '%s' must be in [0, 9]", val);
             return EB_ErrorBadParameter;
         }
         return EB_ErrorNone;

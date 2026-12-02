@@ -328,6 +328,8 @@ if(ENABLE_GPL_MVUTENSILS)
         mc_denoise_me.c
         mc_denoise_pel.c
         mc_denoise_simd.h
+        mc_denoise_tbilateral.c
+        mc_denoise_tbilateral.h
     )
 endif()
 

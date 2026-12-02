@@ -27,6 +27,7 @@
 #if CONFIG_ENABLE_GPL_MVUTENSILS
 #include "mc_denoise_simd.h"
 #include "mc_denoise_cas.h"
+#include "mc_denoise_tbilateral.h"
 
 /* mc-denoise RTCD pointers and kernel declarations */
 uint64_t mcd_avx2_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
@@ -67,6 +68,30 @@ void mcd_avx512_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8
                            float sharp_weight, int32_t limit, int32_t peak);
 void mcd_avx512_cas_row_u16(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
                             uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
+void mcd_avx2_tbil_mean_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+                               uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
+                               bool d2);
+void mcd_avx2_tbil_mean_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+                                uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
+                                bool d2);
+void mcd_avx2_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+                               uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw,
+                               double cw_weight);
+void mcd_avx2_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+                                uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw,
+                                double cw_weight);
+void mcd_avx512_tbil_mean_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+                                 uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
+                                 bool d2);
+void mcd_avx512_tbil_mean_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+                                  uint32_t width, int32_t diameter, const double* spatial_w,
+                                  const double* diff_w_center, bool d2);
+void mcd_avx512_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+                                 uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw,
+                                 double cw_weight);
+void mcd_avx512_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+                                  uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2,
+                                  bool cw, double cw_weight);
 #endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 #if defined ARCH_X86_64
 #define AOM_ARCH_X86_64 ARCH_X86_64
@@ -742,6 +767,40 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
 #else
     SET_ONLY_C(svt_mcd_simd_cas_row_u8, svt_mcd_simd_cas_row_u8_c);
     SET_ONLY_C(svt_mcd_simd_cas_row_u16, svt_mcd_simd_cas_row_u16_c);
+#endif
+#if defined(ARCH_X86_64) && EN_AVX512_SUPPORT
+    if (mcd_no_simd) {
+        SET_ONLY_C(svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c);
+        SET_ONLY_C(svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c);
+        SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c);
+        SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c);
+    } else {
+        SET_AVX2_AVX512(svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c, mcd_avx2_tbil_mean_row_u8,
+                        mcd_avx512_tbil_mean_row_u8);
+        SET_AVX2_AVX512(svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c, mcd_avx2_tbil_mean_row_u16,
+                        mcd_avx512_tbil_mean_row_u16);
+        SET_AVX2_AVX512(svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c, mcd_avx2_tbil_med3_row_u8,
+                        mcd_avx512_tbil_med3_row_u8);
+        SET_AVX2_AVX512(svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c, mcd_avx2_tbil_med3_row_u16,
+                        mcd_avx512_tbil_med3_row_u16);
+    }
+#elif defined(ARCH_X86_64)
+    if (mcd_no_simd) {
+        SET_ONLY_C(svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c);
+        SET_ONLY_C(svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c);
+        SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c);
+        SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c);
+    } else {
+        SET_AVX2(svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c, mcd_avx2_tbil_mean_row_u8);
+        SET_AVX2(svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c, mcd_avx2_tbil_mean_row_u16);
+        SET_AVX2(svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c, mcd_avx2_tbil_med3_row_u8);
+        SET_AVX2(svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c, mcd_avx2_tbil_med3_row_u16);
+    }
+#else
+    SET_ONLY_C(svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c);
+    SET_ONLY_C(svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c);
+    SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c);
+    SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c);
 #endif
 #endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 

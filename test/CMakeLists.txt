@@ -88,7 +88,8 @@ if(ENABLE_GPL_MVUTENSILS)
       McDenoiseCasTest.cc
       McDenoiseChainTest.cc
       McDenoisePelRangeTest.cc
-      McDenoiseSceneChangeTest.cc)
+      McDenoiseSceneChangeTest.cc
+      McDenoiseTbilateralTest.cc)
 endif()
 
 set(multi_arch_files

@@ -84,6 +84,18 @@ RTCD_EXTERN void(*svt_mcd_simd_cas_row_u8)(const uint8_t* above, const uint8_t* 
                                 uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
 RTCD_EXTERN void(*svt_mcd_simd_cas_row_u16)(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
                                  uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
+RTCD_EXTERN void(*svt_mcd_simd_tbil_mean_row_u8)(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst,
+                                      uint32_t stride, uint32_t width, int32_t diameter, const double* spatial_w,
+                                      const double* diff_w_center, bool d2);
+RTCD_EXTERN void(*svt_mcd_simd_tbil_mean_row_u16)(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst,
+                                       uint32_t stride, uint32_t width, int32_t diameter, const double* spatial_w,
+                                       const double* diff_w_center, bool d2);
+RTCD_EXTERN void(*svt_mcd_simd_tbil_med3_row_u8)(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst,
+                                      uint32_t stride, uint32_t width, const double* spatial_w,
+                                      const double* diff_w_center, bool d2, bool cw, double cw_weight);
+RTCD_EXTERN void(*svt_mcd_simd_tbil_med3_row_u16)(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst,
+                                       uint32_t stride, uint32_t width, const double* spatial_w,
+                                       const double* diff_w_center, bool d2, bool cw, double cw_weight);
 #endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 
 
