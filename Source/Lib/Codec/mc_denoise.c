@@ -1246,7 +1246,7 @@ EbErrorType svt_mcd_state_create(void** state_ptr, const EbSvtAv1EncConfiguratio
     s->cfg.thsad      = (uint32_t)s->pipe.degrain.thsad[0];
     s->cfg.blksize    = (uint32_t)s->pipe.analyse.blksize;
     s->cfg.prefilter  = s->pipe.search.count > 0;
-    s->cfg.sigma_pct  = cfg->mc_denoise_sigma ? cfg->mc_denoise_sigma : 50u;
+    s->cfg.sigma_pct  = cfg->mc_denoise_sigma ? cfg->mc_denoise_sigma : 100u;
     if (s->pipe.search.count > 0 && s->pipe.search.filters[0].kind == MCD_FILT_DFTTEST &&
         s->pipe.search.filters[0].u.dft.legacy_sigma_pct > 0) {
         s->cfg.sigma_pct = s->pipe.search.filters[0].u.dft.legacy_sigma_pct;

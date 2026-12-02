@@ -1215,14 +1215,14 @@ ConfigDescription config_entry_specific[] = {
     {MC_DENOISE_TR_TOKEN, "Temporal radius of the motion-compensated denoiser, default is 1 [1-25]"},
 
     {MC_DENOISE_THSAD_TOKEN,
-     "Denoiser SAD threshold (8x8 block at 8-bit depth); raise for noisier content, default is 100 [0-10000]"},
+     "Denoiser SAD threshold (8x8 block at 8-bit depth); raise for noisier content, default is 400 [0-10000]"},
 
     {MC_DENOISE_BLKSIZE_TOKEN, "Motion-compensated denoiser analysis block size, default is 16 [8, 16, 32]"},
 
     {MC_DENOISE_PREFILTER_TOKEN,
      "Spatial prefilter guiding the motion-compensated denoiser motion search, default is 1 [0: off, 1: dfttest]"},
 
-    {MC_DENOISE_SIGMA_TOKEN, "Scale percent of the dfttest prefilter noise sigma, default is 50 [1-1000]"},
+    {MC_DENOISE_SIGMA_TOKEN, "Scale percent of the dfttest prefilter noise sigma, default is 100 [1-1000]"},
 
     {MC_DENOISE_THSCD1_TOKEN,
      "Per-block scene change SAD threshold of the motion-compensated denoiser, default is 400 [0-10000]"},

@@ -84,15 +84,15 @@ TEST(McDenoiseChainTest, SupportsZeroAndMultipleRecalcPasses) {
     EXPECT_EQ(pipe.num_recalc, 0u);
 }
 
-TEST(McDenoiseChainTest, LegacyFlatFlagsResolveWithCompSharp) {
+TEST(McDenoiseChainTest, DefaultMatchesVsJetpackMcDegrainWithDfttest) {
     EbSvtAv1EncConfiguration cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.mc_denoise            = 1;
-    cfg.mc_denoise_tr         = 2;
-    cfg.mc_denoise_thsad      = 200;
+    cfg.mc_denoise_tr         = 1;
+    cfg.mc_denoise_thsad      = 400;
     cfg.mc_denoise_blksize    = 16;
     cfg.mc_denoise_prefilter  = 1;
-    cfg.mc_denoise_sigma      = 50;
+    cfg.mc_denoise_sigma      = 100;
     cfg.mc_denoise_thscd1     = 400;
     cfg.mc_denoise_thscd2     = 51;
     cfg.mc_denoise_comp_sharp = 0.25f;
@@ -100,7 +100,27 @@ TEST(McDenoiseChainTest, LegacyFlatFlagsResolveWithCompSharp) {
     McdPipelineConfig pipe;
     char              err[256] = {0};
     ASSERT_EQ(svt_mcd_pipeline_resolve(&cfg, &pipe, err, sizeof(err)), EB_ErrorNone) << err;
-    EXPECT_EQ(pipe.degrain.tr, 2u);
+    EXPECT_EQ(pipe.search.count, 1u);
+    EXPECT_EQ(pipe.search.filters[0].kind, MCD_FILT_DFTTEST);
+    EXPECT_TRUE(pipe.search.filters[0].u.dft.mask);
+    EXPECT_EQ(pipe.search.filters[0].u.dft.legacy_sigma_pct, 100u);
+    EXPECT_EQ(pipe.super_search.pel, 2);
+    EXPECT_EQ(pipe.super_search.rfilter, 1);
+    EXPECT_EQ(pipe.super_search.sharp, 2);
+    EXPECT_EQ(pipe.super_search.hpad, 16);
+    EXPECT_EQ(pipe.super_search.vpad, 16);
+    EXPECT_EQ(pipe.analyse.blksize, 16);
+    EXPECT_EQ(pipe.analyse.overlap, 8);
+    EXPECT_TRUE(pipe.analyse.satd);
+    EXPECT_EQ(pipe.analyse.mvlambda, 100);
+    ASSERT_EQ(pipe.num_recalc, 1u);
+    EXPECT_EQ(pipe.recalc[0].blksize, 8);
+    EXPECT_EQ(pipe.recalc[0].overlap, 4);
+    EXPECT_TRUE(pipe.recalc[0].satd);
+    EXPECT_EQ(pipe.recalc[0].mvlambda, 100);
+    EXPECT_EQ(pipe.recalc[0].thsad, 200);
+    EXPECT_EQ(pipe.degrain.tr, 1u);
+    EXPECT_EQ(pipe.degrain.thsad[0], 400);
     EXPECT_EQ(pipe.comp.count, 1u);
     EXPECT_EQ(pipe.comp.filters[0].kind, MCD_FILT_CAS);
     EXPECT_FLOAT_EQ(pipe.comp.filters[0].u.cas.sharpness, 0.25f);

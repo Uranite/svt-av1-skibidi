@@ -321,7 +321,7 @@ static void mcd_super_defaults(McdSuperCfg* s) {
     s->vpad     = 16;
     s->onelevel = false;
     s->sharp    = 2;
-    s->rfilter  = 2;
+    s->rfilter  = 1;
     s->chroma   = true;
 }
 
@@ -1586,29 +1586,37 @@ EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPip
     const bool has_chain = cfg->mc_denoise_chain && cfg->mc_denoise_chain[0] != '\0';
 
     if (!has_chain) {
-        /* Legacy flat-flag pipeline (matches original --mc-denoise defaults) */
+        /* Default flat-flag pipeline: matches vs-jetpack mc_degrain(prefilter=Prefilter.DFTTEST)
+         * with MVToolsPreset.HQ_SAD (rfilter=1, sharp=2, pel=2, blksize=16->8, satd=1, mvlambda=100,
+         * tr=1, thsad=400, thsad_recalc=round(thsad/2), Prefilter.DFTTEST 100% + (16,75) luma mask). */
         if (cfg->mc_denoise_prefilter != 0) {
             McdSpatialFilterSpec* f = &out->search.filters[0];
             f->kind                 = MCD_FILT_DFTTEST;
             mcd_dft_defaults(&f->u.dft);
             f->u.dft.mask             = true;
-            f->u.dft.legacy_sigma_pct = cfg->mc_denoise_sigma ? cfg->mc_denoise_sigma : 50u;
+            f->u.dft.legacy_sigma_pct = cfg->mc_denoise_sigma ? cfg->mc_denoise_sigma : 100u;
             out->search.count         = 1;
         }
-        out->analyse.blksize  = (int32_t)(cfg->mc_denoise_blksize ? cfg->mc_denoise_blksize : 16);
-        out->analyse.blksizev = out->analyse.blksize;
-        out->analyse.overlap  = out->analyse.blksize / 2;
-        out->analyse.overlapv = out->analyse.blksizev / 2;
-        out->analyse.satd     = true;
+        out->analyse.blksize     = (int32_t)(cfg->mc_denoise_blksize ? cfg->mc_denoise_blksize : 16);
+        out->analyse.blksizev    = out->analyse.blksize;
+        out->analyse.overlap     = out->analyse.blksize / 2;
+        out->analyse.overlapv    = out->analyse.blksizev / 2;
+        out->analyse.satd        = true;
+        out->analyse.mvlambda    = 100;
+        out->super_search.hpad   = out->analyse.blksize;
+        out->super_search.vpad   = out->analyse.blksizev;
+        out->super_comp          = out->super_search;
 
-        /* Legacy always runs one recalc pass at blksize/2 */
+        /* One recalc pass at blksize/2 (mc_degrain refine=1, HQ_SAD) */
         out->num_recalc = 1;
         mcd_recalc_defaults(&out->recalc[0]);
         out->recalc[0].blksize  = out->analyse.blksize / 2;
         out->recalc[0].blksizev = out->analyse.blksizev / 2;
         out->recalc[0].overlap  = out->recalc[0].blksize / 2;
         out->recalc[0].overlapv = out->recalc[0].blksizev / 2;
-        out->recalc[0].thsad    = (int32_t)(cfg->mc_denoise_thsad / 2);
+        out->recalc[0].thsad    = (int32_t)((cfg->mc_denoise_thsad + 1u) / 2u);
+        out->recalc[0].satd     = true;
+        out->recalc[0].mvlambda = 100;
 
         out->degrain.tr        = (uint8_t)(cfg->mc_denoise_tr ? cfg->mc_denoise_tr : 1);
         out->degrain.thsad[0]  = (int32_t)cfg->mc_denoise_thsad;

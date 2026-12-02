@@ -1397,7 +1397,7 @@ typedef struct EbSvtAv1EncConfiguration {
     * noisy content; higher values may also remove detail. Zero disables
     * temporal reference contributions.
     *
-    * Default is 100. */
+    * Default is 400. */
     uint32_t mc_denoise_thsad;
 
     /* Motion-compensated denoiser analysis block size.
@@ -1413,7 +1413,7 @@ typedef struct EbSvtAv1EncConfiguration {
 
     /* Scale (percent) of the dfttest prefilter noise sigma.
     *
-    * Default is 50. */
+    * Default is 100. */
     uint32_t mc_denoise_sigma;
 
     /* Per-block scene change SAD threshold. Uses the same normalized SAD
