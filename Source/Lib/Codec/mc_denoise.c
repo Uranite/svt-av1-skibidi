@@ -105,6 +105,7 @@
 #endif
 
 #include "mc_denoise.h"
+#include "mc_denoise_cas.h"
 #include "mc_denoise_glue.h"
 
 #include "aom_dsp_rtcd.h"
@@ -666,8 +667,21 @@ static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSp
         }
         return rc;
     }
-    /* CAS and TBilateral are wired in subsequent commits; pass through cleanly
-     * here so pipeline/preset plumbing stays buildable and testable. */
+    if (spec->kind == MCD_FILT_CAS) {
+        const McdCasCfg* ccfg = &spec->u.cas;
+        for (uint32_t p = 0; p < n_planes; ++p) {
+            if (ccfg->plane_mask & (1u << p)) {
+                int rc = svt_mcd_cas_plane(&src_planes[p], &dst_planes[p], ccfg->sharpness, bitdepth);
+                if (rc != MCD_SUCCESS) {
+                    return rc;
+                }
+            } else {
+                mcd_copy_plane_core(&src_planes[p], &dst_planes[p]);
+            }
+        }
+        return MCD_SUCCESS;
+    }
+    /* TBilateral is wired in the next commit; pass through cleanly here. */
     for (uint32_t p = 0; p < n_planes; ++p) {
         mcd_copy_plane_core(&src_planes[p], &dst_planes[p]);
     }

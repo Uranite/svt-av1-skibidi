@@ -81,12 +81,13 @@ endif()
 if(ENABLE_GPL_MVUTENSILS)
     list(APPEND all_files
         mc_denoise_simd.c
+        mc_denoise_cas_avx512.c
     )
     if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-            set_source_files_properties(mc_denoise_simd.c PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")
+            set_source_files_properties(mc_denoise_simd.c mc_denoise_cas_avx512.c PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")
         else()
-            set_source_files_properties(mc_denoise_simd.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+            set_source_files_properties(mc_denoise_simd.c mc_denoise_cas_avx512.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
         endif()
     endif()
 endif()

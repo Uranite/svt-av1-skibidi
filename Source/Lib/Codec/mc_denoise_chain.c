@@ -281,7 +281,7 @@ static bool mcd_parse_slocation(const char* s, McdDftCfg* dft) {
 
 static void mcd_cas_defaults(McdCasCfg* c) {
     c->sharpness  = 0.5f;
-    c->plane_mask = 0x7;
+    c->plane_mask = 0x1; /* VapourSynth-CAS defaults to luma-only on YUV */
 }
 
 static void mcd_tbil_defaults(McdTbilCfg* t) {

@@ -26,6 +26,7 @@
 #include "svt_threads.h"
 #if CONFIG_ENABLE_GPL_MVUTENSILS
 #include "mc_denoise_simd.h"
+#include "mc_denoise_cas.h"
 
 /* mc-denoise RTCD pointers and kernel declarations */
 uint64_t mcd_avx2_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
@@ -58,6 +59,14 @@ void mcd_avx512_halfpel_v_u16(const uint16_t* src, uint32_t sstride, uint32_t w,
                                 uint16_t* dst, uint32_t dstride, uint32_t maxval);
 int mcd_avx512_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
                                         uint32_t bitdepth);
+void mcd_avx2_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width,
+                         float sharp_weight, int32_t limit, int32_t peak);
+void mcd_avx2_cas_row_u16(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
+                          uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
+void mcd_avx512_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width,
+                           float sharp_weight, int32_t limit, int32_t peak);
+void mcd_avx512_cas_row_u16(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
+                            uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
 #endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 #if defined ARCH_X86_64
 #define AOM_ARCH_X86_64 ARCH_X86_64
@@ -712,6 +721,27 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
     }
 #else
     SET_ONLY_C(svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c);
+#endif
+#if defined(ARCH_X86_64) && EN_AVX512_SUPPORT
+    if (mcd_no_simd) {
+        SET_ONLY_C(svt_mcd_simd_cas_row_u8, svt_mcd_simd_cas_row_u8_c);
+        SET_ONLY_C(svt_mcd_simd_cas_row_u16, svt_mcd_simd_cas_row_u16_c);
+    } else {
+        SET_AVX2_AVX512(svt_mcd_simd_cas_row_u8, svt_mcd_simd_cas_row_u8_c, mcd_avx2_cas_row_u8, mcd_avx512_cas_row_u8);
+        SET_AVX2_AVX512(
+            svt_mcd_simd_cas_row_u16, svt_mcd_simd_cas_row_u16_c, mcd_avx2_cas_row_u16, mcd_avx512_cas_row_u16);
+    }
+#elif defined(ARCH_X86_64)
+    if (mcd_no_simd) {
+        SET_ONLY_C(svt_mcd_simd_cas_row_u8, svt_mcd_simd_cas_row_u8_c);
+        SET_ONLY_C(svt_mcd_simd_cas_row_u16, svt_mcd_simd_cas_row_u16_c);
+    } else {
+        SET_AVX2(svt_mcd_simd_cas_row_u8, svt_mcd_simd_cas_row_u8_c, mcd_avx2_cas_row_u8);
+        SET_AVX2(svt_mcd_simd_cas_row_u16, svt_mcd_simd_cas_row_u16_c, mcd_avx2_cas_row_u16);
+    }
+#else
+    SET_ONLY_C(svt_mcd_simd_cas_row_u8, svt_mcd_simd_cas_row_u8_c);
+    SET_ONLY_C(svt_mcd_simd_cas_row_u16, svt_mcd_simd_cas_row_u16_c);
 #endif
 #endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 

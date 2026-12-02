@@ -80,6 +80,10 @@ RTCD_EXTERN int(*svt_mcd_simd_mask_merge)(const McdPlane* src_planes, const McdP
                             uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth);
 RTCD_EXTERN int(*svt_mcd_simd_dfttest_plane_with_ctx)(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
                                         uint32_t bitdepth);
+RTCD_EXTERN void(*svt_mcd_simd_cas_row_u8)(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst,
+                                uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
+RTCD_EXTERN void(*svt_mcd_simd_cas_row_u16)(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
+                                 uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
 #endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 
 
