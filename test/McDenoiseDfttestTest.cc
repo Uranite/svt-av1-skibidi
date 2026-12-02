@@ -127,4 +127,42 @@ TEST(McDenoiseDfttestTest, UnityGainWhenSigmaZeroAcrossBlockSizesAndWindows) {
     }
 }
 
+TEST(McDenoiseDfttestTest, ConstantSlocationMatchesScalarSigmaBitExact) {
+    const uint32_t       w = 32, h = 24;
+    uint32_t             seed = 0xCAFEBABEu;
+    std::vector<uint8_t> src(w * h);
+    for (size_t i = 0; i < src.size(); ++i) {
+        src[i] = (uint8_t)(lcg(&seed) & 0xFFu);
+    }
+
+    McdDftCfg cfg_scalar = default_dft_cfg();
+    cfg_scalar.sigma     = 8.0f;
+    cfg_scalar.sloc_count = 0;
+
+    McdDftCfg cfg_sloc   = default_dft_cfg();
+    cfg_sloc.sigma       = 0.0f;
+    cfg_sloc.sloc_count  = 2;
+    cfg_sloc.sloc_freq[0] = 0.0f;
+    cfg_sloc.sloc_val[0]  = 8.0f;
+    cfg_sloc.sloc_freq[1] = 1.0f;
+    cfg_sloc.sloc_val[1]  = 8.0f;
+
+    McdDftCtx* ctx_scalar = nullptr;
+    McdDftCtx* ctx_sloc   = nullptr;
+    ASSERT_EQ(svt_mcd_dfttest_ctx_create_cfg(&cfg_scalar, &ctx_scalar), MCD_SUCCESS);
+    ASSERT_EQ(svt_mcd_dfttest_ctx_create_cfg(&cfg_sloc, &ctx_sloc), MCD_SUCCESS);
+
+    std::vector<uint8_t> dst_scalar(w * h, 0), dst_sloc(w * h, 0);
+    McdPlane             ps{w, h, w, false, src.data()};
+    McdPlane             p_scalar{w, h, w, false, dst_scalar.data()};
+    McdPlane             p_sloc{w, h, w, false, dst_sloc.data()};
+    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+    ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx_scalar, &ps, &p_scalar, 8), MCD_SUCCESS);
+    ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx_sloc, &ps, &p_sloc, 8), MCD_SUCCESS);
+    EXPECT_EQ(dst_scalar, dst_sloc);
+
+    svt_mcd_dfttest_ctx_destroy(&ctx_scalar);
+    svt_mcd_dfttest_ctx_destroy(&ctx_sloc);
+}
+
 }  // namespace

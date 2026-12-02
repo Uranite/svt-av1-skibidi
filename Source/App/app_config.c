@@ -1217,22 +1217,25 @@ ConfigDescription config_entry_specific[] = {
     {MC_DENOISE_THSAD_TOKEN,
      "Denoiser SAD threshold (8x8 block at 8-bit depth); raise for noisier content, default is 400 [0-10000]"},
 
-    {MC_DENOISE_BLKSIZE_TOKEN, "Motion-compensated denoiser analysis block size, default is 16 [8, 16, 32]"},
+    {MC_DENOISE_BLKSIZE_TOKEN,
+     "Motion-compensated denoiser analysis block size, default is 16 [4, 8, 16, 32, 64, 128]"},
 
     {MC_DENOISE_PREFILTER_TOKEN,
      "Spatial prefilter guiding the motion-compensated denoiser motion search, default is 1 [0: off, 1: dfttest]"},
 
-    {MC_DENOISE_SIGMA_TOKEN, "Scale percent of the dfttest prefilter noise sigma, default is 100 [1-1000]"},
+    {MC_DENOISE_SIGMA_TOKEN,
+     "dfttest prefilter noise sigma (vs-dfttest2 scale), default is -1 [-1/auto: Prefilter.DFTTEST, >=0.0: sigma]"},
 
     {MC_DENOISE_THSCD1_TOKEN,
      "Per-block scene change SAD threshold of the motion-compensated denoiser, default is 400 [0-10000]"},
 
     {MC_DENOISE_THSCD2_TOKEN,
-     "Percentage of changed blocks judged a scene change by the motion-compensated denoiser, default is 51 [0-100]"},
+     "Percentage of changed blocks judged a scene change by the motion-compensated denoiser, default is 51.0 "
+     "[0.0-100.0]"},
 
     {MC_DENOISE_LIMIT_TOKEN,
-     "Maximum absolute change vs. the source allowed by the motion-compensated denoiser (normalized 8-bit scale), "
-     "default is 0 [0: off, 1-255]"},
+     "Maximum absolute change vs. the source allowed by the motion-compensated denoiser (8-bit scale, vs-jetpack/"
+     "MVUtensils), default is 255.0 [0.0-255.0; 255.0/0.0: unlimited]"},
 
     {MC_DENOISE_CHAIN_TOKEN,
      "Stage-chain pipeline string for motion-compensated denoising "

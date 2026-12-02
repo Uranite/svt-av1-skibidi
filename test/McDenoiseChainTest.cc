@@ -92,9 +92,10 @@ TEST(McDenoiseChainTest, DefaultMatchesVsJetpackMcDegrainWithDfttest) {
     cfg.mc_denoise_thsad      = 400;
     cfg.mc_denoise_blksize    = 16;
     cfg.mc_denoise_prefilter  = 1;
-    cfg.mc_denoise_sigma      = 100;
+    cfg.mc_denoise_sigma      = -1.0f;
     cfg.mc_denoise_thscd1     = 400;
-    cfg.mc_denoise_thscd2     = 51;
+    cfg.mc_denoise_thscd2     = 51.0f;
+    cfg.mc_denoise_limit      = 255.0f;
     cfg.mc_denoise_comp_sharp = 0.25f;
 
     McdPipelineConfig pipe;
@@ -103,7 +104,14 @@ TEST(McDenoiseChainTest, DefaultMatchesVsJetpackMcDegrainWithDfttest) {
     EXPECT_EQ(pipe.search.count, 1u);
     EXPECT_EQ(pipe.search.filters[0].kind, MCD_FILT_DFTTEST);
     EXPECT_TRUE(pipe.search.filters[0].u.dft.mask);
-    EXPECT_EQ(pipe.search.filters[0].u.dft.legacy_sigma_pct, 100u);
+    EXPECT_EQ(pipe.search.filters[0].u.dft.legacy_sigma_pct, 0u);
+    ASSERT_EQ(pipe.search.filters[0].u.dft.sloc_count, 3u);
+    EXPECT_FLOAT_EQ(pipe.search.filters[0].u.dft.sloc_freq[0], 0.0f);
+    EXPECT_FLOAT_EQ(pipe.search.filters[0].u.dft.sloc_val[0], 4.0f);
+    EXPECT_FLOAT_EQ(pipe.search.filters[0].u.dft.sloc_freq[1], 0.2f);
+    EXPECT_FLOAT_EQ(pipe.search.filters[0].u.dft.sloc_val[1], 9.0f);
+    EXPECT_FLOAT_EQ(pipe.search.filters[0].u.dft.sloc_freq[2], 1.0f);
+    EXPECT_FLOAT_EQ(pipe.search.filters[0].u.dft.sloc_val[2], 15.0f);
     EXPECT_EQ(pipe.super_search.pel, 2);
     EXPECT_EQ(pipe.super_search.rfilter, 1);
     EXPECT_EQ(pipe.super_search.sharp, 2);
@@ -121,9 +129,50 @@ TEST(McDenoiseChainTest, DefaultMatchesVsJetpackMcDegrainWithDfttest) {
     EXPECT_EQ(pipe.recalc[0].thsad, 200);
     EXPECT_EQ(pipe.degrain.tr, 1u);
     EXPECT_EQ(pipe.degrain.thsad[0], 400);
+    EXPECT_FLOAT_EQ(pipe.degrain.thscd2, 51.0f);
+    EXPECT_FALSE(pipe.degrain.has_limit[0]);
     EXPECT_EQ(pipe.comp.count, 1u);
     EXPECT_EQ(pipe.comp.filters[0].kind, MCD_FILT_CAS);
     EXPECT_FLOAT_EQ(pipe.comp.filters[0].u.cas.sharpness, 0.25f);
+}
+
+TEST(McDenoiseChainTest, FlatFlagsUseUpstreamScalesAndGuardBlksize4) {
+    EbSvtAv1EncConfiguration cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.mc_denoise           = 1;
+    cfg.mc_denoise_tr        = 2;
+    cfg.mc_denoise_thsad     = 300;
+    cfg.mc_denoise_blksize   = 4;
+    cfg.mc_denoise_prefilter = 1;
+    cfg.mc_denoise_sigma     = 8.5f;
+    cfg.mc_denoise_thscd1    = 350;
+    cfg.mc_denoise_thscd2    = 50.5f;
+    cfg.mc_denoise_limit     = 2.5f;
+
+    McdPipelineConfig pipe;
+    char              err[256] = {0};
+    ASSERT_EQ(svt_mcd_pipeline_resolve(&cfg, &pipe, err, sizeof(err)), EB_ErrorNone) << err;
+    ASSERT_EQ(pipe.search.count, 1u);
+    EXPECT_EQ(pipe.search.filters[0].u.dft.sloc_count, 0u);
+    EXPECT_FLOAT_EQ(pipe.search.filters[0].u.dft.sigma, 8.5f);
+    EXPECT_FLOAT_EQ(pipe.search.filters[0].u.dft.sigma2, 8.5f);
+    EXPECT_TRUE(pipe.search.filters[0].u.dft.mask);
+    EXPECT_EQ(pipe.analyse.blksize, 4);
+    EXPECT_EQ(pipe.num_recalc, 0u);
+    EXPECT_FLOAT_EQ(pipe.degrain.thscd2, 50.5f);
+    EXPECT_TRUE(pipe.degrain.has_limit[0]);
+    EXPECT_FLOAT_EQ(pipe.degrain.limit[0], 2.5f);
+
+    /* CLI parameter parser checks */
+    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-sigma", "auto"), EB_ErrorNone);
+    EXPECT_FLOAT_EQ(cfg.mc_denoise_sigma, -1.0f);
+    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-sigma", "6.25"), EB_ErrorNone);
+    EXPECT_FLOAT_EQ(cfg.mc_denoise_sigma, 6.25f);
+    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-sigma", "-2"), EB_ErrorBadParameter);
+    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-thscd2", "51.5"), EB_ErrorNone);
+    EXPECT_FLOAT_EQ(cfg.mc_denoise_thscd2, 51.5f);
+    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-limit", "3.5"), EB_ErrorNone);
+    EXPECT_FLOAT_EQ(cfg.mc_denoise_limit, 3.5f);
 }
 
 TEST(McDenoiseChainTest, RejectsInvalidChains) {

@@ -998,19 +998,23 @@ EbErrorType svt_av1_verify_settings(SequenceControlSet* scs) {
             SVT_WARN("mc-denoise-thsad %u is unusually large; the supported range is [0,10000]\n",
                      config->mc_denoise_thsad);
         }
-        if (config->mc_denoise_sigma < 1 || config->mc_denoise_sigma > 1000) {
-            SVT_WARN("mc-denoise-sigma %u is outside the supported range [1,1000]\n", config->mc_denoise_sigma);
+        if (config->mc_denoise_sigma != -1.0f &&
+            (!isfinite(config->mc_denoise_sigma) || config->mc_denoise_sigma < 0.0f)) {
+            SVT_ERROR("The mc-denoise sigma must be -1 (auto: Prefilter.DFTTEST) or a finite float >= 0.0\n");
+            return_error = EB_ErrorBadParameter;
         }
         if (config->mc_denoise_thscd1 > 10000) {
             SVT_WARN("mc-denoise-thscd1 %u is unusually large; the supported range is [0,10000]\n",
                      config->mc_denoise_thscd1);
         }
-        if (config->mc_denoise_thscd2 > 100) {
-            SVT_ERROR("The mc-denoise changed block percentage is only supported for values in [0,100]\n");
+        if (!isfinite(config->mc_denoise_thscd2) || config->mc_denoise_thscd2 < 0.0f ||
+            config->mc_denoise_thscd2 > 100.0f) {
+            SVT_ERROR("The mc-denoise changed block percentage is only supported for values in [0.0,100.0]\n");
             return_error = EB_ErrorBadParameter;
         }
-        if (config->mc_denoise_limit > 255) {
-            SVT_ERROR("The mc-denoise pixel delta limit is only supported for values in [0,255]\n");
+        if (!isfinite(config->mc_denoise_limit) || config->mc_denoise_limit < 0.0f ||
+            config->mc_denoise_limit > 255.0f) {
+            SVT_ERROR("The mc-denoise pixel delta limit is only supported for values in [0.0,255.0]\n");
             return_error = EB_ErrorBadParameter;
         }
         {
@@ -1359,10 +1363,10 @@ EbErrorType svt_av1_set_default_params(EbSvtAv1EncConfiguration* config_ptr) {
     config_ptr->mc_denoise_thsad      = 400;
     config_ptr->mc_denoise_blksize    = 16;
     config_ptr->mc_denoise_prefilter  = 1;
-    config_ptr->mc_denoise_sigma      = 100;
+    config_ptr->mc_denoise_sigma      = -1.0f;
     config_ptr->mc_denoise_thscd1     = 400;
-    config_ptr->mc_denoise_thscd2     = 51;
-    config_ptr->mc_denoise_limit      = 0;
+    config_ptr->mc_denoise_thscd2     = 51.0f;
+    config_ptr->mc_denoise_limit      = 255.0f;
     config_ptr->mc_denoise_chain      = NULL;
     config_ptr->mc_denoise_comp_sharp = 0.0f;
 
@@ -1778,11 +1782,18 @@ void svt_av1_print_lib_params(SequenceControlSet* scs) {
                      config->mc_denoise_thsad,
                      config->mc_denoise_blksize,
                      config->mc_denoise_prefilter);
-            SVT_INFO("SVT [config]: mc denoise sigma / thscd1 / thscd2 / limit \t\t\t: %d / %d / %d / %d\n",
-                     config->mc_denoise_sigma,
-                     config->mc_denoise_thscd1,
-                     config->mc_denoise_thscd2,
-                     config->mc_denoise_limit);
+            if (config->mc_denoise_sigma < 0.0f) {
+                SVT_INFO("SVT [config]: mc denoise sigma / thscd1 / thscd2 / limit \t\t\t: auto / %u / %.2f / %.2f\n",
+                         config->mc_denoise_thscd1,
+                         config->mc_denoise_thscd2,
+                         config->mc_denoise_limit);
+            } else {
+                SVT_INFO("SVT [config]: mc denoise sigma / thscd1 / thscd2 / limit \t\t\t: %.2f / %u / %.2f / %.2f\n",
+                         config->mc_denoise_sigma,
+                         config->mc_denoise_thscd1,
+                         config->mc_denoise_thscd2,
+                         config->mc_denoise_limit);
+            }
             if (config->mc_denoise_comp_sharp > 0.0f || config->mc_denoise_chain) {
                 SVT_INFO("SVT [config]: mc denoise comp-sharp / chain \t\t\t\t: %.2f / %s\n",
                          config->mc_denoise_comp_sharp,
@@ -2877,6 +2888,38 @@ EB_API EbErrorType svt_av1_enc_parse_parameter(EbSvtAv1EncConfiguration* config_
         return EB_ErrorNone;
     }
 
+    if (!strcmp(name, "mc-denoise-sigma")) {
+        if (!strcmp(value, "auto")) {
+            config_struct->mc_denoise_sigma = -1.0f;
+            return EB_ErrorNone;
+        }
+        double sigma = 0.0;
+        if (str_to_double(value, &sigma, NULL) != EB_ErrorNone ||
+            (sigma != -1.0 && (!isfinite(sigma) || sigma < 0.0))) {
+            return EB_ErrorBadParameter;
+        }
+        config_struct->mc_denoise_sigma = (float)sigma;
+        return EB_ErrorNone;
+    }
+
+    if (!strcmp(name, "mc-denoise-thscd2")) {
+        double thscd2 = 0.0;
+        if (str_to_double(value, &thscd2, NULL) != EB_ErrorNone || !(thscd2 >= 0.0 && thscd2 <= 100.0)) {
+            return EB_ErrorBadParameter;
+        }
+        config_struct->mc_denoise_thscd2 = (float)thscd2;
+        return EB_ErrorNone;
+    }
+
+    if (!strcmp(name, "mc-denoise-limit")) {
+        double limit = 0.0;
+        if (str_to_double(value, &limit, NULL) != EB_ErrorNone || !(limit >= 0.0 && limit <= 255.0)) {
+            return EB_ErrorBadParameter;
+        }
+        config_struct->mc_denoise_limit = (float)limit;
+        return EB_ErrorNone;
+    }
+
     if (!strcmp(name, "mc-denoise-comp-sharp")) {
         double sharp = 0.0;
         if (str_to_double(value, &sharp, NULL) != EB_ErrorNone || !(sharp >= 0.0 && sharp <= 1.0)) {
@@ -3069,10 +3112,7 @@ EB_API EbErrorType svt_av1_enc_parse_parameter(EbSvtAv1EncConfiguration* config_
         {"mc-denoise-thsad", &config_struct->mc_denoise_thsad},
         {"mc-denoise-blksize", &config_struct->mc_denoise_blksize},
         {"mc-denoise-prefilter", &config_struct->mc_denoise_prefilter},
-        {"mc-denoise-sigma", &config_struct->mc_denoise_sigma},
         {"mc-denoise-thscd1", &config_struct->mc_denoise_thscd1},
-        {"mc-denoise-thscd2", &config_struct->mc_denoise_thscd2},
-        {"mc-denoise-limit", &config_struct->mc_denoise_limit},
         {"hierarchical-levels", &config_struct->hierarchical_levels},
         {"tier", &config_struct->tier},
         {"level", &config_struct->level},

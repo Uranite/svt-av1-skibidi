@@ -1400,7 +1400,8 @@ typedef struct EbSvtAv1EncConfiguration {
     * Default is 400. */
     uint32_t mc_denoise_thsad;
 
-    /* Motion-compensated denoiser analysis block size.
+    /* Analysis block size of the motion-compensated denoiser.
+    * Supported values: 4, 8, 16, 32, 64, 128 (MVUtensils blksize).
     *
     * Default is 16. */
     uint32_t mc_denoise_blksize;
@@ -1411,28 +1412,34 @@ typedef struct EbSvtAv1EncConfiguration {
     * Default is 1. */
     uint32_t mc_denoise_prefilter;
 
-    /* Scale (percent) of the dfttest prefilter noise sigma.
+    /* Spatial dfttest prefilter noise sigma on the native vs-dfttest2 scale
+    * (8-bit pixel noise std-dev, float >= 0.0), or -1.0f ("auto") to use the
+    * vs-jetpack Prefilter.DFTTEST frequency-dependent slocation profile
+    * {0.0: 4.0, 0.2: 9.0, 1.0: 15.0}.
     *
-    * Default is 100. */
-    uint32_t mc_denoise_sigma;
+    * Default is -1.0f. */
+    float mc_denoise_sigma;
 
     /* Per-block scene change SAD threshold. Uses the same normalized SAD
-    * unit as mc_denoise_thsad.
+    * unit as mc_denoise_thsad (MVUtensils thscd1).
     *
     * Default is 400. */
     uint32_t mc_denoise_thscd1;
 
-    /* Percentage of blocks above thscd1 required to judge a scene change.
-    * 0 still requires one changed block; 100 requires every block to change.
+    /* Percentage of blocks above thscd1 required to judge a scene change
+    * (MVUtensils / vs-jetpack thscd2, float in [0.0, 100.0]).
+    * 0.0 still requires one changed block; 100.0 requires every block to change.
     *
-    * Default is 51. */
-    uint32_t mc_denoise_thscd2;
+    * Default is 51.0f. */
+    float mc_denoise_thscd2;
 
     /* Maximum absolute output change vs. the source allowed by the
-    * motion-compensated denoiser (normalized 8-bit scale), 0 = unlimited.
+    * motion-compensated denoiser on the 8-bit scale (vs-jetpack mc_degrain /
+    * MVUtensils Degrain limit, float in [0.0, 255.0], scaled to native bit depth).
+    * 255.0f (or 0.0f) = unlimited.
     *
-    * Default is 0. */
-    uint32_t mc_denoise_limit;
+    * Default is 255.0f. */
+    float mc_denoise_limit;
 
     /* Optional stage-chain specification string for --mc-denoise-chain.
     * Owned by the app; deep-copied by the library on set_parameter.

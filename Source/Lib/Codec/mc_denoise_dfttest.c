@@ -141,6 +141,28 @@ static double dft_interp_sloc(double f, const float* freqs, const float* vals, u
     return (double)vals[count - 1];
 }
 
+/* Matches vs-dfttest2 to_func(..., norm=math.sqrt) for spatial (tbsize=1, ssystem=0):
+ * linearly interpolates sqrt(sigma_i) per axis so sx * sy stays on the native sigma scale. */
+static double dft_interp_sloc_sqrt(double f, const float* freqs, const float* vals, uint32_t count) {
+    if (count == 0) {
+        return 0.0;
+    }
+    const double v0 = vals[0] > 0.0f ? sqrt((double)vals[0]) : 0.0;
+    if (f <= (double)freqs[0]) {
+        return v0;
+    }
+    for (uint32_t i = 1; i < count; ++i) {
+        if (f <= (double)freqs[i]) {
+            const double a    = vals[i - 1] > 0.0f ? sqrt((double)vals[i - 1]) : 0.0;
+            const double b    = vals[i] > 0.0f ? sqrt((double)vals[i]) : 0.0;
+            const double span = (double)freqs[i] - (double)freqs[i - 1];
+            const double t    = (span > 1e-12) ? ((f - (double)freqs[i - 1]) / span) : 0.0;
+            return a + t * (b - a);
+        }
+    }
+    return vals[count - 1] > 0.0f ? sqrt((double)vals[count - 1]) : 0.0;
+}
+
 /* ---------------------------------------------------------------------- */
 /* 1D / 2D DFT transforms (fast length-16 radix-2 + general N)            */
 
@@ -394,8 +416,8 @@ int svt_mcd_dfttest_ctx_create_cfg(const McdDftCfg* cfg, McdDftCtx** out) {
                 const double       fr       = sqrt(0.5 * (lx * lx + ly * ly));
                 sv = dft_interp_sloc(fr, lfreq, lval, 3) * ((double)cfg->legacy_sigma_pct / 100.0);
             } else if (cfg->sloc_count >= 2) {
-                const double sx = dft_interp_sloc(lx, cfg->sloc_freq, cfg->sloc_val, cfg->sloc_count);
-                const double sy = dft_interp_sloc(ly, cfg->sloc_freq, cfg->sloc_val, cfg->sloc_count);
+                const double sx = dft_interp_sloc_sqrt(lx, cfg->sloc_freq, cfg->sloc_val, cfg->sloc_count);
+                const double sy = dft_interp_sloc_sqrt(ly, cfg->sloc_freq, cfg->sloc_val, cfg->sloc_count);
                 sv              = sx * sy;
             } else {
                 sv = (double)cfg->sigma;
