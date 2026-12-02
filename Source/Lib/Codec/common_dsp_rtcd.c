@@ -38,6 +38,14 @@ uint64_t mcd_avx2_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, int
                                 uint64_t bound);
 uint64_t mcd_avx2_sad_u16u8(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                                 uint64_t bound);
+uint64_t mcd_avx2_satd_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
+                            uint64_t bound);
+uint64_t mcd_avx2_satd_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+                              uint64_t bound);
+uint64_t mcd_avx512_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
+                             uint64_t bound);
+uint64_t mcd_avx512_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+                               uint64_t bound);
 void mcd_avx2_fetch_u8_row(const uint8_t* row, uint16_t* dst, uint32_t w);
 void mcd_avx2_halfpel_h_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
                                uint32_t dstride, uint32_t maxval);
@@ -601,58 +609,44 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
 #if CONFIG_ENABLE_GPL_MVUTENSILS
     const bool mcd_no_simd = svt_mcd_simd_disabled() != 0;
     /* mc-denoise SIMD dispatch */
-#if defined(ARCH_X86_64)
+#if defined(ARCH_X86_64) && EN_AVX512_SUPPORT
     if (mcd_no_simd) {
         SET_ONLY_C(svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c);
+        SET_ONLY_C(svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c);
+        SET_ONLY_C(svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c);
+        SET_ONLY_C(svt_mcd_simd_sad_u16u8, svt_mcd_simd_sad_u16u8_c);
+        SET_ONLY_C(svt_mcd_simd_satd_u8u8, svt_mcd_simd_satd_u8u8_c);
+        SET_ONLY_C(svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c);
+    } else {
+        SET_AVX2_AVX512(svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c, mcd_avx2_sad_u8u8, mcd_avx512_sad_u8u8);
+        SET_AVX2_AVX512(svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c, mcd_avx2_sad_u16u16, mcd_avx512_sad_u16u16);
+        SET_AVX2(svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c, mcd_avx2_sad_u8u16);
+        SET_AVX2(svt_mcd_simd_sad_u16u8, svt_mcd_simd_sad_u16u8_c, mcd_avx2_sad_u16u8);
+        SET_AVX2_AVX512(svt_mcd_simd_satd_u8u8, svt_mcd_simd_satd_u8u8_c, mcd_avx2_satd_u8u8, mcd_avx512_satd_u8u8);
+        SET_AVX2_AVX512(svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c, mcd_avx2_satd_u16u16, mcd_avx512_satd_u16u16);
+    }
+#elif defined(ARCH_X86_64)
+    if (mcd_no_simd) {
+        SET_ONLY_C(svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c);
+        SET_ONLY_C(svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c);
+        SET_ONLY_C(svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c);
+        SET_ONLY_C(svt_mcd_simd_sad_u16u8, svt_mcd_simd_sad_u16u8_c);
+        SET_ONLY_C(svt_mcd_simd_satd_u8u8, svt_mcd_simd_satd_u8u8_c);
+        SET_ONLY_C(svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c);
     } else {
         SET_AVX2(svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c, mcd_avx2_sad_u8u8);
+        SET_AVX2(svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c, mcd_avx2_sad_u16u16);
+        SET_AVX2(svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c, mcd_avx2_sad_u8u16);
+        SET_AVX2(svt_mcd_simd_sad_u16u8, svt_mcd_simd_sad_u16u8_c, mcd_avx2_sad_u16u8);
+        SET_AVX2(svt_mcd_simd_satd_u8u8, svt_mcd_simd_satd_u8u8_c, mcd_avx2_satd_u8u8);
+        SET_AVX2(svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c, mcd_avx2_satd_u16u16);
     }
 #else
     SET_ONLY_C(svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c);
-#endif
-#if defined(ARCH_X86_64)
-    if (mcd_no_simd) {
-        SET_ONLY_C(svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c);
-    } else {
-        SET_AVX2(svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c, mcd_avx2_sad_u16u16);
-    }
-#else
     SET_ONLY_C(svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c);
-#endif
-#if defined(ARCH_X86_64)
-    if (mcd_no_simd) {
-        SET_ONLY_C(svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c);
-    } else {
-        SET_AVX2(svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c, mcd_avx2_sad_u8u16);
-    }
-#else
     SET_ONLY_C(svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c);
-#endif
-#if defined(ARCH_X86_64)
-    if (mcd_no_simd) {
-        SET_ONLY_C(svt_mcd_simd_sad_u16u8, svt_mcd_simd_sad_u16u8_c);
-    } else {
-        SET_AVX2(svt_mcd_simd_sad_u16u8, svt_mcd_simd_sad_u16u8_c, mcd_avx2_sad_u16u8);
-    }
-#else
     SET_ONLY_C(svt_mcd_simd_sad_u16u8, svt_mcd_simd_sad_u16u8_c);
-#endif
-#if defined(ARCH_X86_64) && EN_AVX512_SUPPORT
-    if (mcd_no_simd) {
-        SET_ONLY_C(svt_mcd_simd_satd_u8u8, svt_mcd_simd_satd_u8u8_c);
-    } else {
-        SET_AVX512(svt_mcd_simd_satd_u8u8, svt_mcd_simd_satd_u8u8_c, mcd_avx512_satd_u8u8);
-    }
-#else
     SET_ONLY_C(svt_mcd_simd_satd_u8u8, svt_mcd_simd_satd_u8u8_c);
-#endif
-#if defined(ARCH_X86_64) && EN_AVX512_SUPPORT
-    if (mcd_no_simd) {
-        SET_ONLY_C(svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c);
-    } else {
-        SET_AVX512(svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c, mcd_avx512_satd_u16u16);
-    }
-#else
     SET_ONLY_C(svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c);
 #endif
 #if defined(ARCH_X86_64) && EN_AVX512_SUPPORT

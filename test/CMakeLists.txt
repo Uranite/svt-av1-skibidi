@@ -88,6 +88,7 @@ if(ENABLE_GPL_MVUTENSILS)
       McDenoiseCasTest.cc
       McDenoiseChainTest.cc
       McDenoiseDfttestTest.cc
+      McDenoiseMeTest.cc
       McDenoisePelRangeTest.cc
       McDenoiseSceneChangeTest.cc
       McDenoiseTbilateralTest.cc)

@@ -275,6 +275,8 @@ void svt_mcd_simd_reduce_row_u16_c(const uint16_t* src, uint32_t sstride, uint32
 struct McdPyramid {
     uint32_t n_planes;
     uint32_t n_levels;
+    uint32_t hpad;
+    uint32_t vpad;
     McdPlane planes[MCD_MAX_PLANES][MCD_PYR_MAX_LEVELS];
     void*    bufs[MCD_MAX_PLANES][MCD_PYR_MAX_LEVELS]; /* NULL at level 0 */
 };
@@ -312,6 +314,8 @@ int svt_mcd_pyramid_create_ex(const McdPlane* src_planes, uint32_t n_planes, uin
         return MCD_ERR_NOMEM;
     }
     p->n_planes = n_planes;
+    p->hpad     = hpad;
+    p->vpad     = vpad;
 
     cur_w    = src_planes[0].w;
     cur_h    = src_planes[0].h;
@@ -431,6 +435,14 @@ const McdPlane* svt_mcd_pyramid_get(const McdPyramid* p, uint32_t plane, uint32_
 
 uint32_t svt_mcd_pyramid_levels(const McdPyramid* p) {
     return p ? p->n_levels : 0;
+}
+
+uint32_t svt_mcd_pyramid_hpad(const McdPyramid* p) {
+    return p ? p->hpad : 0;
+}
+
+uint32_t svt_mcd_pyramid_vpad(const McdPyramid* p) {
+    return p ? p->vpad : 0;
 }
 
 /* ---------------------------------------------------------------------- */
@@ -994,6 +1006,14 @@ void svt_mcd_pelset_destroy(McdPelSet** p) {
 
 uint32_t svt_mcd_pelset_pel(const McdPelSet* s) {
     return s ? s->pel : 0u;
+}
+
+uint32_t svt_mcd_pelset_hpad(const McdPelSet* s) {
+    return s ? s->hpad : 0u;
+}
+
+uint32_t svt_mcd_pelset_vpad(const McdPelSet* s) {
+    return s ? s->vpad : 0u;
 }
 
 void svt_mcd_pelset_locate_hv(const McdPelSet* s, uint32_t plane, int32_t x_pel, int32_t y_pel, uint32_t w, uint32_t h,

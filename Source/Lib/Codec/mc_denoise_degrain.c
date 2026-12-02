@@ -162,7 +162,7 @@ static void mcd_copy_planes(const McdFrame* center, McdPlane* dst_planes, uint32
 int svt_mcd_degrain_frame(const McdFrame* center, const McdFrame* const* refs, const McdMeResult* const* results,
                           uint32_t n_refs, const McdConfig* cfg, McdPlane* dst_planes) {
     uint32_t  p, i, bx, by, lx, ly;
-    uint32_t  blk_w = 0, blk_h = 0, overlap = 0, step_w = 0, step_h = 0;
+    uint32_t  blk_w = 0, blk_h = 0, overlap = 0, overlap_v = 0, step_w = 0, step_h = 0;
     uint32_t  nbx = 0, nby = 0;
     uint32_t  n_planes, bd, pmax, w_l, h_l;
     size_t    blk_area;
@@ -246,19 +246,20 @@ int svt_mcd_degrain_frame(const McdFrame* center, const McdFrame* const* refs, c
             return MCD_ERR_PARAM;
         }
         if (i == 0) {
-            blk_w   = g->blk_w;
-            blk_h   = g->blk_h;
-            overlap = g->overlap;
-            nbx     = g->n_blks_x;
-            nby     = g->n_blks_y;
+            blk_w     = g->blk_w;
+            blk_h     = g->blk_h;
+            overlap   = g->overlap;
+            overlap_v = g->overlap_v ? g->overlap_v : g->overlap;
+            nbx       = g->n_blks_x;
+            nby       = g->n_blks_y;
             if (!blk_w || !blk_h || !nbx || !nby) {
                 return MCD_ERR_PARAM;
             }
-            if (overlap >= blk_w || overlap >= blk_h) {
+            if (overlap >= blk_w || overlap_v >= blk_h) {
                 return MCD_ERR_PARAM;
             }
             step_w = blk_w - overlap;
-            step_h = blk_h - overlap;
+            step_h = blk_h - overlap_v;
             w_l    = center->planes[0].w;
             h_l    = center->planes[0].h;
             /* the grid must cover the visible luma plane completely, since
@@ -270,8 +271,9 @@ int svt_mcd_degrain_frame(const McdFrame* center, const McdFrame* const* refs, c
                 return MCD_ERR_PARAM;
             }
         } else {
-            if (g->blk_w != blk_w || g->blk_h != blk_h || g->overlap != overlap || g->n_blks_x != nbx ||
-                g->n_blks_y != nby) {
+            const uint32_t g_ov_v = g->overlap_v ? g->overlap_v : g->overlap;
+            if (g->blk_w != blk_w || g->blk_h != blk_h || g->overlap != overlap || g_ov_v != overlap_v ||
+                g->n_blks_x != nbx || g->n_blks_y != nby) {
                 return MCD_ERR_PARAM;
             }
         }
@@ -301,7 +303,7 @@ int svt_mcd_degrain_frame(const McdFrame* center, const McdFrame* const* refs, c
     }
 
     mcd_window_1d(blk_w, overlap, qx);
-    mcd_window_1d(blk_h, overlap, qy);
+    mcd_window_1d(blk_h, overlap_v, qy);
 
     for (by = 0; by < nby; by++) {
         const uint32_t y0_l = by * step_h;
@@ -391,10 +393,16 @@ int svt_mcd_degrain_frame(const McdFrame* center, const McdFrame* const* refs, c
                         continue;
                     }
                     v = &results[i]->vecs[(size_t)by * nbx + bx];
-                    /* luma: origin*2 + vector (half-pel units); chroma: both
-                     * origin and vector divided by 2^ss, flooring            */
-                    fx = 2 * (int32_t)x0_p + mcd_floor_shr(v->x, ssx);
-                    fy = 2 * (int32_t)y0_p + mcd_floor_shr(v->y, ssy);
+                    {
+                        const int32_t pel  = (int32_t)svt_mcd_pelset_pel((const McdPelSet*)refs[i]->pel);
+                        const int32_t vpel = (results[i]->pel == 1u || results[i]->pel == 2u || results[i]->pel == 4u)
+                            ? (int32_t)results[i]->pel
+                            : pel;
+                        const int32_t vx   = (vpel == pel) ? v->x : (v->x * pel) / vpel;
+                        const int32_t vy   = (vpel == pel) ? v->y : (v->y * pel) / vpel;
+                        fx                 = pel * (int32_t)x0_p + mcd_floor_shr(vx, ssx);
+                        fy                 = pel * (int32_t)y0_p + mcd_floor_shr(vy, ssy);
+                    }
                     svt_mcd_pelset_fetch((const McdPelSet*)refs[i]->pel, p, fx, fy, bw, bh, comp);
                     svt_mcd_simd_degrain_add_ref(bacc, comp, w, (uint32_t)(bw * bh));
                 }

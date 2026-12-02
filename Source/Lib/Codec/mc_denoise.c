@@ -226,7 +226,11 @@ typedef struct SvtMcdState {
     EbHandle          mutex;
     McdPipelineConfig pipe;
     McdConfig         cfg;
-    uint32_t  ring_len; /* 2*tr + 1                            */
+    uint32_t          pad_search_h;
+    uint32_t          pad_search_v;
+    uint32_t          pad_comp_h;
+    uint32_t          pad_comp_v;
+    uint32_t          ring_len; /* 2*tr + 1                            */
     McdSlot*  ring;
     McdHold   hold[SVT_MCD_MAX_RELEASED]; /* sorted by picture_number           */
     uint32_t  hold_count;
@@ -283,18 +287,19 @@ static uint32_t mcd_align_stride(uint32_t samples) {
     return (samples + (MCD_STRIDE_ALIGN - 1)) & ~(MCD_STRIDE_ALIGN - 1);
 }
 
-/* Allocate a padded plane: margin of `pad` on all sides, data at the
- * visible origin. Returns MCD_SUCCESS or MCD_ERR_NOMEM. */
-static int mcd_alloc_padded_plane(uint32_t w, uint32_t h, bool highbd, McdPlane* pl, void** base, uint32_t pad) {
-    const uint32_t stride = mcd_align_stride(w + 2 * pad);
+/* Allocate a padded plane: margin of `hpad` left/right and `vpad` top/bottom,
+ * data at the visible origin. Returns MCD_SUCCESS or MCD_ERR_NOMEM. */
+static int mcd_alloc_padded_plane(uint32_t w, uint32_t h, bool highbd, McdPlane* pl, void** base, uint32_t hpad,
+                                  uint32_t vpad) {
+    const uint32_t stride = mcd_align_stride(w + 2u * hpad);
     const size_t   esz    = highbd ? sizeof(uint16_t) : sizeof(uint8_t);
     /* uninitialized malloc is safe: every byte that is ever read is written
-     * first — the visible core is filled by the copy/dfttest pass, the
+     * first — the visible core is filled by the copy/prefilter pass, the
      * replicated margin by mcd_replicate_margins; the stride-alignment slack
-     * columns past w + 2*pad are never read by any module (all reads are
+     * columns past w + 2*hpad are never read by any module (all reads are
      * clamped to the core +/- the replicated margin) */
     uint8_t* buf = NULL;
-    EB_MALLOC_NO_CHECK(buf, (size_t)stride * (h + 2 * pad) * esz);
+    EB_MALLOC_NO_CHECK(buf, (size_t)stride * (h + 2u * vpad) * esz);
     if (!buf) {
         return MCD_ERR_NOMEM;
     }
@@ -303,7 +308,7 @@ static int mcd_alloc_padded_plane(uint32_t w, uint32_t h, bool highbd, McdPlane*
     pl->h      = h;
     pl->stride = stride;
     pl->highbd = highbd;
-    pl->data   = buf + ((size_t)pad * stride + pad) * esz;
+    pl->data   = buf + ((size_t)vpad * stride + hpad) * esz;
     return MCD_SUCCESS;
 }
 
@@ -311,10 +316,9 @@ static void mcd_free_padded(void** buf) {
     EB_FREE(*buf);
 }
 
-/* Edge-replicate the margin of a padded plane (mirrors the module e2e test:
- * first left/right margins on the visible rows, then whole padded rows for
- * top/bottom). */
-static void mcd_replicate_margins(const McdPlane* pl, uint32_t pad) {
+/* Edge-replicate the margin of a padded plane (first left/right margins on the
+ * visible rows, then whole padded rows for top/bottom). */
+static void mcd_replicate_margins(const McdPlane* pl, uint32_t hpad, uint32_t vpad) {
     const uint32_t stride = pl->stride;
     const size_t   esz    = pl->highbd ? sizeof(uint16_t) : sizeof(uint8_t);
     uint8_t*       vis    = (uint8_t*)pl->data;
@@ -324,26 +328,21 @@ static void mcd_replicate_margins(const McdPlane* pl, uint32_t pad) {
         if (pl->highbd) {
             const uint16_t first = ((uint16_t*)row)[0];
             const uint16_t last  = ((uint16_t*)row)[pl->w - 1];
-            for (uint32_t x = 1; x <= pad; ++x) {
+            for (uint32_t x = 1; x <= hpad; ++x) {
                 ((uint16_t*)row)[-(int32_t)x]   = first;
                 ((uint16_t*)row)[pl->w - 1 + x] = last;
             }
         } else {
-            memset(row - pad, row[0], pad);
-            memset(row + pl->w, row[pl->w - 1], pad);
+            memset(row - hpad, row[0], hpad);
+            memset(row + pl->w, row[pl->w - 1], hpad);
         }
     }
-    /* Top/bottom margins: copy the whole padded row (including its left/right
-     * margins, already filled above). base points at buffer row 0, column 0;
-     * pl->data sits pad rows and pad columns into the buffer. The template
-     * rows are the first/last VISIBLE padded rows (pl->data's row shifted
-     * back to column 0), not the margin rows themselves. */
-    uint8_t*       base      = vis - ((size_t)pad * stride + pad) * esz;
-    const size_t   rowb      = (size_t)(pl->w + 2 * pad) * esz;
-    const uint8_t* firstrow  = vis - (size_t)pad * esz;
-    const uint8_t* lastrow   = vis + (size_t)(pl->h - 1) * stride * esz - (size_t)pad * esz;
+    uint8_t*       base      = vis - ((size_t)vpad * stride + hpad) * esz;
+    const size_t   rowb      = (size_t)(pl->w + 2u * hpad) * esz;
+    const uint8_t* firstrow  = vis - (size_t)hpad * esz;
+    const uint8_t* lastrow   = vis + (size_t)(pl->h - 1) * stride * esz - (size_t)hpad * esz;
     uint8_t*       lastrow_w = (uint8_t*)lastrow; /* mutable alias for the dest */
-    for (uint32_t y = 0; y < pad; ++y) {
+    for (uint32_t y = 0; y < vpad; ++y) {
         memcpy(base + (size_t)y * stride * esz, firstrow, rowb);
         memcpy(lastrow_w + (size_t)(y + 1) * stride * esz, lastrow, rowb);
     }
@@ -844,7 +843,8 @@ static int mcd_bufs_build_search(SvtMcdState* s, McdBufs* b) {
                                         fr->planes[p].highbd,
                                         &fr->fplanes[p],
                                         &b->fplane_buf[p],
-                                        MCD_PAD_SEARCH);
+                                        s->pad_search_h,
+                                        s->pad_search_v);
             if (rc) {
                 goto unlock;
             }
@@ -863,17 +863,17 @@ static int mcd_bufs_build_search(SvtMcdState* s, McdBufs* b) {
             goto unlock;
         }
         for (uint32_t p = 0; p < fr->num_planes; ++p) {
-            mcd_replicate_margins(&fr->fplanes[p], MCD_PAD_SEARCH);
+            mcd_replicate_margins(&fr->fplanes[p], s->pad_search_h, s->pad_search_v);
         }
         fr->prefiltered = true;
     }
 
     if (!fr->pyr_valid) {
-        const uint32_t max_levels = s->pipe.super_search.onelevel ? 1u : 4u;
+        const uint32_t max_levels = s->pipe.super_search.onelevel ? 1u : 12u;
         rc                        = svt_mcd_pyramid_create_ex(fr->fplanes,
                                                               fr->num_planes,
-                                                              MCD_PAD_SEARCH,
-                                                              MCD_PAD_SEARCH,
+                                                              s->pad_search_h,
+                                                              s->pad_search_v,
                                                               max_levels,
                                                               s->pipe.super_search.rfilter,
                                                               (McdPyramid**)&fr->pyr);
@@ -899,7 +899,6 @@ static int mcd_bufs_build_pel(SvtMcdState* s, McdBufs* b) {
         return rc;
     }
     if (!b->frame.pel_valid) {
-        const uint32_t  pad         = 32u + (s->cfg.blksize >> 1);
         const McdPlane* pel_src     = b->frame.planes;
         void*           comp_buf[3] = {0};
         McdPlane        comp_pl[3];
@@ -934,17 +933,15 @@ static int mcd_bufs_build_pel(SvtMcdState* s, McdBufs* b) {
             }
         }
         if (rc == MCD_SUCCESS) {
-            const uint32_t hpad = (uint32_t)s->pipe.super_comp.hpad > pad ? (uint32_t)s->pipe.super_comp.hpad : pad;
-            const uint32_t vpad = (uint32_t)s->pipe.super_comp.vpad > pad ? (uint32_t)s->pipe.super_comp.vpad : pad;
-            rc                  = svt_mcd_pelset_create_ex(pel_src,
-                                                           b->frame.num_planes,
-                                                           b->frame.bitdepth,
-                                                           hpad,
-                                                           vpad,
-                                                           2u,
-                                                           s->pipe.super_comp.sharp,
-                                                           NULL,
-                                                           (McdPelSet**)&b->frame.pel);
+            rc = svt_mcd_pelset_create_ex(pel_src,
+                                          b->frame.num_planes,
+                                          b->frame.bitdepth,
+                                          s->pad_comp_h,
+                                          s->pad_comp_v,
+                                          (uint32_t)s->pipe.super_comp.pel,
+                                          s->pipe.super_comp.sharp,
+                                          NULL,
+                                          (McdPelSet**)&b->frame.pel);
         }
         for (uint32_t p = 0; p < 3; ++p) {
             EB_FREE(comp_buf[p]);
@@ -967,27 +964,18 @@ static int mcd_bufs_build_me_pel(SvtMcdState* s, McdBufs* b) {
     int rc = MCD_SUCCESS;
     svt_block_on_mutex(b->build_mutex);
     if (!b->frame.me_pel_valid) {
-        const uint32_t  pad = 32u + (s->cfg.blksize >> 1); /* MCD_ME_EDGE_PAD + blk/2 */
-        const McdPlane* src = b->frame.prefiltered ? &b->frame.fplanes[0] : &b->frame.planes[0];
-        /* The padded search plane's margin is MCD_PAD_SEARCH; when it equals
-         * the ME margin, fplanes[0] IS byte-identical to what phase 0 of the
-         * pelset would be (same pad, stride and edge replication), so adopt
-         * its storage instead of rebuilding one padded luma plane per slot.
-         * mcd_bufs_free_caches destroys me_pel before freeing fplane_buf. */
-        const uint32_t  hpad   = (uint32_t)s->pipe.super_search.hpad > pad ? (uint32_t)s->pipe.super_search.hpad : pad;
-        const uint32_t  vpad   = (uint32_t)s->pipe.super_search.vpad > pad ? (uint32_t)s->pipe.super_search.vpad : pad;
-        const McdPlane* borrow = (b->fplane_buf[0] && hpad == MCD_PAD_SEARCH && vpad == MCD_PAD_SEARCH)
-            ? &b->frame.fplanes[0]
-            : NULL;
-        rc                     = svt_mcd_pelset_create_ex(src,
-                                                          1u,
-                                                          b->frame.bitdepth,
-                                                          hpad,
-                                                          vpad,
-                                                          2u,
-                                                          s->pipe.super_search.sharp,
-                                                          borrow,
-                                                          (McdPelSet**)&b->frame.me_pel);
+        const McdPlane* src         = b->frame.prefiltered ? b->frame.fplanes : b->frame.planes;
+        const uint32_t  n_planes_me = (s->pipe.super_search.chroma && b->frame.num_planes == 3u) ? 3u : 1u;
+        const McdPlane* borrow      = (b->fplane_buf[0] != NULL) ? &b->frame.fplanes[0] : NULL;
+        rc                          = svt_mcd_pelset_create_ex(src,
+                                                               n_planes_me,
+                                                               b->frame.bitdepth,
+                                                               s->pad_search_h,
+                                                               s->pad_search_v,
+                                                               (uint32_t)s->pipe.super_search.pel,
+                                                               s->pipe.super_search.sharp,
+                                                               borrow,
+                                                               (McdPelSet**)&b->frame.me_pel);
         if (rc == MCD_SUCCESS) {
             b->frame.me_pel_valid = true;
         }
@@ -1176,16 +1164,11 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
         mcd_bufs_maybe_recycle_pix(s, neigh);
         svt_release_mutex(s->mutex);
         McdMeResult* res = NULL;
-        rc               = svt_mcd_me_analyze_s(fr, &neigh->frame, pop->neigh_delta[i], &s->cfg, pop->me_scratch, &res);
+        rc               = svt_mcd_me_analyze_cfg(
+            fr, &neigh->frame, pop->neigh_delta[i], &s->pipe.analyse, &s->pipe.degrain, pop->me_scratch, &res);
         for (uint32_t r = 0; rc == MCD_SUCCESS && r < s->pipe.num_recalc; ++r) {
-            McdConfig rcfg = s->cfg;
-            rcfg.satd      = s->pipe.recalc[r].satd;
-            if (s->pipe.recalc[r].thsad > 0) {
-                rcfg.thsad = (uint32_t)(s->pipe.recalc[r].thsad * 2);
-            }
-            if (res->blk_w >= 8) {
-                rc = svt_mcd_me_recalculate_s(fr, &neigh->frame, &rcfg, pop->me_scratch, res);
-            }
+            rc = svt_mcd_me_recalculate_cfg(
+                fr, &neigh->frame, &s->pipe.recalc[r], &s->pipe.degrain, pop->me_scratch, res);
         }
         if (rc == MCD_ERR_PARAM) {
             /* geometry mismatch (e.g. dynamic resolution change): skip
@@ -1276,6 +1259,28 @@ EbErrorType svt_mcd_state_create(void** state_ptr, const EbSvtAv1EncConfiguratio
     s->cfg.thscd2_pct = (uint32_t)(s->pipe.degrain.thscd2 + 0.5f);
     s->cfg.limit      = s->pipe.degrain.has_limit[0] ? (uint32_t)(s->pipe.degrain.limit[0] + 0.5f) : 0u;
     s->cfg.satd       = s->pipe.analyse.satd;
+
+    {
+        uint32_t max_bw = (uint32_t)s->pipe.analyse.blksize;
+        uint32_t max_bh = (uint32_t)(s->pipe.analyse.blksizev > 0 ? s->pipe.analyse.blksizev : s->pipe.analyse.blksize);
+        for (uint32_t r = 0; r < s->pipe.num_recalc; ++r) {
+            const uint32_t rw = (uint32_t)s->pipe.recalc[r].blksize;
+            const uint32_t rh =
+                (uint32_t)(s->pipe.recalc[r].blksizev > 0 ? s->pipe.recalc[r].blksizev : s->pipe.recalc[r].blksize);
+            if (rw > max_bw) max_bw = rw;
+            if (rh > max_bh) max_bh = rh;
+        }
+        const uint32_t sh_base = (uint32_t)s->pipe.super_search.hpad > 32u ? (uint32_t)s->pipe.super_search.hpad : 32u;
+        const uint32_t sv_base = (uint32_t)s->pipe.super_search.vpad > 32u ? (uint32_t)s->pipe.super_search.vpad : 32u;
+        const uint32_t ch_base = (uint32_t)s->pipe.super_comp.hpad > 32u ? (uint32_t)s->pipe.super_comp.hpad : 32u;
+        const uint32_t cv_base = (uint32_t)s->pipe.super_comp.vpad > 32u ? (uint32_t)s->pipe.super_comp.vpad : 32u;
+        s->pad_search_h        = sh_base + max_bw;
+        s->pad_search_v        = sv_base + max_bh;
+        if (s->pad_search_h < MCD_PAD_SEARCH) s->pad_search_h = MCD_PAD_SEARCH;
+        if (s->pad_search_v < MCD_PAD_SEARCH) s->pad_search_v = MCD_PAD_SEARCH;
+        s->pad_comp_h = ch_base + max_bw;
+        s->pad_comp_v = cv_base + max_bh;
+    }
 
     s->ring_len = 2u * s->cfg.tr + 1u;
     EB_MALLOC_NO_CHECK(s->ring, sizeof(McdSlot) * s->ring_len);

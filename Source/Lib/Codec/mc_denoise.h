@@ -191,6 +191,8 @@ int             svt_mcd_pyramid_create_ex(const McdPlane* src_planes, uint32_t n
 void            svt_mcd_pyramid_destroy(McdPyramid** p);
 const McdPlane* svt_mcd_pyramid_get(const McdPyramid* p, uint32_t plane, uint32_t level);
 uint32_t        svt_mcd_pyramid_levels(const McdPyramid* p);
+uint32_t        svt_mcd_pyramid_hpad(const McdPyramid* p);
+uint32_t        svt_mcd_pyramid_vpad(const McdPyramid* p);
 
 typedef struct McdPelSet McdPelSet; /* opaque */
 
@@ -217,6 +219,8 @@ int      svt_mcd_pelset_create_borrow0(const McdPlane* src_planes, uint32_t n_pl
                                        const McdPlane* borrow0, McdPelSet** out);
 void     svt_mcd_pelset_destroy(McdPelSet** p);
 uint32_t svt_mcd_pelset_pel(const McdPelSet* s);
+uint32_t svt_mcd_pelset_hpad(const McdPelSet* s);
+uint32_t svt_mcd_pelset_vpad(const McdPelSet* s);
 
 /* Copy a w x h block whose top-left corner is at (x_pel, y_pel) in sub-pel
  * units of this pelset (1/2/4-pel). dst is uint16_t[w * h] and holds
@@ -271,51 +275,36 @@ int svt_mcd_prefilter_mask_merge(const McdPlane* src_planes, const McdPlane* fil
 /* mc_denoise_me.c — motion analysis                                        */
 
 typedef struct McdVector {
-    int32_t x, y; /* half-pel luma samples, relative to block origin  */
-    int32_t sad_norm; /* normalized SAD (see mcd_norm_sad)                */
+    int32_t x, y; /* sub-pel luma samples (pel = 1, 2, or 4), relative to block origin */
+    int32_t sad_norm; /* normalized SAD (legacy compat)                                    */
+    int64_t sad; /* exact MVUtensils raw SAD (or SATD+chromaSAD when satd=true)       */
 } McdVector;
 
 typedef struct McdMeResult {
-    uint32_t   blk_w, blk_h, overlap; /* final grid geometry (post-recalc)     */
-    uint32_t   n_blks_x, n_blks_y; /* block grid covering the frame         */
-    McdVector* vecs; /* n_blks_x*n_blks_y, row-major          */
-    bool       scene_change; /* true if vs ref judged a scene change  */
+    uint32_t   blk_w, blk_h, overlap, overlap_v; /* final grid geometry (post-recalc) */
+    uint32_t   pel; /* sub-pel precision (1, 2, or 4)                    */
+    bool       chroma; /* whether chroma SAD was included in vecs[].sad     */
+    uint32_t   n_blks_x, n_blks_y; /* block grid covering the frame                     */
+    McdVector* vecs; /* n_blks_x*n_blks_y, row-major                      */
+    bool       scene_change; /* true if vs ref judged a scene change              */
 } McdMeResult;
 
-/* Hierarchical EPZ analysis of cur vs ref (both must be PREFILTERED frames
- * with pyr caches built by the glue: cur->pyr/ref->pyr over fplanes).
- * Search: coarsest level small exhaustive, finer levels hexagon refinement
- * around predictors {parent-scaled, left, top, top-right, median, zero},
- * cost = SAD(Y)+SAD(U)+SAD(V) [SATD(Y) at level 0 when cfg->satd] +
- *        (lambda * dist^2) >> 8, lambda = 100 * blkArea/64 * pmax/255,
- * half-pel refinement at level 0 (via the prefiltered luma half-pel phases
- * built internally by this module). delta is signed frame distance
- * (positive = ref is in the past). Grid geometry in *out matches
- * cfg->blksize with overlap blksize/2.                                      */
 int svt_mcd_me_analyze(const McdFrame* cur, const McdFrame* ref, int32_t delta, const McdConfig* cfg,
                        McdMeResult** out);
 
-/* Reusable per-caller scratch for the motion analysis passes (predictor
- * fields; a few hundred KB at 1080p). Create one per calling thread context
- * and share it across calls that are serialized on the caller's side (the
- * scratch is owned by one analyze call at a time). The plain entry points
- * above behave exactly like the _s variants with a NULL scratch (they
- * allocate internally and free before returning). */
 typedef struct McdMeScratch McdMeScratch;
 int                         svt_mcd_me_scratch_create(McdMeScratch** out);
 void                        svt_mcd_me_scratch_destroy(McdMeScratch** s);
 int svt_mcd_me_analyze_s(const McdFrame* cur, const McdFrame* ref, int32_t delta, const McdConfig* cfg,
                          McdMeScratch* scratch, McdMeResult** out);
+int svt_mcd_me_analyze_cfg(const McdFrame* cur, const McdFrame* ref, int32_t delta, const McdAnalyseCfg* acfg,
+                           const McdDegrainCfg* dcfg, McdMeScratch* scratch, McdMeResult** out);
 
-/* Refinement pass on the same pair (prefiltered frames): re-grids the
- * vectors to blksize/2 with overlap blksize/4, recomputes every normalized
- * SAD from the prefiltered pixels at half-pel precision, and re-searches
- * (small hexagon, radius 2 half-pel) only blocks whose SAD exceeds
- * thsad/2. inout is mutated (vecs reallocated). */
-int svt_mcd_me_recalculate(const McdFrame* cur, const McdFrame* ref, const McdConfig* cfg, McdMeResult* inout);
-/* Scratch-sharing variant of svt_mcd_me_recalculate (same semantics). */
+int  svt_mcd_me_recalculate(const McdFrame* cur, const McdFrame* ref, const McdConfig* cfg, McdMeResult* inout);
 int  svt_mcd_me_recalculate_s(const McdFrame* cur, const McdFrame* ref, const McdConfig* cfg, McdMeScratch* scratch,
                               McdMeResult* inout);
+int  svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const McdRecalcCfg* rcfg,
+                                const McdDegrainCfg* dcfg, McdMeScratch* scratch, McdMeResult* inout);
 void svt_mcd_me_result_free(McdMeResult** r);
 
 /* ---------------------------------------------------------------------- */
