@@ -249,7 +249,10 @@ typedef struct SvtMcdState {
     uint32_t   in_copy; /* pixel copies running outside the
                                            mutex (defensive teardown wait)    */
     EbHandle    done_semaphore; /* posted once per finished denoise    */
-    McdDftCtx*  dft_ctx; /* shared dfttest constant tables      */
+    McdDftCtx*  dft_ctx; /* shared legacy dfttest tables        */
+    McdDftCtx*  pre_dft_ctx[MCD_MAX_BRANCH_FILTERS];
+    McdDftCtx*  search_dft_ctx[MCD_MAX_BRANCH_FILTERS];
+    McdDftCtx*  comp_dft_ctx[MCD_MAX_BRANCH_FILTERS];
     McdTbilCtx* pre_tbil_ctx[MCD_MAX_BRANCH_FILTERS];
     McdTbilCtx* search_tbil_ctx[MCD_MAX_BRANCH_FILTERS];
     McdTbilCtx* comp_tbil_ctx[MCD_MAX_BRANCH_FILTERS];
@@ -637,19 +640,16 @@ static void mcd_copy_plane_core(const McdPlane* src, McdPlane* dst) {
 /* Execute a single spatial filter spec from src_planes[] into dst_planes[].
  * src_planes and dst_planes must not alias. */
 static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSpec* spec,
-                                  const McdTbilCtx* cached_tbil, const McdPlane* src_planes, McdPlane* dst_planes,
-                                  uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth) {
+                                  const McdDftCtx* cached_dft, const McdTbilCtx* cached_tbil,
+                                  const McdPlane* src_planes, McdPlane* dst_planes, uint32_t n_planes, uint32_t x_ss,
+                                  uint32_t y_ss, uint32_t bitdepth) {
+    (void)s;
     if (spec->kind == MCD_FILT_DFTTEST) {
         const McdDftCfg* dcfg     = &spec->u.dft;
         McdDftCtx*       temp_ctx = NULL;
-        const McdDftCtx* use_ctx  = s->dft_ctx;
-        if (!use_ctx || dcfg->legacy_sigma_pct != s->cfg.sigma_pct) {
-            uint32_t pct = dcfg->legacy_sigma_pct ? dcfg->legacy_sigma_pct
-                                                  : (uint32_t)(dcfg->sigma * 10.0f + 0.5f);
-            if (pct == 0) {
-                pct = 1;
-            }
-            if (svt_mcd_dfttest_ctx_create(pct, &temp_ctx) != MCD_SUCCESS) {
+        const McdDftCtx* use_ctx  = cached_dft;
+        if (!use_ctx) {
+            if (svt_mcd_dfttest_ctx_create_cfg(dcfg, &temp_ctx) != MCD_SUCCESS) {
                 return MCD_ERR_NOMEM;
             }
             use_ctx = temp_ctx;
@@ -717,7 +717,7 @@ static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSp
 
 /* Apply a spatial filter branch (0..MCD_MAX_BRANCH_FILTERS) from src_planes[]
  * into dst_planes[] (dst_planes may alias src_planes). */
-static int mcd_run_spatial_branch(const SvtMcdState* s, const McdFilterBranch* branch,
+static int mcd_run_spatial_branch(const SvtMcdState* s, const McdFilterBranch* branch, McdDftCtx* const* dft_ctxs,
                                   McdTbilCtx* const* tbil_ctxs, const McdPlane* src_planes, McdPlane* dst_planes,
                                   uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth) {
     if (branch->count == 0) {
@@ -759,6 +759,7 @@ static int mcd_run_spatial_branch(const SvtMcdState* s, const McdFilterBranch* b
         McdPlane*  cur_out = (is_last && !in_place) ? dst_planes : tmp_pl[i & 1u];
         rc                 = mcd_run_spatial_filter(s,
                                                     &branch->filters[i],
+                                                    dft_ctxs ? dft_ctxs[i] : NULL,
                                                     tbil_ctxs ? tbil_ctxs[i] : NULL,
                                                     cur_in,
                                                     cur_out,
@@ -795,8 +796,16 @@ static int mcd_bufs_build_pre_locked(const SvtMcdState* s, McdBufs* b) {
     }
     int rc = MCD_SUCCESS;
     if (s->pipe.pre.count > 0) {
-        rc = mcd_run_spatial_branch(
-            s, &s->pipe.pre, s->pre_tbil_ctx, fr->planes, fr->planes, fr->num_planes, fr->x_ss, fr->y_ss, fr->bitdepth);
+        rc = mcd_run_spatial_branch(s,
+                                    &s->pipe.pre,
+                                    s->pre_dft_ctx,
+                                    s->pre_tbil_ctx,
+                                    fr->planes,
+                                    fr->planes,
+                                    fr->num_planes,
+                                    fr->x_ss,
+                                    fr->y_ss,
+                                    fr->bitdepth);
     }
     if (rc == MCD_SUCCESS) {
         fr->pre_done = true;
@@ -842,6 +851,7 @@ static int mcd_bufs_build_search(SvtMcdState* s, McdBufs* b) {
         }
         rc = mcd_run_spatial_branch(s,
                                     &s->pipe.search,
+                                    s->search_dft_ctx,
                                     s->search_tbil_ctx,
                                     fr->planes,
                                     fr->fplanes,
@@ -903,6 +913,7 @@ static int mcd_bufs_build_pel(SvtMcdState* s, McdBufs* b) {
             if (rc == MCD_SUCCESS) {
                 rc = mcd_run_spatial_branch(s,
                                             &s->pipe.comp,
+                                            s->comp_dft_ctx,
                                             s->comp_tbil_ctx,
                                             b->frame.planes,
                                             comp_pl,
@@ -1275,26 +1286,42 @@ EbErrorType svt_mcd_state_create(void** state_ptr, const EbSvtAv1EncConfiguratio
     if (rc == EB_ErrorNone) {
         const uint32_t bd = cfg->encoder_bit_depth >= 8 ? cfg->encoder_bit_depth : 8u;
         for (uint32_t i = 0; rc == EB_ErrorNone && i < s->pipe.pre.count; ++i) {
-            if (s->pipe.pre.filters[i].kind == MCD_FILT_TBILATERAL &&
-                svt_mcd_tbil_ctx_create(&s->pipe.pre.filters[i].u.tbil, bd, &s->pre_tbil_ctx[i]) != MCD_SUCCESS) {
+            if (s->pipe.pre.filters[i].kind == MCD_FILT_DFTTEST &&
+                svt_mcd_dfttest_ctx_create_cfg(&s->pipe.pre.filters[i].u.dft, &s->pre_dft_ctx[i]) != MCD_SUCCESS) {
+                rc = EB_ErrorInsufficientResources;
+            } else if (s->pipe.pre.filters[i].kind == MCD_FILT_TBILATERAL &&
+                       svt_mcd_tbil_ctx_create(&s->pipe.pre.filters[i].u.tbil, bd, &s->pre_tbil_ctx[i]) !=
+                           MCD_SUCCESS) {
                 rc = EB_ErrorInsufficientResources;
             }
         }
         for (uint32_t i = 0; rc == EB_ErrorNone && i < s->pipe.search.count; ++i) {
-            if (s->pipe.search.filters[i].kind == MCD_FILT_TBILATERAL &&
-                svt_mcd_tbil_ctx_create(&s->pipe.search.filters[i].u.tbil, bd, &s->search_tbil_ctx[i]) != MCD_SUCCESS) {
+            if (s->pipe.search.filters[i].kind == MCD_FILT_DFTTEST &&
+                svt_mcd_dfttest_ctx_create_cfg(&s->pipe.search.filters[i].u.dft, &s->search_dft_ctx[i]) !=
+                    MCD_SUCCESS) {
+                rc = EB_ErrorInsufficientResources;
+            } else if (s->pipe.search.filters[i].kind == MCD_FILT_TBILATERAL &&
+                       svt_mcd_tbil_ctx_create(&s->pipe.search.filters[i].u.tbil, bd, &s->search_tbil_ctx[i]) !=
+                           MCD_SUCCESS) {
                 rc = EB_ErrorInsufficientResources;
             }
         }
         for (uint32_t i = 0; rc == EB_ErrorNone && i < s->pipe.comp.count; ++i) {
-            if (s->pipe.comp.filters[i].kind == MCD_FILT_TBILATERAL &&
-                svt_mcd_tbil_ctx_create(&s->pipe.comp.filters[i].u.tbil, bd, &s->comp_tbil_ctx[i]) != MCD_SUCCESS) {
+            if (s->pipe.comp.filters[i].kind == MCD_FILT_DFTTEST &&
+                svt_mcd_dfttest_ctx_create_cfg(&s->pipe.comp.filters[i].u.dft, &s->comp_dft_ctx[i]) != MCD_SUCCESS) {
+                rc = EB_ErrorInsufficientResources;
+            } else if (s->pipe.comp.filters[i].kind == MCD_FILT_TBILATERAL &&
+                       svt_mcd_tbil_ctx_create(&s->pipe.comp.filters[i].u.tbil, bd, &s->comp_tbil_ctx[i]) !=
+                           MCD_SUCCESS) {
                 rc = EB_ErrorInsufficientResources;
             }
         }
     }
     if (rc != EB_ErrorNone) {
         for (uint32_t i = 0; i < MCD_MAX_BRANCH_FILTERS; ++i) {
+            svt_mcd_dfttest_ctx_destroy(&s->pre_dft_ctx[i]);
+            svt_mcd_dfttest_ctx_destroy(&s->search_dft_ctx[i]);
+            svt_mcd_dfttest_ctx_destroy(&s->comp_dft_ctx[i]);
             svt_mcd_tbil_ctx_destroy(&s->pre_tbil_ctx[i]);
             svt_mcd_tbil_ctx_destroy(&s->search_tbil_ctx[i]);
             svt_mcd_tbil_ctx_destroy(&s->comp_tbil_ctx[i]);
@@ -1394,6 +1421,9 @@ void svt_mcd_state_destroy(void** state_ptr) {
     EB_FREE(s->ring);
     EB_DESTROY_MUTEX(s->mutex);
     for (uint32_t i = 0; i < MCD_MAX_BRANCH_FILTERS; ++i) {
+        svt_mcd_dfttest_ctx_destroy(&s->pre_dft_ctx[i]);
+        svt_mcd_dfttest_ctx_destroy(&s->search_dft_ctx[i]);
+        svt_mcd_dfttest_ctx_destroy(&s->comp_dft_ctx[i]);
         svt_mcd_tbil_ctx_destroy(&s->pre_tbil_ctx[i]);
         svt_mcd_tbil_ctx_destroy(&s->search_tbil_ctx[i]);
         svt_mcd_tbil_ctx_destroy(&s->comp_tbil_ctx[i]);

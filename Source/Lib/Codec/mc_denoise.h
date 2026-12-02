@@ -260,6 +260,7 @@ int svt_mcd_dfttest_plane(const McdPlane* src, McdPlane* dst, uint32_t sigma_pct
  * (read-only after creation); saves rebuilding the tables per call. */
 typedef struct McdDftCtx McdDftCtx;
 int                      svt_mcd_dfttest_ctx_create(uint32_t sigma_pct, McdDftCtx** out);
+int                      svt_mcd_dfttest_ctx_create_cfg(const McdDftCfg* cfg, McdDftCtx** out);
 void                     svt_mcd_dfttest_ctx_destroy(McdDftCtx** ctx);
 /* Same filter as svt_mcd_dfttest_plane, using the caller's context (which must
  * have been created with the same sigma_pct the plain call would pass). */

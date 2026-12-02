@@ -1,45 +1,36 @@
 /*
- * Copyright (c) 2026, Simulp
+ * Copyright (c) 2022-2025 AmusementClub (vs-dfttest2)
+ * Copyright (c) 2026 Simulp (SVT-AV1-Tritium integration)
  *
- * This source code is subject to the terms of the BSD 3-Clause Clear License
- * and the Alliance for Open Media Patent License 1.0. If the BSD 3-Clause Clear
- * License was not distributed with this source code in the LICENSE file, you
- * can obtain it at https://www.aomedia.org/license. If the Alliance for Open
- * Media Patent License 1.0 was not distributed with this source code in the
- * PATENTS file, you can obtain it at
- * https://www.aomedia.org/license/patent-license.
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * mc_denoise_dfttest.c — dfttest spatial prefilter + luma-mask merge for the
- * motion-compensated denoiser (contract in mc_denoise.h).
+ * mc_denoise_dfttest.c — Faithful C port of spatial vs-dfttest2 (tbsize=1),
+ * plus the optional vsdenoise luma-masked merge helper.
  *
- * Clean-room implementation: written from the published algorithm description
- * only — overlapped block-DFT denoising (16x16 blocks, 4-sample stepping,
- * overlap-normalized Hann analysis/synthesis windows, type-0 Wiener
- * shrinkage, zmean DC restoration) with a textbook radix-2 Cooley-Tukey FFT
- * of length 16.  No code was copied from GPL-licensed references (dfttest,
- * vs-dfttest2).
- *
- * Normalization convention (unity gain by construction):
- *   - forward FFT unnormalized, inverse kernel uses conjugated twiddles and
- *     is also unnormalized, so fwd-then-inv == 256 * input;
- *   - analysis = synthesis window win[i][j] = w'[i] * w'[j] / 16 where the
- *     /16 carries exactly that 1/256, so no extra synthesis factor is needed;
- *   - w'[i] = w[i] / sqrt(sum of w[j]^2 for j == i (mod 4)) makes the sum of
- *     win^2 over the 4x4 blocks covering any pixel equal 1/256, hence
- *     overlap-add reproduces the input when sigma_pct == 0.
- *
- * Implementation notes / contract gaps:
- *  - svt_mcd_dfttest_plane allocates dst->data with malloc when it is NULL and
- *    fills the dst geometry from src; an already-allocated dst with matching
- *    geometry is reused.  The caller (glue) owns and frees the buffer.
- *  - Bit depth is supplied by the caller (McdPlane only distinguishes 8-bit
- *    from highbd storage), and must be 8, 10, or 12 with storage matching it.
- *  - Frame borders are padded by symmetric mirroring (edge pixel
- *    duplicated), which makes every 4-stepped block position computable.
+ * Matches vs-dfttest2 formulas:
+ *   - All 12 spatial windows (swin=0..11) + overlap-normalized synthesis/analysis
+ *     window divided by sbsize (for unnormalized 2D DFT).
+ *   - Exact wscale = sum(win^2) scaling of sigma / sigma2 / pmin / pmax.
+ *   - Exact frequency-domain zmean subtraction/restoration using DFT(win).
+ *   - All 7 internal filter_types (ftype=0..4 plus f0beta=0.5 and general f0beta).
+ *   - Piecewise-linear slocation frequency-dependent sigma profiles.
+ *   - Fast radix-2 16x16 path (bit-exact with AVX2/AVX-512) and general sbsize
+ *     support for any sbsize in [2, 64] and sosize in [0, sbsize - 1].
  */
-
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,7 +40,8 @@
 #include "common_dsp_rtcd.h"
 #include "mc_denoise_dfttest_ctx.h"
 
-/* Symmetric mirror reflection of i into [0, w). */
+#define MCD_DFT_EPS 1e-15f
+
 static inline int32_t mcd_mirror(int32_t i, uint32_t w) {
     if (w == 1) {
         return 0;
@@ -65,10 +57,92 @@ static inline int32_t mcd_mirror(int32_t i, uint32_t w) {
 }
 
 /* ---------------------------------------------------------------------- */
-/* length-16 radix-2 decimation-in-time complex FFT, in place.             */
-/* forward: X[k] = sum x[n] * e^{-2*pi*i*kn/16} (unnormalized).            */
-/* inverse: same kernel with conjugated twiddles (unnormalized), so        */
-/* forward followed by inverse equals 256 * input.                         */
+/* vs-dfttest2 window functions (swin = 0..11, exact constants)           */
+
+static double dft_bessel_i0(double p) {
+    p *= 0.5;
+    double n = 1.0, t = 1.0, d = 1.0;
+    int    k = 1;
+    for (;;) {
+        n *= p;
+        d *= (double)k;
+        const double v = n / d;
+        t += v * v;
+        ++k;
+        if (k >= 15 || v <= 1e-8) {
+            break;
+        }
+    }
+    return t;
+}
+
+static double dft_window_value(double loc, int32_t size, int32_t mode, double beta) {
+    const double temp = MCD_PI * loc / (double)size;
+    switch (mode) {
+    case 0: /* Hanning */
+        return 0.5 * (1.0 - cos(2.0 * temp));
+    case 1: /* Hamming */
+        return 0.53836 - 0.46164 * cos(2.0 * temp);
+    case 2: /* Blackman */
+        return 0.42 - 0.5 * cos(2.0 * temp) + 0.08 * cos(4.0 * temp);
+    case 3: /* 4-term Blackman-Harris */
+        return 0.35875 - 0.48829 * cos(2.0 * temp) + 0.14128 * cos(4.0 * temp) - 0.01168 * cos(6.0 * temp);
+    case 4: { /* Kaiser-Bessel */
+        const double v = 2.0 * loc / (double)size - 1.0;
+        const double r = 1.0 - v * v;
+        return dft_bessel_i0(MCD_PI * beta * sqrt(r > 0.0 ? r : 0.0)) / dft_bessel_i0(MCD_PI * beta);
+    }
+    case 5: /* 7-term Blackman-Harris */
+        return 0.27105140069342415 - 0.433297939234486060 * cos(2.0 * temp) + 0.218122999543110620 * cos(4.0 * temp) -
+            0.065925446388030898 * cos(6.0 * temp) + 0.010811742098372268 * cos(8.0 * temp) -
+            7.7658482522509342e-4 * cos(10.0 * temp) + 1.3887217350903198e-5 * cos(12.0 * temp);
+    case 6: /* Flat-top */
+        return 0.2810639 - 0.5208972 * cos(2.0 * temp) + 0.1980399 * cos(4.0 * temp);
+    case 7: /* Rectangular */
+        return 1.0;
+    case 8: /* Bartlett */
+        return 1.0 - 2.0 * fabs(loc - (double)size * 0.5) / (double)size;
+    case 9: /* Bartlett-Hann */
+        return 0.62 - 0.48 * fabs(loc / (double)size - 0.5) - 0.38 * cos(2.0 * temp);
+    case 10: /* Nuttall */
+        return 0.355768 - 0.487396 * cos(2.0 * temp) + 0.144232 * cos(4.0 * temp) - 0.012604 * cos(6.0 * temp);
+    case 11: /* Blackman-Nuttall */
+        return 0.3635819 - 0.4891775 * cos(2.0 * temp) + 0.1365995 * cos(4.0 * temp) - 0.0106411 * cos(6.0 * temp);
+    default:
+        return 0.5 * (1.0 - cos(2.0 * temp));
+    }
+}
+
+static double dft_freq_location(int32_t pos, int32_t length) {
+    if (length <= 1) {
+        return 0.0;
+    }
+    const int32_t half = length / 2;
+    if (pos > half) {
+        return (double)(length - pos) / (double)half;
+    }
+    return (double)pos / (double)half;
+}
+
+static double dft_interp_sloc(double f, const float* freqs, const float* vals, uint32_t count) {
+    if (count == 0) {
+        return 0.0;
+    }
+    if (f <= (double)freqs[0]) {
+        return (double)vals[0];
+    }
+    for (uint32_t i = 1; i < count; ++i) {
+        if (f <= (double)freqs[i]) {
+            const double span = (double)freqs[i] - (double)freqs[i - 1];
+            const double t    = (span > 1e-12) ? ((f - (double)freqs[i - 1]) / span) : 0.0;
+            return (double)vals[i - 1] + t * ((double)vals[i] - (double)vals[i - 1]);
+        }
+    }
+    return (double)vals[count - 1];
+}
+
+/* ---------------------------------------------------------------------- */
+/* 1D / 2D DFT transforms (fast length-16 radix-2 + general N)            */
 
 static void mcd_fft16(const McdDftCtx* c, float* re, float* im, int inverse) {
     for (uint32_t i = 0; i < MCD_DFT_N; i++) {
@@ -87,14 +161,14 @@ static void mcd_fft16(const McdDftCtx* c, float* re, float* im, int inverse) {
         const uint32_t tstep = MCD_DFT_N / len;
         for (uint32_t ib = 0; ib < MCD_DFT_N; ib += len) {
             for (uint32_t j = 0; j < half; j++) {
-                const float wr    = c->twr[j * tstep];
-                const float wi    = inverse ? -c->twi[j * tstep] : c->twi[j * tstep];
-                const float ar    = re[ib + j];
-                const float ai    = im[ib + j];
-                const float br    = re[ib + j + half];
-                const float bi    = im[ib + j + half];
-                const float tr    = br * wr - bi * wi;
-                const float ti    = br * wi + bi * wr;
+                const float wr = c->twr[j * tstep];
+                const float wi = inverse ? -c->twi[j * tstep] : c->twi[j * tstep];
+                const float ar = re[ib + j];
+                const float ai = im[ib + j];
+                const float br = re[ib + j + half];
+                const float bi = im[ib + j + half];
+                const float tr = br * wr - bi * wi;
+                const float ti = br * wi + bi * wr;
                 re[ib + j]        = ar + tr;
                 im[ib + j]        = ai + ti;
                 re[ib + j + half] = ar - tr;
@@ -104,116 +178,312 @@ static void mcd_fft16(const McdDftCtx* c, float* re, float* im, int inverse) {
     }
 }
 
-/* 2D transform: rows in place, columns via gather/scatter scratch. */
-static void mcd_fft2d(const McdDftCtx* c, float* re, float* im, int inverse) {
-    float cr[MCD_DFT_N], ci[MCD_DFT_N];
-
-    for (uint32_t r = 0; r < MCD_DFT_N; r++) {
-        mcd_fft16(c, re + r * MCD_DFT_N, im + r * MCD_DFT_N, inverse);
+static void mcd_fft2d_16(const McdDftCtx* c, float* re, float* im, int inverse) {
+    for (uint32_t y = 0; y < MCD_DFT_N; y++) {
+        mcd_fft16(c, re + y * MCD_DFT_N, im + y * MCD_DFT_N, inverse);
     }
-    for (uint32_t col = 0; col < MCD_DFT_N; col++) {
-        for (uint32_t r = 0; r < MCD_DFT_N; r++) {
-            cr[r] = re[r * MCD_DFT_N + col];
-            ci[r] = im[r * MCD_DFT_N + col];
+    for (uint32_t x = 0; x < MCD_DFT_N; x++) {
+        float cr[MCD_DFT_N], ci[MCD_DFT_N];
+        for (uint32_t y = 0; y < MCD_DFT_N; y++) {
+            cr[y] = re[y * MCD_DFT_N + x];
+            ci[y] = im[y * MCD_DFT_N + x];
         }
         mcd_fft16(c, cr, ci, inverse);
-        for (uint32_t r = 0; r < MCD_DFT_N; r++) {
-            re[r * MCD_DFT_N + col] = cr[r];
-            im[r * MCD_DFT_N + col] = ci[r];
+        for (uint32_t y = 0; y < MCD_DFT_N; y++) {
+            re[y * MCD_DFT_N + x] = cr[y];
+            im[y * MCD_DFT_N + x] = ci[y];
         }
     }
 }
 
-/* 1D noise variance profile (8-bit^2 units), piecewise-linear through
- * (0.0, 4), (0.2, 9), (1.0, 15) in the triangular frequency location
- * loc(k) = k <= 8 ? k/8 : (16-k)/8.                                        */
-static inline float mcd_sigma_profile(float loc) {
-    return (loc <= 0.2f) ? (4.0f + 25.0f * loc) : (9.0f + 7.5f * (loc - 0.2f));
+/* General 1D DFT (radix-2 when N is a power of 2, direct otherwise; N <= 64). */
+static void mcd_dft1d_gen(float* re, float* im, int32_t n, int inverse) {
+    if ((n & (n - 1)) == 0) {
+        int32_t bits = 0;
+        while ((1 << bits) < n) {
+            ++bits;
+        }
+        for (int32_t i = 0; i < n; ++i) {
+            int32_t r = 0;
+            for (int32_t b = 0; b < bits; ++b) {
+                r = (r << 1) | ((i >> b) & 1);
+            }
+            if (r > i) {
+                float t = re[i];
+                re[i]   = re[r];
+                re[r]   = t;
+                t       = im[i];
+                im[i]   = im[r];
+                im[r]   = t;
+            }
+        }
+        for (int32_t len = 2; len <= n; len <<= 1) {
+            const int32_t half = len >> 1;
+            const double  ang0 = (inverse ? 2.0 : -2.0) * MCD_PI / (double)len;
+            for (int32_t ib = 0; ib < n; ib += len) {
+                for (int32_t j = 0; j < half; ++j) {
+                    const float wr = (float)cos(ang0 * (double)j);
+                    const float wi = (float)sin(ang0 * (double)j);
+                    const float ar = re[ib + j];
+                    const float ai = im[ib + j];
+                    const float br = re[ib + j + half];
+                    const float bi = im[ib + j + half];
+                    const float tr = br * wr - bi * wi;
+                    const float ti = br * wi + bi * wr;
+                    re[ib + j]        = ar + tr;
+                    im[ib + j]        = ai + ti;
+                    re[ib + j + half] = ar - tr;
+                    im[ib + j + half] = ai - ti;
+                }
+            }
+        }
+        return;
+    }
+
+    float or_buf[64], oi_buf[64];
+    const double sgn = inverse ? 2.0 : -2.0;
+    for (int32_t k = 0; k < n; ++k) {
+        float sr = 0.0f, si = 0.0f;
+        for (int32_t m = 0; m < n; ++m) {
+            const double a = sgn * MCD_PI * (double)(k * m) / (double)n;
+            const float  c = (float)cos(a);
+            const float  s = (float)sin(a);
+            sr += re[m] * c - im[m] * s;
+            si += re[m] * s + im[m] * c;
+        }
+        or_buf[k] = sr;
+        oi_buf[k] = si;
+    }
+    memcpy(re, or_buf, (size_t)n * sizeof(float));
+    memcpy(im, oi_buf, (size_t)n * sizeof(float));
 }
 
-static void mcd_dft_tables(McdDftCtx* c, uint32_t sigma_pct) {
-    /* twiddles and bit-reversal permutation */
-    for (uint32_t k = 0; k < 8; k++) {
-        const float a = (float)(2.0 * MCD_PI * (double)k / (double)MCD_DFT_N);
-        c->twr[k]     = cosf(a);
-        c->twi[k]     = -sinf(a);
+static void mcd_dft2d_gen(float* re, float* im, int32_t n, int inverse) {
+    for (int32_t y = 0; y < n; ++y) {
+        mcd_dft1d_gen(re + y * n, im + y * n, n, inverse);
     }
-    for (uint32_t i = 0; i < MCD_DFT_N; i++) {
-        uint32_t r = 0, v = i;
-        for (uint32_t b = 0; b < 4; b++) {
-            r = (r << 1) | (v & 1u);
-            v >>= 1;
+    for (int32_t x = 0; x < n; ++x) {
+        float cr[64], ci[64];
+        for (int32_t y = 0; y < n; ++y) {
+            cr[y] = re[y * n + x];
+            ci[y] = im[y * n + x];
         }
-        c->brev[i] = (uint8_t)r;
-    }
-
-    /* Hann window, overlap-normalized for the 4-sample stepping */
-    float w[MCD_DFT_N], wn[MCD_DFT_N], s[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    for (uint32_t i = 0; i < MCD_DFT_N; i++) {
-        w[i] = 0.5f * (1.0f - cosf((float)(2.0 * MCD_PI * (double)i / (double)MCD_DFT_N)));
-    }
-    for (uint32_t i = 0; i < MCD_DFT_N; i++) {
-        s[i & 3u] += w[i] * w[i];
-    }
-    for (uint32_t i = 0; i < MCD_DFT_N; i++) {
-        wn[i] = w[i] / sqrtf(s[i & 3u]);
-    }
-
-    /* analysis (= synthesis) window: the 1/16 per axis carries the
-     * inverse-FFT normalization (see file header) */
-    c->wscale = 0.0f;
-    for (uint32_t i = 0; i < MCD_DFT_N; i++) {
-        for (uint32_t j = 0; j < MCD_DFT_N; j++) {
-            const float winv          = wn[i] * wn[j] * (1.0f / 16.0f);
-            c->win[i * MCD_DFT_N + j] = winv;
-            c->wscale += winv * winv;
-        }
-    }
-
-    /* zmean profile: 2D DFT of the window */
-    memcpy(c->wfre, c->win, sizeof(c->wfre));
-    memset(c->wfim, 0, sizeof(c->wfim));
-    mcd_fft2d(c, c->wfre, c->wfim, 0);
-
-    /* per-coefficient noise variance: profile(ky) * profile(kx) * wscale,
-     * scaled linearly by sigma_pct/100 */
-    const float sig = (float)sigma_pct / 100.0f;
-    float       p1[MCD_DFT_N];
-    for (uint32_t k = 0; k < MCD_DFT_N; k++) {
-        const float loc = (float)(k <= 8 ? (int32_t)k : 16 - (int32_t)k) / 8.0f;
-        p1[k]           = mcd_sigma_profile(loc) * sig;
-    }
-    for (uint32_t ky = 0; ky < MCD_DFT_N; ky++) {
-        for (uint32_t kx = 0; kx < MCD_DFT_N; kx++) {
-            c->sigma2[ky * MCD_DFT_N + kx] = p1[ky] * p1[kx] * c->wscale;
+        mcd_dft1d_gen(cr, ci, n, inverse);
+        for (int32_t y = 0; y < n; ++y) {
+            re[y * n + x] = cr[y];
+            im[y * n + x] = ci[y];
         }
     }
 }
 
 /* ---------------------------------------------------------------------- */
-/* dfttest spatial denoise of one plane                                    */
+/* Context creation / destruction                                         */
 
-int svt_mcd_dfttest_ctx_create(uint32_t sigma_pct, McdDftCtx** out) {
-    if (!out || sigma_pct > 100000u) {
+int svt_mcd_dfttest_ctx_create_cfg(const McdDftCfg* cfg, McdDftCtx** out) {
+    if (!cfg || !out || cfg->sbsize < 2 || cfg->sbsize > 64 || cfg->sosize < 0 || cfg->sosize >= cfg->sbsize) {
         return MCD_ERR_PARAM;
     }
-    *out           = NULL;
-    McdDftCtx* ctx = calloc(1, sizeof(*ctx));
-    if (!ctx) {
+    *out = NULL;
+    McdDftCtx* c = (McdDftCtx*)calloc(1, sizeof(*c));
+    if (!c) {
         return MCD_ERR_NOMEM;
     }
-    mcd_dft_tables(ctx, sigma_pct);
-    ctx->sigma_pct = sigma_pct;
-    *out           = ctx;
+
+    c->cfg    = *cfg;
+    c->sbsize = cfg->sbsize;
+    c->step   = cfg->sbsize - cfg->sosize;
+    c->zmean  = cfg->zmean;
+
+    /* Map ftype + f0beta to vs-dfttest2 filter_type (0..6) */
+    if (cfg->ftype == 0) {
+        if (fabsf(cfg->f0beta - 1.0f) < 0.00005f) {
+            c->filter_type = 0;
+        } else if (fabsf(cfg->f0beta - 0.5f) < 0.0005f) {
+            c->filter_type = 6;
+        } else {
+            c->filter_type = 5;
+        }
+    } else {
+        c->filter_type = cfg->ftype;
+    }
+
+    /* Length-16 radix-2 twiddles & bit-reversal (always populated) */
+    for (uint32_t k = 0; k < MCD_DFT_N / 2; ++k) {
+        const double ang = -2.0 * MCD_PI * (double)k / (double)MCD_DFT_N;
+        c->twr[k]        = (float)cos(ang);
+        c->twi[k]        = (float)sin(ang);
+    }
+    for (uint32_t i = 0; i < MCD_DFT_N; ++i) {
+        uint32_t r = 0;
+        for (uint32_t b = 0; b < 4; ++b) {
+            r = (r << 1) | ((i >> b) & 1u);
+        }
+        c->brev[i] = (uint8_t)r;
+    }
+
+    const int32_t n  = c->sbsize;
+    const int32_t n2 = n * n;
+
+    float* win_ptr   = c->win;
+    float* wfre_ptr  = c->wfre;
+    float* wfim_ptr  = c->wfim;
+    float* sigma_ptr = c->sigma2;
+    if (n != MCD_DFT_N) {
+        c->win_dyn   = (float*)calloc((size_t)n2, sizeof(float));
+        c->wfre_dyn  = (float*)calloc((size_t)n2, sizeof(float));
+        c->wfim_dyn  = (float*)calloc((size_t)n2, sizeof(float));
+        c->sigma_dyn = (float*)calloc((size_t)n2, sizeof(float));
+        if (!c->win_dyn || !c->wfre_dyn || !c->wfim_dyn || !c->sigma_dyn) {
+            svt_mcd_dfttest_ctx_destroy(&c);
+            return MCD_ERR_NOMEM;
+        }
+        win_ptr   = c->win_dyn;
+        wfre_ptr  = c->wfre_dyn;
+        wfim_ptr  = c->wfim_dyn;
+        sigma_ptr = c->sigma_dyn;
+    }
+
+    /* Spatial 1D window + overlap normalization (exact vs-dfttest2 formula) */
+    double w1[64], nw[64];
+    for (int32_t i = 0; i < n; ++i) {
+        w1[i] = dft_window_value((double)i + 0.5, n, cfg->swin, (double)cfg->sbeta);
+    }
+    for (int32_t q = 0; q < n; ++q) {
+        double sum = 0.0;
+        for (int32_t h = q; h >= 0; h -= c->step) {
+            sum += w1[h] * w1[h];
+        }
+        for (int32_t h = q + c->step; h < n; h += c->step) {
+            sum += w1[h] * w1[h];
+        }
+        nw[q] = (sum > 0.0) ? (w1[q] / sqrt(sum)) : 0.0;
+    }
+
+    double wscale = 0.0;
+    for (int32_t y = 0; y < n; ++y) {
+        for (int32_t x = 0; x < n; ++x) {
+            const float wval = (float)(nw[y] * nw[x] / (double)n);
+            win_ptr[y * n + x] = wval;
+            wscale += (double)wval * (double)wval;
+        }
+    }
+    c->wscale = (float)wscale;
+
+    /* Precompute window_freq = 2D_DFT(win) for zmean removal/restoration */
+    memcpy(wfre_ptr, win_ptr, (size_t)n2 * sizeof(float));
+    memset(wfim_ptr, 0, (size_t)n2 * sizeof(float));
+    if (n == MCD_DFT_N) {
+        mcd_fft2d_16(c, wfre_ptr, wfim_ptr, 0);
+    } else {
+        mcd_dft2d_gen(wfre_ptr, wfim_ptr, n, 0);
+    }
+
+    /* Per-bin sigma table */
+    const double mult_wscale = (cfg->ftype < 2) ? wscale : 1.0;
+    bool         all_zero    = true;
+    for (int32_t ky = 0; ky < n; ++ky) {
+        const double ly = dft_freq_location(ky, n);
+        for (int32_t kx = 0; kx < n; ++kx) {
+            const double lx = dft_freq_location(kx, n);
+            double       sv = 0.0;
+            if (cfg->legacy_sigma_pct > 0) {
+                /* Legacy vsdenoise radial piecewise-linear profile:
+                 * (0.0, 4), (0.2, 9), (1.0, 15) scaled by sigma_pct/100 */
+                static const float lfreq[3] = {0.0f, 0.2f, 1.0f};
+                static const float lval[3]  = {4.0f, 9.0f, 15.0f};
+                const double       fr       = sqrt(0.5 * (lx * lx + ly * ly));
+                sv = dft_interp_sloc(fr, lfreq, lval, 3) * ((double)cfg->legacy_sigma_pct / 100.0);
+            } else if (cfg->sloc_count >= 2) {
+                const double sx = dft_interp_sloc(lx, cfg->sloc_freq, cfg->sloc_val, cfg->sloc_count);
+                const double sy = dft_interp_sloc(ly, cfg->sloc_freq, cfg->sloc_val, cfg->sloc_count);
+                sv              = sx * sy;
+            } else {
+                sv = (double)cfg->sigma;
+            }
+            const float fval = (float)(sv * mult_wscale);
+            sigma_ptr[ky * n + kx] = fval;
+            if (fval != 0.0f) {
+                all_zero = false;
+            }
+        }
+    }
+
+    c->sigma2_s = (float)((double)cfg->sigma2 * mult_wscale);
+    c->pmin_s   = (c->filter_type == 5) ? cfg->f0beta : (float)((double)cfg->pmin * wscale);
+    c->pmax_s   = (float)((double)cfg->pmax * wscale);
+    c->bypass   = (cfg->ftype < 2 && all_zero);
+    c->sigma_pct = c->bypass ? 0u : (cfg->legacy_sigma_pct ? cfg->legacy_sigma_pct : 1u);
+
+    *out = c;
     return MCD_SUCCESS;
+}
+
+int svt_mcd_dfttest_ctx_create(uint32_t sigma_pct, McdDftCtx** out) {
+    McdDftCfg cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.ftype            = 0;
+    cfg.sigma            = 0.0f;
+    cfg.sigma2           = 0.0f;
+    cfg.pmin             = 0.0f;
+    cfg.pmax             = 500.0f;
+    cfg.sbsize           = MCD_DFT_N;
+    cfg.sosize           = MCD_DFT_N - MCD_DFT_STEP;
+    cfg.swin             = 0;
+    cfg.sbeta            = 2.5f;
+    cfg.zmean            = true;
+    cfg.f0beta           = 1.0f;
+    cfg.plane_mask       = 0x7;
+    cfg.mask             = true;
+    cfg.legacy_sigma_pct = sigma_pct;
+    return svt_mcd_dfttest_ctx_create_cfg(&cfg, out);
 }
 
 void svt_mcd_dfttest_ctx_destroy(McdDftCtx** ctx) {
     if (!ctx || !*ctx) {
         return;
     }
+    free((*ctx)->win_dyn);
+    free((*ctx)->wfre_dyn);
+    free((*ctx)->wfim_dyn);
+    free((*ctx)->sigma_dyn);
     free(*ctx);
     *ctx = NULL;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Scalar C dfttest shrinkage + overlap-add                               */
+
+static inline float dft_shrink_mult(float psd, float sig, const McdDftCtx* ctx) {
+    switch (ctx->filter_type) {
+    case 0: {
+        const float num = psd - sig;
+        return (num > 0.0f) ? (num / (psd + MCD_DFT_EPS)) : 0.0f;
+    }
+    case 1:
+        return (psd < sig) ? 0.0f : 1.0f;
+    case 2:
+        return sig;
+    case 3:
+        return (psd >= ctx->pmin_s && psd <= ctx->pmax_s) ? sig : ctx->sigma2_s;
+    case 4: {
+        const float denom = (psd + ctx->pmin_s) * (psd + ctx->pmax_s) + MCD_DFT_EPS;
+        const float ratio = psd * (ctx->pmax_s / denom);
+        return sig * sqrtf(ratio > 0.0f ? ratio : 0.0f);
+    }
+    case 5: {
+        const float num = psd - sig;
+        if (num <= 0.0f) {
+            return 0.0f;
+        }
+        return powf(num / (psd + MCD_DFT_EPS), ctx->pmin_s);
+    }
+    case 6: {
+        const float num = psd - sig;
+        return (num > 0.0f) ? sqrtf(num / (psd + MCD_DFT_EPS)) : 0.0f;
+    }
+    default:
+        return 1.0f;
+    }
 }
 
 int svt_mcd_simd_dfttest_plane_with_ctx_c(const McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth) {
@@ -223,17 +493,20 @@ int svt_mcd_simd_dfttest_plane_with_ctx_c(const McdDftCtx* ctx, const McdPlane* 
     }
     const uint32_t w = src->w;
     const uint32_t h = src->h;
-    if (w == 0 || h == 0 || src->stride < w) {
+    if (w == 0 || h == 0 || src->stride < w || w > INT32_MAX || h > INT32_MAX) {
         return MCD_ERR_PARAM;
     }
 
-    const uint32_t pmax   = (1u << bitdepth) - 1;
-    const float    iscale = 1.0f / (float)(1u << (bitdepth - 8));
-    const float    oscale = (float)(1u << (bitdepth - 8));
+    const uint32_t pmax      = (1u << bitdepth) - 1;
+    const float    iscale    = 1.0f / (float)(1u << (bitdepth - 8));
+    const float    oscale    = (float)(1u << (bitdepth - 8));
+    const size_t   elem_size = src->highbd ? sizeof(uint16_t) : sizeof(uint8_t);
+    if ((size_t)w > SIZE_MAX / h / elem_size) {
+        return MCD_ERR_NOMEM;
+    }
 
-    /* destination: allocate, or reuse a compatible caller buffer */
     if (!dst->data) {
-        dst->data = malloc((size_t)w * h * (src->highbd ? sizeof(uint16_t) : sizeof(uint8_t)));
+        dst->data = malloc((size_t)w * h * elem_size);
         if (!dst->data) {
             return MCD_ERR_NOMEM;
         }
@@ -245,42 +518,52 @@ int svt_mcd_simd_dfttest_plane_with_ctx_c(const McdDftCtx* ctx, const McdPlane* 
         return MCD_ERR_PARAM;
     }
 
-    const uint32_t sigma_pct = ctx->sigma_pct;
+    const int32_t  n         = ctx->sbsize;
+    const int32_t  n2        = n * n;
+    const int32_t  step      = ctx->step;
+    const int32_t  pad_side  = n;
+    const uint32_t pw        = w + 2u * (uint32_t)pad_side;
+    const uint32_t ph        = h + 2u * (uint32_t)pad_side;
+    const float*   win_ptr   = (n == MCD_DFT_N) ? ctx->win : ctx->win_dyn;
+    const float*   wfre_ptr  = (n == MCD_DFT_N) ? ctx->wfre : ctx->wfre_dyn;
+    const float*   wfim_ptr  = (n == MCD_DFT_N) ? ctx->wfim : ctx->wfim_dyn;
+    const float*   sigma_ptr = (n == MCD_DFT_N) ? ctx->sigma2 : ctx->sigma_dyn;
 
-    const uint32_t pw = w + 2 * MCD_DFT_PAD;
-    const uint32_t ph = h + 2 * MCD_DFT_PAD;
+    if ((size_t)pw > SIZE_MAX / ph / sizeof(float)) {
+        return MCD_ERR_NOMEM;
+    }
 
-    int32_t* xmap = malloc(sizeof(int32_t) * pw);
-    int32_t* ymap = malloc(sizeof(int32_t) * ph);
-    float*   pad  = malloc(sizeof(float) * pw * ph);
-    float*   acc  = calloc((size_t)w * h, sizeof(float));
+    int32_t* xmap = (int32_t*)malloc(sizeof(*xmap) * pw);
+    int32_t* ymap = (int32_t*)malloc(sizeof(*ymap) * ph);
+    float*   pad  = (float*)malloc(sizeof(*pad) * (size_t)pw * ph);
+    float*   acc  = (float*)calloc((size_t)w * h, sizeof(*acc));
+    float*   re   = (float*)malloc(sizeof(*re) * (size_t)n2);
+    float*   im   = (float*)malloc(sizeof(*im) * (size_t)n2);
     int      ret  = MCD_SUCCESS;
-
-    if (!xmap || !ymap || !pad || !acc) {
+    if (!xmap || !ymap || !pad || !acc || !re || !im) {
         ret = MCD_ERR_NOMEM;
         goto cleanup;
     }
 
-    for (uint32_t x = 0; x < pw; x++) {
-        xmap[x] = mcd_mirror((int32_t)x - MCD_DFT_PAD, w);
+    for (uint32_t x = 0; x < pw; ++x) {
+        xmap[x] = mcd_mirror((int32_t)x - pad_side, w);
     }
-    for (uint32_t y = 0; y < ph; y++) {
-        ymap[y] = mcd_mirror((int32_t)y - MCD_DFT_PAD, h);
+    for (uint32_t y = 0; y < ph; ++y) {
+        ymap[y] = mcd_mirror((int32_t)y - pad_side, h);
     }
 
-    /* mirror-padded copy in the internal 8-bit-range float scale */
-    for (uint32_t y = 0; y < ph; y++) {
+    for (uint32_t y = 0; y < ph; ++y) {
         const size_t srow = (size_t)ymap[y] * src->stride;
-        float*       pr   = pad + (size_t)y * pw;
+        float*       prow = pad + (size_t)y * pw;
         if (src->highbd) {
-            const uint16_t* s = src->data;
-            for (uint32_t x = 0; x < pw; x++) {
-                pr[x] = (float)s[srow + xmap[x]] * iscale;
+            const uint16_t* s = (const uint16_t*)src->data;
+            for (uint32_t x = 0; x < pw; ++x) {
+                prow[x] = (float)s[srow + (uint32_t)xmap[x]] * iscale;
             }
         } else {
-            const uint8_t* s = src->data;
-            for (uint32_t x = 0; x < pw; x++) {
-                pr[x] = (float)s[srow + xmap[x]] * iscale;
+            const uint8_t* s = (const uint8_t*)src->data;
+            for (uint32_t x = 0; x < pw; ++x) {
+                prow[x] = (float)s[srow + (uint32_t)xmap[x]] * iscale;
             }
         }
     }
@@ -288,63 +571,57 @@ int svt_mcd_simd_dfttest_plane_with_ctx_c(const McdDftCtx* ctx, const McdPlane* 
     {
         const int32_t xmax = (int32_t)w - 1;
         const int32_t ymax = (int32_t)h - 1;
-        float         re[MCD_DFT_N2], im[MCD_DFT_N2];
-
-        /* block grid: every multiple-of-4 start with the 16x16 block
-         * intersecting the visible frame, from -(N-STEP) up to w-1/h-1 */
-        for (int32_t by = -(MCD_DFT_N - MCD_DFT_STEP); by <= ymax; by += MCD_DFT_STEP) {
-            for (int32_t bx = -(MCD_DFT_N - MCD_DFT_STEP); bx <= xmax; bx += MCD_DFT_STEP) {
-                const float* pp = pad + (size_t)(by + MCD_DFT_PAD) * pw + (bx + MCD_DFT_PAD);
-                const float* wp = ctx->win;
-                for (uint32_t i = 0; i < MCD_DFT_N; i++, pp += pw) {
-                    for (uint32_t j = 0; j < MCD_DFT_N; j++) {
-                        re[i * MCD_DFT_N + j] = pp[j] * wp[i * MCD_DFT_N + j];
-                    }
-                }
-                memset(im, 0, sizeof(im));
-
-                mcd_fft2d(ctx, re, im, 0);
-
-                if (sigma_pct) {
-                    /* zmean: remove the windowed local mean before the
-                     * spectral shrinkage, restore it afterwards */
-                    const float gf = re[0] / ctx->wfre[0];
-                    for (uint32_t k = 0; k < MCD_DFT_N2; k++) {
-                        re[k] -= gf * ctx->wfre[k];
-                        im[k] -= gf * ctx->wfim[k];
-                    }
-                    /* type-0 Wiener shrinkage */
-                    const float* s2 = ctx->sigma2;
-                    for (uint32_t k = 0; k < MCD_DFT_N2; k++) {
-                        const float psd  = re[k] * re[k] + im[k] * im[k];
-                        const float num  = psd - s2[k];
-                        const float mult = num > 0.0f ? num / (psd + 1e-15f) : 0.0f;
-                        re[k] *= mult;
-                        im[k] *= mult;
-                    }
-                    for (uint32_t k = 0; k < MCD_DFT_N2; k++) {
-                        re[k] += gf * ctx->wfre[k];
-                        im[k] += gf * ctx->wfim[k];
+        for (int32_t by = -(n - step); by <= ymax; by += step) {
+            for (int32_t bx = -(n - step); bx <= xmax; bx += step) {
+                for (int32_t y = 0; y < n; ++y) {
+                    const float* prow = pad + (size_t)(by + y + pad_side) * pw + (bx + pad_side);
+                    for (int32_t x = 0; x < n; ++x) {
+                        re[y * n + x] = prow[x] * win_ptr[y * n + x];
+                        im[y * n + x] = 0.0f;
                     }
                 }
 
-                /* inverse transform: with the 1/16^2 carried by win there
-                 * is no extra normalization anywhere */
-                mcd_fft2d(ctx, re, im, 1);
+                if (n == MCD_DFT_N) {
+                    mcd_fft2d_16(ctx, re, im, 0);
+                } else {
+                    mcd_dft2d_gen(re, im, n, 0);
+                }
 
-                /* overlap-add synthesis */
-                for (uint32_t i = 0; i < MCD_DFT_N; i++) {
-                    const int32_t oy = by + (int32_t)i;
-                    if (oy < 0 || oy > ymax) {
+                if (!ctx->bypass) {
+                    const float gf = (ctx->zmean && wfre_ptr[0] != 0.0f) ? (re[0] / wfre_ptr[0]) : 0.0f;
+                    for (int32_t k = 0; k < n2; ++k) {
+                        const float wr   = ctx->zmean ? (gf * wfre_ptr[k]) : 0.0f;
+                        const float wi   = ctx->zmean ? (gf * wfim_ptr[k]) : 0.0f;
+                        const float rval = re[k] - wr;
+                        const float ival = im[k] - wi;
+                        float       mult;
+                        if (ctx->filter_type == 2) {
+                            mult = sigma_ptr[k];
+                        } else {
+                            const float psd = rval * rval + ival * ival;
+                            mult            = dft_shrink_mult(psd, sigma_ptr[k], ctx);
+                        }
+                        re[k] = rval * mult + wr;
+                        im[k] = ival * mult + wi;
+                    }
+                }
+
+                if (n == MCD_DFT_N) {
+                    mcd_fft2d_16(ctx, re, im, 1);
+                } else {
+                    mcd_dft2d_gen(re, im, n, 1);
+                }
+
+                for (int32_t y = 0; y < n; ++y) {
+                    const int32_t oy = by + y;
+                    if (oy < 0 || oy >= (int32_t)h) {
                         continue;
                     }
-                    float*       ar = acc + (size_t)oy * w;
-                    const float* wr = ctx->win + i * MCD_DFT_N;
-                    const float* rr = re + i * MCD_DFT_N;
-                    for (uint32_t j = 0; j < MCD_DFT_N; j++) {
-                        const int32_t ox = bx + (int32_t)j;
-                        if (ox >= 0 && ox <= xmax) {
-                            ar[ox] += rr[j] * wr[j];
+                    float* ar = acc + (size_t)oy * w;
+                    for (int32_t x = 0; x < n; ++x) {
+                        const int32_t ox = bx + x;
+                        if (ox >= 0 && ox < (int32_t)w) {
+                            ar[ox] += re[y * n + x] * win_ptr[y * n + x];
                         }
                     }
                 }
@@ -352,34 +629,31 @@ int svt_mcd_simd_dfttest_plane_with_ctx_c(const McdDftCtx* ctx, const McdPlane* 
         }
     }
 
-    /* back to native scale, rounded and clamped */
     if (dst->highbd) {
-        uint16_t* d = dst->data;
-        for (uint32_t y = 0; y < h; y++) {
+        uint16_t* d = (uint16_t*)dst->data;
+        for (uint32_t y = 0; y < h; ++y) {
             uint16_t*    dr = d + (size_t)y * dst->stride;
             const float* ar = acc + (size_t)y * w;
-            for (uint32_t x = 0; x < w; x++) {
+            for (uint32_t x = 0; x < w; ++x) {
                 int32_t v = (int32_t)(ar[x] * oscale + 0.5f);
                 if (v < 0) {
                     v = 0;
-                }
-                if (v > (int32_t)pmax) {
+                } else if (v > (int32_t)pmax) {
                     v = (int32_t)pmax;
                 }
                 dr[x] = (uint16_t)v;
             }
         }
     } else {
-        uint8_t* d = dst->data;
-        for (uint32_t y = 0; y < h; y++) {
+        uint8_t* d = (uint8_t*)dst->data;
+        for (uint32_t y = 0; y < h; ++y) {
             uint8_t*     dr = d + (size_t)y * dst->stride;
             const float* ar = acc + (size_t)y * w;
-            for (uint32_t x = 0; x < w; x++) {
+            for (uint32_t x = 0; x < w; ++x) {
                 int32_t v = (int32_t)(ar[x] * oscale + 0.5f);
                 if (v < 0) {
                     v = 0;
-                }
-                if (v > (int32_t)pmax) {
+                } else if (v > (int32_t)pmax) {
                     v = (int32_t)pmax;
                 }
                 dr[x] = (uint8_t)v;
@@ -392,7 +666,17 @@ cleanup:
     free(ymap);
     free(pad);
     free(acc);
+    free(re);
+    free(im);
     return ret;
+}
+
+int svt_mcd_dfttest_plane_with_ctx(const McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth) {
+    int rc = svt_mcd_simd_dfttest_plane_with_ctx(ctx, src, dst, bitdepth);
+    if (rc == MCD_ERR_PARAM) {
+        return svt_mcd_simd_dfttest_plane_with_ctx_c(ctx, src, dst, bitdepth);
+    }
+    return rc;
 }
 
 int svt_mcd_dfttest_plane(const McdPlane* src, McdPlane* dst, uint32_t sigma_pct, uint32_t bitdepth) {
@@ -407,145 +691,64 @@ int svt_mcd_dfttest_plane(const McdPlane* src, McdPlane* dst, uint32_t sigma_pct
 }
 
 /* ---------------------------------------------------------------------- */
-/* vsdenoise luma-masked merge of source and prefiltered planes            */
-
-static inline float mcd_plane_getf(const McdPlane* p, uint32_t x, uint32_t y) {
-    return p->highbd ? (float)((const uint16_t*)p->data)[(size_t)y * p->stride + x]
-                     : (float)((const uint8_t*)p->data)[(size_t)y * p->stride + x];
-}
-
-/* m = clamp((Y8 - 16) / 59, 0, 1), Y8 = Y scaled to the 8-bit range */
-static inline float mcd_luma_mask(const McdPlane* yp, uint32_t x, uint32_t y, float inv_pmax) {
-    const float y8 = mcd_plane_getf(yp, x, y) * (255.0f * inv_pmax);
-    const float m  = (y8 - 16.0f) / 59.0f;
-    return m < 0.0f ? 0.0f : (m > 1.0f ? 1.0f : m);
-}
-
-/* luma mask box-averaged over the chroma pixel's footprint */
-static inline float mcd_mask_box(const McdPlane* yp, uint32_t cx, uint32_t cy, uint32_t x_ss, uint32_t y_ss,
-                                 float inv_pmax) {
-    const uint32_t span_x = 1u << x_ss;
-    const uint32_t span_y = 1u << y_ss;
-    float          sum    = 0.0f;
-    for (uint32_t dy = 0; dy < span_y; dy++) {
-        uint32_t yy = cy * span_y + dy;
-        if (yy >= yp->h) {
-            yy = yp->h - 1;
-        }
-        for (uint32_t dx = 0; dx < span_x; dx++) {
-            uint32_t xx = cx * span_x + dx;
-            if (xx >= yp->w) {
-                xx = yp->w - 1;
-            }
-            sum += mcd_luma_mask(yp, xx, yy, inv_pmax);
-        }
-    }
-    return sum / (float)(span_x * span_y);
-}
+/* Luma-masked merge (scalar C reference)                                 */
 
 int svt_mcd_simd_mask_merge_c(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
                               uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth) {
-    if (!src_planes || !filt_planes || !out_planes) {
+    if (!src_planes || !filt_planes || !out_planes || (n_planes != 1 && n_planes != 3) || x_ss > 1 || y_ss > 1 ||
+        (bitdepth != 8 && bitdepth != 10 && bitdepth != 12)) {
         return MCD_ERR_PARAM;
     }
-    if (n_planes != 1 && n_planes != 3) {
-        return MCD_ERR_PARAM;
-    }
-    if (x_ss > 1 || y_ss > 1) {
-        return MCD_ERR_PARAM;
-    }
-    if (bitdepth != 8 && bitdepth != 10 && bitdepth != 12) {
-        return MCD_ERR_PARAM; /* same native depths as the pelset/dfttest */
-    }
+    const uint32_t pmax = (1u << bitdepth) - 1;
+    const float    kK   = 255.0f / (float)pmax;
 
-    const uint32_t pmax     = (1u << bitdepth) - 1;
-    const float    inv_pmax = 1.0f / (float)pmax;
-    const bool     hb       = bitdepth != 8;
-
-    for (uint32_t p = 0; p < n_planes; p++) {
+    for (uint32_t p = 0; p < n_planes; ++p) {
         const McdPlane* s = &src_planes[p];
         const McdPlane* f = &filt_planes[p];
-        McdPlane*       o = &out_planes[p];
-        if (!s->data || !f->data || !o->data) {
+        const McdPlane* o = &out_planes[p];
+        if (!s->data || !f->data || !o->data || s->w == 0 || s->h == 0 || f->w != s->w || f->h != s->h || o->w != s->w ||
+            o->h != s->h || s->highbd != (bitdepth > 8) || f->highbd != s->highbd || o->highbd != s->highbd) {
             return MCD_ERR_PARAM;
         }
-        if (s->highbd != hb || f->highbd != hb || o->highbd != hb) {
-            return MCD_ERR_PARAM;
-        }
-        if (!s->w || !s->h || s->stride < s->w || f->w != s->w || f->h != s->h || f->stride < f->w || o->w != s->w ||
-            o->h != s->h || o->stride < o->w) {
-            return MCD_ERR_PARAM;
-        }
-        /* Plane samples may be read and written in place. Luma is snapshotted
-         * below when aliased because chroma masks read neighboring luma. */
     }
 
-    /* Chroma masks read neighboring luma samples. If the luma output aliases
-     * its source, the luma pass below would otherwise change those samples
-     * before the chroma pass reads them. Snapshot luma for the whole merge. */
-    McdPlane src_snapshot[MCD_MAX_PLANES];
-    memcpy(src_snapshot, src_planes, n_planes * sizeof(*src_snapshot));
-    void* luma_snapshot = NULL;
-    if (out_planes[0].data == src_planes[0].data) {
-        const McdPlane* s         = &src_planes[0];
-        const size_t    elem_size = s->highbd ? sizeof(uint16_t) : sizeof(uint8_t);
-        const size_t    stride    = s->w;
-        if ((size_t)s->h > SIZE_MAX / stride / elem_size) {
+    const McdPlane* yl      = &src_planes[0];
+    McdPlane        yl_snap = *yl;
+    void*           snap_buf = NULL;
+    if (n_planes > 1 && out_planes[0].data == src_planes[0].data) {
+        const size_t esz   = yl->highbd ? sizeof(uint16_t) : sizeof(uint8_t);
+        const size_t bytes = (size_t)yl->w * yl->h * esz;
+        snap_buf           = malloc(bytes);
+        if (!snap_buf) {
             return MCD_ERR_NOMEM;
         }
-        luma_snapshot = malloc(stride * s->h * elem_size);
-        if (!luma_snapshot) {
-            return MCD_ERR_NOMEM;
+        for (uint32_t y = 0; y < yl->h; ++y) {
+            memcpy((uint8_t*)snap_buf + (size_t)y * yl->w * esz,
+                   (const uint8_t*)yl->data + (size_t)y * yl->stride * esz,
+                   (size_t)yl->w * esz);
         }
-        for (uint32_t y = 0; y < s->h; y++) {
-            memcpy((uint8_t*)luma_snapshot + (size_t)y * stride * elem_size,
-                   (const uint8_t*)s->data + (size_t)y * s->stride * elem_size,
-                   stride * elem_size);
-        }
-        src_snapshot[0].data   = luma_snapshot;
-        src_snapshot[0].stride = (uint32_t)stride;
+        yl_snap.stride = yl->w;
+        yl_snap.data   = snap_buf;
+        yl             = &yl_snap;
     }
-    const McdPlane* merge_src = luma_snapshot ? src_snapshot : src_planes;
-    const McdPlane* yl        = &merge_src[0];
 
-    for (uint32_t p = 0; p < n_planes; p++) {
-        const McdPlane* s = &merge_src[p];
-        const McdPlane* f = &filt_planes[p];
-        McdPlane*       o = &out_planes[p];
-
-        /* The luma snapshot keeps the chroma mask independent of in-place
-         * luma writes; each plane's source and filtered samples are read
-         * before its output sample is written. */
-        for (uint32_t y = 0; y < s->h; y++) {
-            for (uint32_t x = 0; x < s->w; x++) {
-                const float m  = (p == 0) ? mcd_luma_mask(yl, x, y, inv_pmax)
-                                          : mcd_mask_box(yl, x, y, x_ss, y_ss, inv_pmax);
-                const float sv = mcd_plane_getf(s, x, y);
-                const float fv = mcd_plane_getf(f, x, y);
-                const float v  = sv + m * (fv - sv);
-                uint32_t    iv = (v <= 0.0f) ? 0 : (uint32_t)(v + 0.5f);
-                if (iv > pmax) {
-                    iv = pmax;
-                }
-                if (o->highbd) {
-                    ((uint16_t*)o->data)[(size_t)y * o->stride + x] = (uint16_t)iv;
-                } else {
-                    ((uint8_t*)o->data)[(size_t)y * o->stride + x] = (uint8_t)iv;
-                }
+    for (uint32_t y = 0; y < src_planes[0].h; ++y) {
+        for (uint32_t x = 0; x < src_planes[0].w; ++x) {
+            const float m = mcd_merge_mask(yl, x, y, kK);
+            mcd_merge_pix(&src_planes[0], &filt_planes[0], &out_planes[0], x, y, m, pmax);
+        }
+    }
+    for (uint32_t p = 1; p < n_planes; ++p) {
+        for (uint32_t cy = 0; cy < src_planes[p].h; ++cy) {
+            for (uint32_t cx = 0; cx < src_planes[p].w; ++cx) {
+                const float m = mcd_merge_box(yl, cx, cy, x_ss, y_ss, kK);
+                mcd_merge_pix(&src_planes[p], &filt_planes[p], &out_planes[p], cx, cy, m, pmax);
             }
         }
     }
-    free(luma_snapshot);
-    return MCD_SUCCESS;
-}
 
-/* RTCD dispatchers: the pointers default to the scalar C implementations. */
-int svt_mcd_dfttest_plane_with_ctx(const McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth) {
-    const int rc = svt_mcd_simd_dfttest_plane_with_ctx(ctx, src, dst, bitdepth);
-    if (rc == MCD_ERR_PARAM) {
-        return svt_mcd_simd_dfttest_plane_with_ctx_c(ctx, src, dst, bitdepth);
-    }
-    return rc;
+    free(snap_buf);
+    return MCD_SUCCESS;
 }
 
 int svt_mcd_prefilter_mask_merge(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
@@ -555,13 +758,10 @@ int svt_mcd_prefilter_mask_merge(const McdPlane* src_planes, const McdPlane* fil
         return MCD_ERR_PARAM;
     }
 
-    /* Chroma masks read neighbouring luma samples. When the output aliases the
-     * luma source, merge from a snapshot of that plane so the chroma pass still
-     * sees the original pixels (the scalar implementation does the same). */
     McdPlane        snapshot[MCD_MAX_PLANES];
     const McdPlane* merge_src     = src_planes;
     void*           luma_snapshot = NULL;
-    if (out_planes[0].data == src_planes[0].data) {
+    if (n_planes > 1 && out_planes[0].data == src_planes[0].data) {
         const McdPlane* s    = &src_planes[0];
         const size_t    elem = s->highbd ? sizeof(uint16_t) : sizeof(uint8_t);
         if (s->w == 0 || s->h == 0 || (size_t)s->h > SIZE_MAX / s->w / elem) {

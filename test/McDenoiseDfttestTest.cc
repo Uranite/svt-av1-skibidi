@@ -1,0 +1,130 @@
+/*
+ * Copyright (c) 2026 Simulp
+ * GPL-3.0-or-later
+ */
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#include "common_dsp_rtcd.h"
+#include "gtest/gtest.h"
+#include "mc_denoise.h"
+
+namespace {
+
+static uint32_t lcg(uint32_t* s) {
+    *s = (*s) * 1664525u + 1013904223u;
+    return *s;
+}
+
+static McdDftCfg default_dft_cfg() {
+    McdDftCfg c;
+    memset(&c, 0, sizeof(c));
+    c.ftype      = 0;
+    c.sigma      = 8.0f;
+    c.sigma2     = 2.0f;
+    c.pmin       = 10.0f;
+    c.pmax       = 500.0f;
+    c.sbsize     = 16;
+    c.sosize     = 12;
+    c.swin       = 0;
+    c.sbeta      = 2.5f;
+    c.zmean      = true;
+    c.f0beta     = 1.0f;
+    c.plane_mask = 0x7;
+    c.mask       = false;
+    return c;
+}
+
+TEST(McDenoiseDfttestTest, Avx2MatchesScalarBitExactAcrossAllFilterTypesAndSteps) {
+    const uint32_t w = 37, h = 23;
+    uint32_t       seed = 0x55AA1234u;
+
+    std::vector<uint8_t>  src8(w * h);
+    std::vector<uint16_t> src10(w * h);
+    for (size_t i = 0; i < w * h; ++i) {
+        src8[i]  = (uint8_t)(lcg(&seed) & 0xFFu);
+        src10[i] = (uint16_t)(lcg(&seed) & 0x3FFu);
+    }
+
+    struct Case {
+        int32_t ftype;
+        float   f0beta;
+        int32_t sosize;
+        int32_t swin;
+        bool    zmean;
+    };
+    const Case cases[] = {
+        {0, 1.0f, 12, 0, true},
+        {0, 0.5f, 12, 4, true},
+        {0, 1.5f, 8, 2, false},
+        {1, 1.0f, 12, 1, true},
+        {2, 1.0f, 8, 7, false},
+        {3, 1.0f, 12, 3, true},
+        {4, 1.0f, 8, 10, true},
+    };
+
+    for (const Case& tc : cases) {
+        McdDftCfg cfg = default_dft_cfg();
+        cfg.ftype     = tc.ftype;
+        cfg.f0beta    = tc.f0beta;
+        cfg.sosize    = tc.sosize;
+        cfg.swin      = tc.swin;
+        cfg.zmean     = tc.zmean;
+        if (tc.ftype == 2) {
+            cfg.sigma = 0.5f;
+        }
+        McdDftCtx* ctx = nullptr;
+        ASSERT_EQ(svt_mcd_dfttest_ctx_create_cfg(&cfg, &ctx), MCD_SUCCESS);
+
+        std::vector<uint8_t> d8_c(w * h, 0), d8_s(w * h, 0);
+        McdPlane             p8s{w, h, w, false, src8.data()};
+        McdPlane             p8c{w, h, w, false, d8_c.data()};
+        McdPlane             p8v{w, h, w, false, d8_s.data()};
+        svt_aom_setup_common_rtcd_internal(0);
+        ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p8s, &p8c, 8), MCD_SUCCESS);
+        svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+        ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p8s, &p8v, 8), MCD_SUCCESS);
+        EXPECT_EQ(d8_c, d8_s) << "8-bit ftype=" << tc.ftype << " f0beta=" << tc.f0beta << " sosize=" << tc.sosize;
+
+        std::vector<uint16_t> d10_c(w * h, 0), d10_s(w * h, 0);
+        McdPlane              p10s{w, h, w, true, src10.data()};
+        McdPlane              p10c{w, h, w, true, d10_c.data()};
+        McdPlane              p10v{w, h, w, true, d10_s.data()};
+        svt_aom_setup_common_rtcd_internal(0);
+        ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p10s, &p10c, 10), MCD_SUCCESS);
+        svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+        ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p10s, &p10v, 10), MCD_SUCCESS);
+        EXPECT_EQ(d10_c, d10_s) << "10-bit ftype=" << tc.ftype << " f0beta=" << tc.f0beta;
+
+        svt_mcd_dfttest_ctx_destroy(&ctx);
+    }
+}
+
+TEST(McDenoiseDfttestTest, UnityGainWhenSigmaZeroAcrossBlockSizesAndWindows) {
+    const uint32_t       w = 24, h = 20;
+    uint32_t             seed = 0x11223344u;
+    std::vector<uint8_t> src(w * h);
+    for (size_t i = 0; i < src.size(); ++i) {
+        src[i] = (uint8_t)(lcg(&seed) & 0xFFu);
+    }
+    const int32_t sbsizes[] = {8, 12, 16, 32};
+    for (int32_t sb : sbsizes) {
+        McdDftCfg cfg = default_dft_cfg();
+        cfg.sigma     = 0.0f;
+        cfg.sbsize    = sb;
+        cfg.sosize    = sb / 2;
+        cfg.swin      = (sb == 12) ? 4 : 0;
+        McdDftCtx* ctx = nullptr;
+        ASSERT_EQ(svt_mcd_dfttest_ctx_create_cfg(&cfg, &ctx), MCD_SUCCESS);
+        std::vector<uint8_t> dst(w * h, 0);
+        McdPlane             ps{w, h, w, false, src.data()};
+        McdPlane             pd{w, h, w, false, dst.data()};
+        svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+        ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &ps, &pd, 8), MCD_SUCCESS);
+        EXPECT_EQ(src, dst) << "sbsize=" << sb;
+        svt_mcd_dfttest_ctx_destroy(&ctx);
+    }
+}
+
+}  // namespace
