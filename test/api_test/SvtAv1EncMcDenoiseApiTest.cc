@@ -22,6 +22,8 @@
 
 namespace {
 
+#if CONFIG_ENABLE_GPL_MVUTENSILS
+
 constexpr uint32_t kWidth = 322;
 constexpr uint32_t kHeight = 242;
 struct McDenoiseParam {
@@ -194,5 +196,20 @@ INSTANTIATE_TEST_SUITE_P(
     [](const ::testing::TestParamInfo<McDenoiseParam>& info) {
         return info.param.name;
     });
+
+#else /* !CONFIG_ENABLE_GPL_MVUTENSILS */
+
+TEST(McDenoiseDisabledApiTest, RejectsMcDenoiseInBsdCleanBuild) {
+    EbComponentType* enc = nullptr;
+    EbSvtAv1EncConfiguration cfg{};
+    ASSERT_EQ(svt_av1_enc_init_handle(&enc, &cfg), EB_ErrorNone);
+    cfg.source_width = 320;
+    cfg.source_height = 240;
+    cfg.mc_denoise = 1;
+    EXPECT_EQ(svt_av1_enc_set_parameter(enc, &cfg), EB_ErrorBadParameter);
+    svt_av1_enc_deinit_handle(enc);
+}
+
+#endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 
 }  // namespace

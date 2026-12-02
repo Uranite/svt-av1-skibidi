@@ -38,7 +38,7 @@ endif()
 
 # The DFT prefilter uses separate float multiply/add operations to match the
 # scalar implementation bit-for-bit. Keep the compiler from contracting them.
-if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+if(ENABLE_GPL_MVUTENSILS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
         set_source_files_properties(mc_denoise_simd.c PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")
     else()
@@ -56,7 +56,6 @@ set(all_files
     blend_a64_mask_avx2.c
     cdef_avx2.c
     cdef_block_avx2.c
-    mc_denoise_simd.c
     cdef_filter_block_avx2.c
     cfl_avx2.c
     comb_avg_sad_intrin_avx2.c
@@ -114,6 +113,12 @@ set(all_files
     wiener_convolve_avx2.h
     daala_dist_avx2.c
     )
+
+if(ENABLE_GPL_MVUTENSILS)
+    list(APPEND all_files
+        mc_denoise_simd.c
+    )
+endif()
 
 set(asm_files
     itx_avx2.asm

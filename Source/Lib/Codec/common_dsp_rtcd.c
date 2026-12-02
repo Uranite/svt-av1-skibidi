@@ -24,6 +24,7 @@
 #include "pack_unpack_c.h"
 #include "utility.h"
 #include "svt_threads.h"
+#if CONFIG_ENABLE_GPL_MVUTENSILS
 #include "mc_denoise_simd.h"
 
 /* mc-denoise RTCD pointers and kernel declarations */
@@ -57,6 +58,7 @@ void mcd_avx512_halfpel_v_u16(const uint16_t* src, uint32_t sstride, uint32_t w,
                                 uint16_t* dst, uint32_t dstride, uint32_t maxval);
 int mcd_avx512_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
                                         uint32_t bitdepth);
+#endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 #if defined ARCH_X86_64
 #define AOM_ARCH_X86_64 ARCH_X86_64
 #include "third_party/aom/aom_ports/x86.h"
@@ -534,6 +536,7 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
     //to use C: flags=0
 #endif
 
+#if CONFIG_ENABLE_GPL_MVUTENSILS
     const bool mcd_no_simd = svt_mcd_simd_disabled() != 0;
     /* mc-denoise SIMD dispatch */
 #if defined(ARCH_X86_64)
@@ -710,6 +713,7 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
 #else
     SET_ONLY_C(svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c);
 #endif
+#endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 
 #ifdef ARCH_X86_64
     SET_SSE41_AVX2(svt_aom_blend_a64_mask, svt_aom_blend_a64_mask_c, svt_aom_blend_a64_mask_sse4_1, svt_aom_blend_a64_mask_avx2);

@@ -172,15 +172,7 @@ set(all_files
         k_means_template.h
         lambda_rate_tables.h
         mathutils.h
-        mc_denoise.c
-        mc_denoise.h
-        mc_denoise_degrain.c
-        mc_denoise_dfttest.c
-        mc_denoise_dfttest_ctx.h
         mc_denoise_glue.h
-        mc_denoise_me.c
-        mc_denoise_pel.c
-        mc_denoise_simd.h
         mcomp.c
         mcomp.h
         md_rate_estimation.c
@@ -321,6 +313,19 @@ set(all_files
         warped_motion.c
         warped_motion.h
         )
+
+if(ENABLE_GPL_MVUTENSILS)
+    list(APPEND all_files
+        mc_denoise.c
+        mc_denoise.h
+        mc_denoise_degrain.c
+        mc_denoise_dfttest.c
+        mc_denoise_dfttest_ctx.h
+        mc_denoise_me.c
+        mc_denoise_pel.c
+        mc_denoise_simd.h
+    )
+endif()
 
 add_library(CODEC OBJECT ${all_files})
 

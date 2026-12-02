@@ -70,8 +70,6 @@ set(arch_neutral_files
     FwdTxfm2dApproxTest.cc
     GlobalMotionUtilTest.cc
     IntraBcUtilTest.cc
-    McDenoisePelRangeTest.cc
-    McDenoiseSceneChangeTest.cc
     ResizeTest.cc
     TestEnv.c
     TxfmCommon.h
@@ -84,6 +82,12 @@ set(arch_neutral_files
     svt_av1_test.cc
     ../third_party/aom_dsp/src/bitreader.c
     ../third_party/aom_dsp/src/entdec.c)
+
+if(ENABLE_GPL_MVUTENSILS)
+  list(APPEND arch_neutral_files
+      McDenoisePelRangeTest.cc
+      McDenoiseSceneChangeTest.cc)
+endif()
 
 set(multi_arch_files
     AdaptiveScanTest.cc

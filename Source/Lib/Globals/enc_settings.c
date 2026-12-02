@@ -970,6 +970,10 @@ EbErrorType svt_av1_verify_settings(SequenceControlSet* scs) {
     }
 
     if (config->mc_denoise) {
+#if !CONFIG_ENABLE_GPL_MVUTENSILS
+        SVT_ERROR("mc-denoise is disabled in this BSD-clean build; rebuild with -DENABLE_GPL_MVUTENSILS=ON\n");
+        return_error = EB_ErrorBadParameter;
+#else
         if (config->mc_denoise != 1) {
             SVT_ERROR("The mc-denoise signal can only have a value of 0 or 1\n");
             return_error = EB_ErrorBadParameter;
@@ -1010,6 +1014,7 @@ EbErrorType svt_av1_verify_settings(SequenceControlSet* scs) {
                 "It is recommended to not use the motion-compensated denoiser for presets greater than 6 as it "
                 "produces a significant compute overhead.\n");
         }
+#endif
     }
 
     if (config->noise_strength > 200) {

@@ -16,7 +16,9 @@
 #define COMMON_DSP_RTCD_H_
 
 #include "definitions.h"
+#if CONFIG_ENABLE_GPL_MVUTENSILS
 #include "mc_denoise.h"
+#endif
 
 #ifdef RTCD_C
 #define RTCD_EXTERN                //CHKN RTCD call in effect. declare the function pointers in  encHandle.
@@ -44,6 +46,7 @@ EbCpuFlags svt_aom_get_cpu_flags_to_use();
 #endif
 void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags);
 
+#if CONFIG_ENABLE_GPL_MVUTENSILS
 /* mc-denoise SIMD RTCD pointers */
 RTCD_EXTERN uint64_t(*svt_mcd_simd_sad_u8u8)(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                                uint64_t bound);
@@ -77,6 +80,7 @@ RTCD_EXTERN int(*svt_mcd_simd_mask_merge)(const McdPlane* src_planes, const McdP
                             uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth);
 RTCD_EXTERN int(*svt_mcd_simd_dfttest_plane_with_ctx)(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
                                         uint32_t bitdepth);
+#endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 
 
 // Returns 1 if the library was compiled with SVT_AV1_UNIT_TEST_BUILD defined,

@@ -25,7 +25,9 @@
 #define MC_DENOISE_GLUE_H_
 
 #include "EbSvtAv1Enc.h"
+#if CONFIG_ENABLE_GPL_MVUTENSILS
 #include "mc_denoise.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -33,6 +35,8 @@ extern "C" {
 
 struct EbObjectWrapper;
 struct PictureParentControlSet;
+
+#if CONFIG_ENABLE_GPL_MVUTENSILS
 
 /* Maximum number of pictures a single PA iteration can get back from the
  * denoiser: the whole holding queue plus the just-arrived picture. */
@@ -67,6 +71,36 @@ void svt_mcd_state_destroy(void** state_ptr);
  * this stage); they are passed through untouched. */
 uint32_t svt_mcd_pa_arrival(void* state, struct PictureParentControlSet* pcs, struct EbObjectWrapper* pcs_wrapper,
                             struct EbObjectWrapper** out_wrappers, struct PictureParentControlSet** out_pcs);
+
+#else /* !CONFIG_ENABLE_GPL_MVUTENSILS (BSD-clean build) */
+
+#define SVT_MCD_MAX_RELEASED 1
+#define SVT_MCD_MAX_EMITTED 1
+
+static inline EbErrorType svt_mcd_state_create(void** state_ptr, const EbSvtAv1EncConfiguration* cfg) {
+    (void)cfg;
+    if (state_ptr) {
+        *state_ptr = NULL;
+    }
+    return EB_ErrorBadParameter;
+}
+
+static inline void svt_mcd_state_destroy(void** state_ptr) {
+    if (state_ptr) {
+        *state_ptr = NULL;
+    }
+}
+
+static inline uint32_t svt_mcd_pa_arrival(void* state, struct PictureParentControlSet* pcs,
+                                          struct EbObjectWrapper* pcs_wrapper, struct EbObjectWrapper** out_wrappers,
+                                          struct PictureParentControlSet** out_pcs) {
+    (void)state;
+    out_wrappers[0] = pcs_wrapper;
+    out_pcs[0]      = pcs;
+    return 1;
+}
+
+#endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 
 #ifdef __cplusplus
 }
