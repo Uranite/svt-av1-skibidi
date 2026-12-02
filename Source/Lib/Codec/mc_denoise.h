@@ -1,13 +1,7 @@
 /*
- * Copyright (c) 2026, Simulp
+ * Copyright (c) 2026, Simulp / SVT-AV1-Tritium contributors
  *
- * This source code is subject to the terms of the BSD 3-Clause Clear License
- * and the Alliance for Open Media Patent License 1.0. If the BSD 3-Clause Clear
- * License was not distributed with this source code in the LICENSE file, you
- * can obtain it at https://www.aomedia.org/license. If the Alliance for Open
- * Media Patent License 1.0 was not distributed with this source code in the
- * PATENTS file, you can obtain it at
- * https://www.aomedia.org/license/patent-license.
+ * SPDX-License-Identifier: GPL-2.0-or-later
  */
 /*
  * mc_denoise.h — motion-compensated temporal denoiser (mc_degrain port)
@@ -327,6 +321,9 @@ void svt_mcd_me_result_free(McdMeResult** r);
  * guarantees refs' pel sets were built before (they are, by the glue).      */
 int svt_mcd_degrain_frame(const McdFrame* center, const McdFrame* const* refs, const McdMeResult* const* results,
                           uint32_t n_refs, const McdConfig* cfg, McdPlane* dst_planes);
+int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* refs, const McdMeResult* const* results,
+                              const int32_t* ref_deltas, uint32_t n_refs, const McdDegrainCfg* dcfg,
+                              McdPlane* dst_planes);
 
 /* Shared scalar tails for the per-ISA mc-denoise kernels. */
 /* scalar tail helpers (shared by the vector kernels in this TU) */

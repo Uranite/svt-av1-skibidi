@@ -1,0 +1,343 @@
+/*
+ * Copyright (c) 2026, Simulp / SVT-AV1-Tritium contributors
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#include "gtest/gtest.h"
+
+extern "C" {
+#include "mc_denoise.h"
+#include "common_dsp_rtcd.h"
+}
+
+namespace {
+
+static uint32_t lcg_next(uint32_t& s) {
+    s = s * 1664525u + 1013904223u;
+    return s;
+}
+
+struct TestFrame {
+    uint32_t             w, h, bitdepth, hpad, vpad;
+    bool                 highbd;
+    std::vector<uint8_t> buf[3];
+    McdFrame             fr;
+    McdPyramid*          pyr = nullptr;
+    McdPelSet*           pel = nullptr;
+
+    TestFrame(uint32_t w_, uint32_t h_, uint32_t bd_, uint32_t hpad_ = 80, uint32_t vpad_ = 80)
+        : w(w_), h(h_), bitdepth(bd_), hpad(hpad_), vpad(vpad_), highbd(bd_ > 8u) {
+        std::memset(&fr, 0, sizeof(fr));
+        fr.num_planes  = 3;
+        fr.x_ss        = 1;
+        fr.y_ss        = 1;
+        fr.bitdepth    = bitdepth;
+        fr.prefiltered = true;
+
+        const size_t esz = highbd ? 2u : 1u;
+        for (uint32_t p = 0; p < 3; ++p) {
+            const uint32_t pw     = p ? (w >> 1) : w;
+            const uint32_t ph     = p ? (h >> 1) : h;
+            const uint32_t stride = ((pw + 2u * hpad) + 15u) & ~15u;
+            buf[p].assign((size_t)stride * (ph + 2u * vpad) * esz, 0);
+            McdPlane pl;
+            pl.w          = pw;
+            pl.h          = ph;
+            pl.stride     = stride;
+            pl.highbd     = highbd;
+            pl.data       = buf[p].data() + ((size_t)vpad * stride + hpad) * esz;
+            fr.planes[p]  = pl;
+            fr.fplanes[p] = pl;
+        }
+    }
+
+    ~TestFrame() {
+        svt_mcd_pyramid_destroy(&pyr);
+        svt_mcd_pelset_destroy(&pel);
+    }
+
+    void replicate() {
+        const size_t esz = highbd ? 2u : 1u;
+        for (uint32_t p = 0; p < 3; ++p) {
+            const McdPlane& pl  = fr.fplanes[p];
+            uint8_t*        vis = static_cast<uint8_t*>(pl.data);
+            for (uint32_t y = 0; y < pl.h; ++y) {
+                uint8_t* row = vis + (size_t)y * pl.stride * esz;
+                if (highbd) {
+                    uint16_t* r16 = reinterpret_cast<uint16_t*>(row);
+                    for (uint32_t x = 1; x <= hpad; ++x) {
+                        r16[-(int32_t)x]  = r16[0];
+                        r16[pl.w - 1 + x] = r16[pl.w - 1];
+                    }
+                } else {
+                    std::memset(row - hpad, row[0], hpad);
+                    std::memset(row + pl.w, row[pl.w - 1], hpad);
+                }
+            }
+            uint8_t*       base = vis - ((size_t)vpad * pl.stride + hpad) * esz;
+            const size_t   rowb = (size_t)(pl.w + 2u * hpad) * esz;
+            const uint8_t* f0   = vis - (size_t)hpad * esz;
+            const uint8_t* fl   = vis + (size_t)(pl.h - 1) * pl.stride * esz - (size_t)hpad * esz;
+            for (uint32_t y = 0; y < vpad; ++y) {
+                std::memcpy(base + (size_t)y * pl.stride * esz, f0, rowb);
+                std::memcpy(const_cast<uint8_t*>(fl) + (size_t)(y + 1) * pl.stride * esz, fl, rowb);
+            }
+        }
+    }
+
+    void fill_pattern(double sx, double sy, uint32_t& seed, int32_t noise_amp) {
+        const int32_t maxv = (1 << bitdepth) - 1;
+        for (uint32_t p = 0; p < 3; ++p) {
+            const McdPlane& pl = fr.fplanes[p];
+            for (uint32_t y = 0; y < pl.h; ++y) {
+                for (uint32_t x = 0; x < pl.w; ++x) {
+                    const double fx = (double)x + (p ? sx * 0.5 : sx);
+                    const double fy = (double)y + (p ? sy * 0.5 : sy);
+                    double       v  = 0.5 + 0.25 * std::sin(fx * 0.19) * std::cos(fy * 0.15) +
+                        0.15 * std::sin(fx * 0.31 + fy * 0.23);
+                    int32_t iv = static_cast<int32_t>(v * maxv + 0.5);
+                    if (noise_amp > 0) {
+                        int32_t n = static_cast<int32_t>(lcg_next(seed) % (uint32_t)(2 * noise_amp + 1)) - noise_amp;
+                        iv += n;
+                    }
+                    if (iv < 0) iv = 0;
+                    if (iv > maxv) iv = maxv;
+                    if (highbd) {
+                        static_cast<uint16_t*>(pl.data)[(size_t)y * pl.stride + x] = static_cast<uint16_t>(iv);
+                    } else {
+                        static_cast<uint8_t*>(pl.data)[(size_t)y * pl.stride + x] = static_cast<uint8_t>(iv);
+                    }
+                }
+            }
+        }
+        replicate();
+    }
+
+    void build(uint32_t pel_val = 2) {
+        svt_mcd_pyramid_destroy(&pyr);
+        svt_mcd_pelset_destroy(&pel);
+        ASSERT_EQ(svt_mcd_pyramid_create_ex(fr.fplanes, 3, hpad, vpad, 12, 2, &pyr), MCD_SUCCESS);
+        ASSERT_EQ(svt_mcd_pelset_create_ex(fr.fplanes, 3, bitdepth, hpad, vpad, pel_val, 2, &fr.fplanes[0], &pel),
+                  MCD_SUCCESS);
+        fr.pyr          = pyr;
+        fr.pyr_valid    = true;
+        fr.pel          = pel;
+        fr.pel_valid    = true;
+        fr.me_pel       = pel;
+        fr.me_pel_valid = true;
+    }
+};
+
+struct RtcdGuard {
+    RtcdGuard() { svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags()); }
+    ~RtcdGuard() { svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags()); }
+};
+
+TEST(McDenoiseDegrainTest, Avx2MatchesScalarBitExactAcrossTrOverlapLimitAndDepths) {
+    RtcdGuard guard;
+    const uint32_t W = 102, H = 78;
+
+    struct Case {
+        uint32_t bd;
+        uint8_t  tr;
+        int32_t  bw, bh, ox, oy;
+        int32_t  thsad, thsad2;
+        float    limit;
+        uint8_t  plane_mask;
+    };
+    const Case cases[] = {
+        {8, 1, 16, 16, 8, 8, 300, 300, 0.0f, 0x7},
+        {8, 3, 32, 16, 16, 8, 350, 150, 12.0f, 0x7},
+        {8, 6, 16, 16, 0, 0, 400, 200, 0.0f, 0x1},
+        {10, 3, 32, 32, 16, 16, 350, 200, 10.0f, 0x7},
+        {10, 2, 16, 8, 8, 4, 250, 250, 0.0f, 0x7},
+        {12, 2, 16, 16, 8, 8, 300, 150, 8.0f, 0x7},
+    };
+
+    for (const auto& tc : cases) {
+        uint32_t                 seed = 0xCAFEBABEu + tc.bd * 13u + tc.tr;
+        TestFrame                center(W, H, tc.bd);
+        center.fill_pattern(0.0, 0.0, seed, 1 << (tc.bd - 6));
+        center.build(2);
+
+        const uint32_t           n_refs = (uint32_t)tc.tr * 2u;
+        std::vector<TestFrame*>  ref_objs;
+        std::vector<const McdFrame*> refs(n_refs);
+        std::vector<McdMeResult*>    res_own(n_refs, nullptr);
+        std::vector<const McdMeResult*> results(n_refs);
+        std::vector<int32_t>         deltas(n_refs);
+
+        McdPipelineConfig pipe;
+        svt_mcd_pipeline_set_defaults(&pipe);
+        pipe.analyse.blksize          = tc.bw;
+        pipe.analyse.blksizev         = tc.bh;
+        pipe.analyse.overlap          = tc.ox;
+        pipe.analyse.overlapv         = tc.oy;
+        pipe.analyse.overlap_explicit = true;
+        pipe.degrain.tr               = tc.tr;
+        pipe.degrain.plane_mask       = tc.plane_mask;
+        pipe.degrain.has_thsad2       = (tc.thsad2 != tc.thsad);
+        for (int p = 0; p < 3; ++p) {
+            pipe.degrain.thsad[p]     = tc.thsad;
+            pipe.degrain.thsad2[p]    = tc.thsad2;
+            pipe.degrain.limit[p]     = tc.limit;
+            pipe.degrain.has_limit[p] = (tc.limit > 0.0f);
+        }
+
+        for (uint32_t r = 0; r < n_refs; ++r) {
+            const int32_t d = (int32_t)(r / 2u + 1u);
+            deltas[r]       = (r & 1u) ? -d : d;
+            TestFrame* rf   = new TestFrame(W, H, tc.bd);
+            rf->fill_pattern(0.5 * deltas[r], -0.25 * deltas[r], seed, 1 << (tc.bd - 6));
+            rf->build(2);
+            ref_objs.push_back(rf);
+            refs[r] = &rf->fr;
+            ASSERT_EQ(svt_mcd_me_analyze_cfg(&center.fr, &rf->fr, deltas[r], &pipe.analyse, &pipe.degrain, nullptr,
+                                             &res_own[r]),
+                      MCD_SUCCESS);
+            results[r] = res_own[r];
+        }
+
+        const size_t         esz = (tc.bd > 8u) ? 2u : 1u;
+        std::vector<uint8_t> dst_c[3], dst_a[3];
+        McdPlane             pl_c[3], pl_a[3];
+        for (uint32_t p = 0; p < 3; ++p) {
+            const McdPlane& sp = center.fr.planes[p];
+            dst_c[p].assign((size_t)sp.w * sp.h * esz, 0);
+            dst_a[p].assign((size_t)sp.w * sp.h * esz, 0);
+            pl_c[p] = {sp.w, sp.h, sp.w, sp.highbd, dst_c[p].data()};
+            pl_a[p] = {sp.w, sp.h, sp.w, sp.highbd, dst_a[p].data()};
+        }
+
+        svt_aom_setup_common_rtcd_internal(0);
+        ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs.data(), results.data(), deltas.data(), n_refs,
+                                            &pipe.degrain, pl_c),
+                  MCD_SUCCESS);
+
+        svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+        ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs.data(), results.data(), deltas.data(), n_refs,
+                                            &pipe.degrain, pl_a),
+                  MCD_SUCCESS);
+
+        for (uint32_t p = 0; p < 3; ++p) {
+            EXPECT_EQ(dst_a[p], dst_c[p]) << "bd=" << tc.bd << " tr=" << (int)tc.tr << " p=" << p;
+        }
+
+        /* Verify untouched planes copied verbatim and limit respected */
+        const uint32_t pmax = (1u << tc.bd) - 1u;
+        const int32_t  lim  = (tc.limit > 0.0f) ? (int32_t)(tc.limit * (double)pmax / 255.0 + 0.5) : 0;
+        for (uint32_t p = 0; p < 3; ++p) {
+            const McdPlane& sp = center.fr.planes[p];
+            for (uint32_t y = 0; y < sp.h; ++y) {
+                for (uint32_t x = 0; x < sp.w; ++x) {
+                    const int32_t sv = sp.highbd
+                        ? static_cast<const uint16_t*>(sp.data)[(size_t)y * sp.stride + x]
+                        : static_cast<const uint8_t*>(sp.data)[(size_t)y * sp.stride + x];
+                    const int32_t dv = sp.highbd
+                        ? reinterpret_cast<const uint16_t*>(dst_a[p].data())[(size_t)y * sp.w + x]
+                        : dst_a[p][(size_t)y * sp.w + x];
+                    if ((tc.plane_mask & (1u << p)) == 0) {
+                        ASSERT_EQ(dv, sv) << "skipped plane modified at p=" << p;
+                    } else if (lim > 0) {
+                        ASSERT_LE(std::abs(dv - sv), lim) << "limit exceeded at bd=" << tc.bd << " p=" << p;
+                    }
+                }
+            }
+        }
+
+        for (auto* r : res_own) svt_mcd_me_result_free(&r);
+        for (auto* f : ref_objs) delete f;
+    }
+}
+
+TEST(McDenoiseDegrainTest, ReducesTemporalNoiseAndSupportsInPlaceAliasing) {
+    RtcdGuard      guard;
+    const uint32_t W = 96, H = 64;
+    uint32_t       seed = 0x55AA1234u;
+
+    TestFrame clean(W, H, 8);
+    clean.fill_pattern(0.0, 0.0, seed, 0);
+
+    TestFrame center(W, H, 8);
+    center.fill_pattern(0.0, 0.0, seed, 12);
+    center.build(2);
+
+    const uint32_t                  n_refs = 4;
+    std::vector<TestFrame*>         ref_objs;
+    std::vector<const McdFrame*>    refs(n_refs);
+    std::vector<McdMeResult*>       res_own(n_refs, nullptr);
+    std::vector<const McdMeResult*> results(n_refs);
+    int32_t                         deltas[4] = {1, -1, 2, -2};
+
+    McdPipelineConfig pipe;
+    svt_mcd_pipeline_set_defaults(&pipe);
+    pipe.degrain.tr       = 2;
+    pipe.degrain.thscd1   = 1500;
+    pipe.degrain.thsad[0] = pipe.degrain.thsad[1] = pipe.degrain.thsad[2] = 800;
+    pipe.degrain.thsad2[0] = pipe.degrain.thsad2[1] = pipe.degrain.thsad2[2] = 800;
+    pipe.degrain.limit[0] = pipe.degrain.limit[1] = pipe.degrain.limit[2] = 16.0f;
+    pipe.degrain.has_limit[0] = pipe.degrain.has_limit[1] = pipe.degrain.has_limit[2] = true;
+
+    for (uint32_t r = 0; r < n_refs; ++r) {
+        TestFrame* rf = new TestFrame(W, H, 8);
+        rf->fill_pattern(0.0, 0.0, seed, 12);
+        rf->build(2);
+        ref_objs.push_back(rf);
+        refs[r] = &rf->fr;
+        ASSERT_EQ(svt_mcd_me_analyze_cfg(&center.fr, &rf->fr, deltas[r], &pipe.analyse, &pipe.degrain, nullptr,
+                                         &res_own[r]),
+                  MCD_SUCCESS);
+        ASSERT_FALSE(res_own[r]->scene_change);
+        results[r] = res_own[r];
+    }
+
+    /* Out-of-place */
+    std::vector<uint8_t> out_oop[3];
+    McdPlane             pl_oop[3];
+    for (uint32_t p = 0; p < 3; ++p) {
+        const McdPlane& sp = center.fr.planes[p];
+        out_oop[p].assign((size_t)sp.w * sp.h, 0);
+        pl_oop[p] = {sp.w, sp.h, sp.w, false, out_oop[p].data()};
+    }
+    ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs.data(), results.data(), deltas, n_refs, &pipe.degrain, pl_oop),
+              MCD_SUCCESS);
+
+    /* Compute MSE before vs after on luma */
+    double mse_before = 0.0, mse_after = 0.0;
+    for (uint32_t y = 0; y < H; ++y) {
+        const uint8_t* cl = static_cast<const uint8_t*>(clean.fr.planes[0].data) + (size_t)y * clean.fr.planes[0].stride;
+        const uint8_t* no = static_cast<const uint8_t*>(center.fr.planes[0].data) + (size_t)y * center.fr.planes[0].stride;
+        const uint8_t* dn = out_oop[0].data() + (size_t)y * W;
+        for (uint32_t x = 0; x < W; ++x) {
+            const double d0 = (double)no[x] - (double)cl[x];
+            const double d1 = (double)dn[x] - (double)cl[x];
+            mse_before += d0 * d0;
+            mse_after += d1 * d1;
+        }
+    }
+    EXPECT_LT(mse_after, mse_before * 0.55) << "mse_before=" << mse_before << " mse_after=" << mse_after;
+
+    /* In-place aliasing (dst == center.fr.planes) with limit > 0 must match out-of-place bit-exact */
+    ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs.data(), results.data(), deltas, n_refs, &pipe.degrain,
+                                        center.fr.planes),
+              MCD_SUCCESS);
+    for (uint32_t p = 0; p < 3; ++p) {
+        const McdPlane& sp = center.fr.planes[p];
+        for (uint32_t y = 0; y < sp.h; ++y) {
+            const uint8_t* ip = static_cast<const uint8_t*>(sp.data) + (size_t)y * sp.stride;
+            const uint8_t* op = out_oop[p].data() + (size_t)y * sp.w;
+            ASSERT_EQ(std::memcmp(ip, op, sp.w), 0) << "in-place mismatch p=" << p << " y=" << y;
+        }
+    }
+
+    for (auto* r : res_own) svt_mcd_me_result_free(&r);
+    for (auto* f : ref_objs) delete f;
+}
+
+} // namespace

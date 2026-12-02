@@ -81,13 +81,23 @@ RTCD_EXTERN void(*svt_mcd_simd_pel_refine_u16)(const uint16_t* src, uint32_t sst
 RTCD_EXTERN void(*svt_mcd_simd_pel_quarters_u8)(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
 RTCD_EXTERN void(*svt_mcd_simd_pel_quarters_u16)(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
 RTCD_EXTERN void(*svt_mcd_simd_fetch_u8_row)(const uint8_t* row, uint16_t* dst, uint32_t w);
-RTCD_EXTERN void(*svt_mcd_simd_degrain_init_row)(uint32_t* bacc, const McdPlane* sp, uint32_t Y, uint32_t x0_p, uint32_t wsrc,
-                                   uint32_t n);
-RTCD_EXTERN void(*svt_mcd_simd_degrain_add_ref)(uint32_t* bacc, const uint16_t* comp, uint32_t w, uint32_t n);
-RTCD_EXTERN void(*svt_mcd_simd_degrain_shift)(uint32_t* bacc, uint32_t n);
-RTCD_EXTERN void(*svt_mcd_simd_degrain_acc_row)(uint32_t* accrow, const uint32_t* brow, const uint32_t* win, uint32_t n);
-RTCD_EXTERN int(*svt_mcd_simd_degrain_finalize_row)(McdPlane* dp, uint32_t y, const uint32_t* acc, const McdPlane* sp, int32_t lim,
-                                      uint32_t pmax);
+RTCD_EXTERN void(*svt_mcd_simd_degrain_blk_u8)(uint8_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
+                                               const uint8_t* const* refs, const int32_t* ref_strides, uint32_t n_refs,
+                                               uint16_t wsrc, const uint16_t* wrefs, uint32_t bw, uint32_t bh);
+RTCD_EXTERN void(*svt_mcd_simd_degrain_blk_u16)(uint16_t* dst, int32_t dst_stride, const uint16_t* src,
+                                                int32_t src_stride, const uint16_t* const* refs,
+                                                const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc,
+                                                const uint16_t* wrefs, uint32_t bw, uint32_t bh);
+RTCD_EXTERN void(*svt_mcd_simd_overlap_add_u8)(uint16_t* dst, int32_t dst_stride, const uint8_t* src,
+                                               int32_t src_stride, const int16_t* win, int32_t win_stride, uint32_t bw,
+                                               uint32_t bh);
+RTCD_EXTERN void(*svt_mcd_simd_overlap_add_u16)(uint32_t* dst, int32_t dst_stride, const uint16_t* src,
+                                                int32_t src_stride, const int16_t* win, int32_t win_stride, uint32_t bw,
+                                                uint32_t bh);
+RTCD_EXTERN void(*svt_mcd_simd_to_pixels_u8)(uint8_t* dst, const uint16_t* acc, const uint8_t* src, uint32_t w,
+                                             uint32_t pmax, int32_t lim);
+RTCD_EXTERN void(*svt_mcd_simd_to_pixels_u16)(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w,
+                                              uint32_t pmax, int32_t lim);
 RTCD_EXTERN int(*svt_mcd_simd_mask_merge)(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
                             uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth);
 RTCD_EXTERN int(*svt_mcd_simd_dfttest_plane_with_ctx)(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,

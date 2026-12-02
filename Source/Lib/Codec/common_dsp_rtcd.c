@@ -79,13 +79,34 @@ void mcd_avx512_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t t
                                uint32_t dstride, uint32_t maxval, int32_t mode);
 void mcd_avx512_pel_quarters_u8(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
 void mcd_avx512_pel_quarters_u16(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
-void mcd_avx2_degrain_init_row(uint32_t* bacc, const McdPlane* sp, uint32_t Y, uint32_t x0_p, uint32_t wsrc,
-                                   uint32_t n);
-void mcd_avx2_degrain_add_ref(uint32_t* bacc, const uint16_t* comp, uint32_t w, uint32_t n);
-void mcd_avx2_degrain_shift(uint32_t* bacc, uint32_t n);
-void mcd_avx2_degrain_acc_row(uint32_t* accrow, const uint32_t* brow, const uint32_t* win, uint32_t n);
-int mcd_avx2_degrain_finalize_row(McdPlane* dp, uint32_t y, const uint32_t* acc, const McdPlane* sp, int32_t lim,
-                                      uint32_t pmax);
+void mcd_avx2_degrain_blk_u8(uint8_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
+                             const uint8_t* const* refs, const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc,
+                             const uint16_t* wrefs, uint32_t bw, uint32_t bh);
+void mcd_avx2_degrain_blk_u16(uint16_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
+                              const uint16_t* const* refs, const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc,
+                              const uint16_t* wrefs, uint32_t bw, uint32_t bh);
+void mcd_avx2_overlap_add_u8(uint16_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
+                             const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);
+void mcd_avx2_overlap_add_u16(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
+                              const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);
+void mcd_avx2_to_pixels_u8(uint8_t* dst, const uint16_t* acc, const uint8_t* src, uint32_t w, uint32_t pmax,
+                           int32_t lim);
+void mcd_avx2_to_pixels_u16(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w, uint32_t pmax,
+                            int32_t lim);
+void mcd_avx512_degrain_blk_u8(uint8_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
+                               const uint8_t* const* refs, const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc,
+                               const uint16_t* wrefs, uint32_t bw, uint32_t bh);
+void mcd_avx512_degrain_blk_u16(uint16_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
+                                const uint16_t* const* refs, const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc,
+                                const uint16_t* wrefs, uint32_t bw, uint32_t bh);
+void mcd_avx512_overlap_add_u8(uint16_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
+                               const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);
+void mcd_avx512_overlap_add_u16(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
+                                const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);
+void mcd_avx512_to_pixels_u8(uint8_t* dst, const uint16_t* acc, const uint8_t* src, uint32_t w, uint32_t pmax,
+                             int32_t lim);
+void mcd_avx512_to_pixels_u16(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w, uint32_t pmax,
+                              int32_t lim);
 uint64_t mcd_avx512_satd_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                                 uint64_t bound);
 uint64_t mcd_avx512_satd_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
@@ -720,48 +741,45 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
 #endif
 #if defined(ARCH_X86_64)
     if (mcd_no_simd) {
-        SET_ONLY_C(svt_mcd_simd_degrain_init_row, svt_mcd_simd_degrain_init_row_c);
+        SET_ONLY_C(svt_mcd_simd_degrain_blk_u8, svt_mcd_simd_degrain_blk_u8_c);
+        SET_ONLY_C(svt_mcd_simd_degrain_blk_u16, svt_mcd_simd_degrain_blk_u16_c);
+        SET_ONLY_C(svt_mcd_simd_overlap_add_u8, svt_mcd_simd_overlap_add_u8_c);
+        SET_ONLY_C(svt_mcd_simd_overlap_add_u16, svt_mcd_simd_overlap_add_u16_c);
+        SET_ONLY_C(svt_mcd_simd_to_pixels_u8, svt_mcd_simd_to_pixels_u8_c);
+        SET_ONLY_C(svt_mcd_simd_to_pixels_u16, svt_mcd_simd_to_pixels_u16_c);
     } else {
-        SET_AVX2(svt_mcd_simd_degrain_init_row, svt_mcd_simd_degrain_init_row_c, mcd_avx2_degrain_init_row);
+        SET_AVX2_AVX512(svt_mcd_simd_degrain_blk_u8,
+                        svt_mcd_simd_degrain_blk_u8_c,
+                        mcd_avx2_degrain_blk_u8,
+                        mcd_avx512_degrain_blk_u8);
+        SET_AVX2_AVX512(svt_mcd_simd_degrain_blk_u16,
+                        svt_mcd_simd_degrain_blk_u16_c,
+                        mcd_avx2_degrain_blk_u16,
+                        mcd_avx512_degrain_blk_u16);
+        SET_AVX2_AVX512(svt_mcd_simd_overlap_add_u8,
+                        svt_mcd_simd_overlap_add_u8_c,
+                        mcd_avx2_overlap_add_u8,
+                        mcd_avx512_overlap_add_u8);
+        SET_AVX2_AVX512(svt_mcd_simd_overlap_add_u16,
+                        svt_mcd_simd_overlap_add_u16_c,
+                        mcd_avx2_overlap_add_u16,
+                        mcd_avx512_overlap_add_u16);
+        SET_AVX2_AVX512(svt_mcd_simd_to_pixels_u8,
+                        svt_mcd_simd_to_pixels_u8_c,
+                        mcd_avx2_to_pixels_u8,
+                        mcd_avx512_to_pixels_u8);
+        SET_AVX2_AVX512(svt_mcd_simd_to_pixels_u16,
+                        svt_mcd_simd_to_pixels_u16_c,
+                        mcd_avx2_to_pixels_u16,
+                        mcd_avx512_to_pixels_u16);
     }
 #else
-    SET_ONLY_C(svt_mcd_simd_degrain_init_row, svt_mcd_simd_degrain_init_row_c);
-#endif
-#if defined(ARCH_X86_64)
-    if (mcd_no_simd) {
-        SET_ONLY_C(svt_mcd_simd_degrain_add_ref, svt_mcd_simd_degrain_add_ref_c);
-    } else {
-        SET_AVX2(svt_mcd_simd_degrain_add_ref, svt_mcd_simd_degrain_add_ref_c, mcd_avx2_degrain_add_ref);
-    }
-#else
-    SET_ONLY_C(svt_mcd_simd_degrain_add_ref, svt_mcd_simd_degrain_add_ref_c);
-#endif
-#if defined(ARCH_X86_64)
-    if (mcd_no_simd) {
-        SET_ONLY_C(svt_mcd_simd_degrain_shift, svt_mcd_simd_degrain_shift_c);
-    } else {
-        SET_AVX2(svt_mcd_simd_degrain_shift, svt_mcd_simd_degrain_shift_c, mcd_avx2_degrain_shift);
-    }
-#else
-    SET_ONLY_C(svt_mcd_simd_degrain_shift, svt_mcd_simd_degrain_shift_c);
-#endif
-#if defined(ARCH_X86_64)
-    if (mcd_no_simd) {
-        SET_ONLY_C(svt_mcd_simd_degrain_acc_row, svt_mcd_simd_degrain_acc_row_c);
-    } else {
-        SET_AVX2(svt_mcd_simd_degrain_acc_row, svt_mcd_simd_degrain_acc_row_c, mcd_avx2_degrain_acc_row);
-    }
-#else
-    SET_ONLY_C(svt_mcd_simd_degrain_acc_row, svt_mcd_simd_degrain_acc_row_c);
-#endif
-#if defined(ARCH_X86_64)
-    if (mcd_no_simd) {
-        SET_ONLY_C(svt_mcd_simd_degrain_finalize_row, svt_mcd_simd_degrain_finalize_row_c);
-    } else {
-        SET_AVX2(svt_mcd_simd_degrain_finalize_row, svt_mcd_simd_degrain_finalize_row_c, mcd_avx2_degrain_finalize_row);
-    }
-#else
-    SET_ONLY_C(svt_mcd_simd_degrain_finalize_row, svt_mcd_simd_degrain_finalize_row_c);
+    SET_ONLY_C(svt_mcd_simd_degrain_blk_u8, svt_mcd_simd_degrain_blk_u8_c);
+    SET_ONLY_C(svt_mcd_simd_degrain_blk_u16, svt_mcd_simd_degrain_blk_u16_c);
+    SET_ONLY_C(svt_mcd_simd_overlap_add_u8, svt_mcd_simd_overlap_add_u8_c);
+    SET_ONLY_C(svt_mcd_simd_overlap_add_u16, svt_mcd_simd_overlap_add_u16_c);
+    SET_ONLY_C(svt_mcd_simd_to_pixels_u8, svt_mcd_simd_to_pixels_u8_c);
+    SET_ONLY_C(svt_mcd_simd_to_pixels_u16, svt_mcd_simd_to_pixels_u16_c);
 #endif
 #if defined(ARCH_X86_64)
     if (mcd_no_simd) {

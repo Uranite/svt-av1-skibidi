@@ -14,6 +14,7 @@
  */
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "DummyVideoSource.h"
@@ -33,6 +34,10 @@ struct McDenoiseParam {
     uint32_t level_of_parallelism;
     bool enable_overlays;
     uint32_t frame_count;
+    const char* chain;
+    uint32_t preset;
+    int32_t film_grain_level;
+    uint64_t use_cpu_flags;
 };
 
 bool encode_mc_denoise(const McDenoiseParam& prm,
@@ -72,6 +77,18 @@ bool encode_mc_denoise(const McDenoiseParam& prm,
     cfg.mc_denoise = 1;
     cfg.mc_denoise_tr = 2;
     cfg.mc_denoise_prefilter = 0;
+    cfg.mc_denoise_preset = prm.preset;
+    std::string chain_buf;
+    if (prm.chain && prm.chain[0]) {
+        chain_buf = prm.chain;
+        cfg.mc_denoise_chain = &chain_buf[0];
+    }
+    if (prm.film_grain_level != 0) {
+        cfg.film_grain_denoise_strength = prm.film_grain_level;
+    }
+    if (prm.use_cpu_flags != UINT64_MAX) {
+        cfg.use_cpu_flags = prm.use_cpu_flags;
+    }
 
     if (svt_av1_enc_set_parameter(enc, &cfg) != EB_ErrorNone ||
         svt_av1_enc_init(enc) != EB_ErrorNone) {
@@ -183,19 +200,51 @@ TEST_P(McDenoiseOrderingApiTest,
         << prm.name << " produced different output across identical runs";
 }
 
+static constexpr const char* kTargetUserChain =
+    "pre=tbilateral(diameter=3,sdev=1.0,idev=50.0,cs=3.0,restype=2);"
+    "comp=cas(sharpness=0.2);"
+    "super(hpad=16,vpad=16,rfilter=2);"
+    "analyse(blksize=32,overlap=16,search=3,searchparam=3,truemotion=1);"
+    "recalc(blksize=16,overlap=8,search=3,searchparam=3,dct=10);"
+    "degrain(tr=3,thsad=350,thscd1=400)";
+
 INSTANTIATE_TEST_SUITE_P(
     McDenoiseOrdering, McDenoiseOrderingApiTest,
     ::testing::Values(
-        McDenoiseParam{"LowDelayMultiThread8Bit", LOW_DELAY, 8, 4, false, 8},
-        McDenoiseParam{"LowDelayMultiThread10Bit", LOW_DELAY, 10, 4, false, 8},
-        McDenoiseParam{
-            "AllIntraSingleThread10Bit", ALL_INTRA, 10, 1, false, 16},
-        McDenoiseParam{"AllIntraMultiThread8Bit", ALL_INTRA, 8, 4, false, 16},
-        McDenoiseParam{
-            "RandomAccessOverlays8Bit", RANDOM_ACCESS, 8, 4, true, 40}),
+        McDenoiseParam{"LowDelayMultiThread8Bit", LOW_DELAY, 8, 4, false, 8, nullptr, 0, 0, UINT64_MAX},
+        McDenoiseParam{"LowDelayMultiThread10Bit", LOW_DELAY, 10, 4, false, 8, nullptr, 0, 0, UINT64_MAX},
+        McDenoiseParam{"AllIntraSingleThread10Bit", ALL_INTRA, 10, 1, false, 16, nullptr, 0, 0, UINT64_MAX},
+        McDenoiseParam{"AllIntraMultiThread8Bit", ALL_INTRA, 8, 4, false, 16, nullptr, 0, 0, UINT64_MAX},
+        McDenoiseParam{"RandomAccessOverlays8Bit", RANDOM_ACCESS, 8, 4, true, 40, nullptr, 0, 0, UINT64_MAX},
+        McDenoiseParam{"TargetUserChain8Bit", RANDOM_ACCESS, 8, 4, false, 12, kTargetUserChain, 0, 0, UINT64_MAX},
+        McDenoiseParam{"TargetUserChain10Bit", RANDOM_ACCESS, 10, 4, false, 12, kTargetUserChain, 0, 0, UINT64_MAX}),
     [](const ::testing::TestParamInfo<McDenoiseParam>& info) {
         return info.param.name;
     });
+
+TEST(McDenoisePipelineApiTest, TargetUserChainWithAutoFilmGrainCompletes) {
+    McDenoiseParam prm{"TargetChainFilmGrain", RANDOM_ACCESS, 10, 4, false, 10, kTargetUserChain, 0, -1, UINT64_MAX};
+    std::vector<uint8_t> bs;
+    ASSERT_TRUE(encode_mc_denoise(prm, &bs));
+    EXPECT_FALSE(bs.empty());
+}
+
+TEST(McDenoisePipelineApiTest, AllBuiltInPresetsComplete) {
+    for (uint32_t preset = 0; preset <= 5; ++preset) {
+        McDenoiseParam prm{"Preset", RANDOM_ACCESS, 8, 2, false, 8, nullptr, preset, 0, UINT64_MAX};
+        std::vector<uint8_t> bs;
+        ASSERT_TRUE(encode_mc_denoise(prm, &bs)) << "preset=" << preset << " failed";
+    }
+}
+
+TEST(McDenoisePipelineApiTest, TargetUserChainSimdMatchesScalarBitExact) {
+    McDenoiseParam p_simd{"ChainSimd", RANDOM_ACCESS, 8, 2, false, 8, kTargetUserChain, 0, 0, UINT64_MAX};
+    McDenoiseParam p_c{"ChainScalar", RANDOM_ACCESS, 8, 2, false, 8, kTargetUserChain, 0, 0, 0};
+    std::vector<uint8_t> bs_simd, bs_c;
+    ASSERT_TRUE(encode_mc_denoise(p_simd, &bs_simd));
+    ASSERT_TRUE(encode_mc_denoise(p_c, &bs_c));
+    EXPECT_EQ(bs_simd, bs_c);
+}
 
 #else /* !CONFIG_ENABLE_GPL_MVUTENSILS */
 

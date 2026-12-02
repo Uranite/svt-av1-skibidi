@@ -1,13 +1,7 @@
 /*
- * Copyright (c) 2026, Simulp
+ * Copyright (c) 2026, Simulp / SVT-AV1-Tritium contributors
  *
- * This source code is subject to the terms of the BSD 3-Clause Clear License
- * and the Alliance for Open Media Patent License 1.0. If the BSD 3-Clause Clear
- * License was not distributed with this source code in the LICENSE file, you
- * can obtain it at https://www.aomedia.org/license. If the Alliance for Open
- * Media Patent License 1.0 was not distributed with this source code in the
- * PATENTS file, you can obtain it at
- * https://www.aomedia.org/license/patent-license.
+ * SPDX-License-Identifier: GPL-2.0-or-later
  */
 /*
  * mc_denoise_simd.c - AVX2 kernels for the motion-compensated denoiser.
@@ -46,11 +40,6 @@
 #include "mc_denoise_dfttest_ctx.h"
 #include "svt_threads.h"
 #define svt_mcd_simd_fetch_u8_row mcd_avx2_fetch_u8_row
-#define svt_mcd_simd_degrain_init_row mcd_avx2_degrain_init_row
-#define svt_mcd_simd_degrain_add_ref mcd_avx2_degrain_add_ref
-#define svt_mcd_simd_degrain_shift mcd_avx2_degrain_shift
-#define svt_mcd_simd_degrain_acc_row mcd_avx2_degrain_acc_row
-#define svt_mcd_simd_degrain_finalize_row mcd_avx2_degrain_finalize_row
 #define mcd_merge_plane256 mcd_avx2_merge_plane256
 
 void svt_mcd_simd_fetch_u8_row(const uint8_t* row, uint16_t* dst, uint32_t w) {
@@ -62,127 +51,6 @@ void svt_mcd_simd_fetch_u8_row(const uint8_t* row, uint16_t* dst, uint32_t w) {
     for (; x < w; x++) {
         dst[x] = (uint16_t)row[x];
     }
-}
-
-void svt_mcd_simd_degrain_init_row(uint32_t* bacc, const McdPlane* sp, uint32_t Y, uint32_t x0_p, uint32_t wsrc,
-                                   uint32_t n) {
-    const uint32_t vs = wsrc;
-    uint32_t       i  = 0;
-    if (!sp->highbd) {
-        const uint8_t* row  = (const uint8_t*)sp->data + (size_t)Y * sp->stride + x0_p;
-        const __m256i  c128 = _mm256_set1_epi32(128);
-        const __m256i  vvs  = _mm256_set1_epi32((int)vs);
-        for (; i + 8 <= n; i += 8) {
-            const __m256i b = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)(const void*)(row + i)));
-            _mm256_storeu_si256((__m256i*)(void*)(bacc + i), _mm256_add_epi32(c128, _mm256_mullo_epi32(vvs, b)));
-        }
-        for (; i < n; i++) {
-            bacc[i] = 128 + vs * row[i];
-        }
-    } else {
-        const uint16_t* row  = (const uint16_t*)sp->data + (size_t)Y * sp->stride + x0_p;
-        const __m256i   c128 = _mm256_set1_epi32(128);
-        const __m256i   vvs  = _mm256_set1_epi32((int)vs);
-        for (; i + 8 <= n; i += 8) {
-            const __m256i b = _mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(const void*)(row + i)));
-            _mm256_storeu_si256((__m256i*)(void*)(bacc + i), _mm256_add_epi32(c128, _mm256_mullo_epi32(vvs, b)));
-        }
-        for (; i < n; i++) {
-            bacc[i] = 128 + vs * row[i];
-        }
-    }
-}
-
-void svt_mcd_simd_degrain_add_ref(uint32_t* bacc, const uint16_t* comp, uint32_t w, uint32_t n) {
-    const __m256i vw = _mm256_set1_epi32((int)w);
-    uint32_t      i  = 0;
-    for (; i + 8 <= n; i += 8) {
-        const __m256i c = _mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(const void*)(comp + i)));
-        _mm256_storeu_si256(
-            (__m256i*)(void*)(bacc + i),
-            _mm256_add_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(bacc + i)), _mm256_mullo_epi32(vw, c)));
-    }
-    for (; i < n; i++) {
-        bacc[i] += w * comp[i];
-    }
-}
-
-void svt_mcd_simd_degrain_shift(uint32_t* bacc, uint32_t n) {
-    uint32_t i = 0;
-    for (; i + 8 <= n; i += 8) {
-        _mm256_storeu_si256((__m256i*)(void*)(bacc + i),
-                            _mm256_srai_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(bacc + i)), 8));
-    }
-    for (; i < n; i++) {
-        bacc[i] >>= 8;
-    }
-}
-
-void svt_mcd_simd_degrain_acc_row(uint32_t* accrow, const uint32_t* brow, const uint32_t* win, uint32_t n) {
-    uint32_t i = 0;
-    for (; i + 8 <= n; i += 8) {
-        const __m256i b  = _mm256_loadu_si256((const __m256i*)(const void*)(brow + i));
-        const __m256i wv = _mm256_loadu_si256((const __m256i*)(const void*)(win + i));
-        _mm256_storeu_si256(
-            (__m256i*)(void*)(accrow + i),
-            _mm256_add_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(accrow + i)), _mm256_mullo_epi32(b, wv)));
-    }
-    for (; i < n; i++) {
-        accrow[i] += brow[i] * win[i];
-    }
-}
-
-int svt_mcd_simd_degrain_finalize_row(McdPlane* dp, uint32_t y, const uint32_t* acc, const McdPlane* sp, int32_t lim,
-                                      uint32_t pmax) {
-    if (lim) {
-        return 0; /* limit clamp kept scalar (rare knob) */
-    }
-    const uint32_t  w  = sp->w;
-    const uint32_t* ar = acc + (size_t)y * w;
-    if (pmax > 32767) {
-        return 0; /* narrowing below assumes the sample range fits i16 */
-    }
-    uint32_t x = 0;
-    if (!dp->highbd) {
-        uint8_t*      dr    = (uint8_t*)dp->data + (size_t)y * dp->stride;
-        const __m256i c1024 = _mm256_set1_epi32(1024);
-        const __m256i vpmax = _mm256_set1_epi32((int)pmax);
-        for (; x + 8 <= w; x += 8) {
-            __m256i o = _mm256_srai_epi32(
-                _mm256_add_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(ar + x)), c1024), 11);
-            o = _mm256_min_epu32(o, vpmax); /* values are non-negative */
-            /* i32 -> i16 (lane-fixed) -> u8 */
-            __m256i pk = _mm256_permute4x64_epi64(_mm256_packs_epi32(o, o), _MM_SHUFFLE(3, 1, 2, 0));
-            __m128i b  = _mm_packus_epi16(_mm256_castsi256_si128(pk), _mm256_extracti128_si256(pk, 1));
-            _mm_storel_epi64((__m128i*)(void*)(dr + x), b);
-        }
-        for (; x < w; x++) {
-            uint32_t o = (ar[x] + 1024) >> 11;
-            if (o > pmax) {
-                o = pmax;
-            }
-            dr[x] = (uint8_t)o;
-        }
-    } else {
-        uint16_t*     dr    = (uint16_t*)dp->data + (size_t)y * dp->stride;
-        const __m256i c1024 = _mm256_set1_epi32(1024);
-        const __m256i vpmax = _mm256_set1_epi32((int)pmax);
-        for (; x + 8 <= w; x += 8) {
-            __m256i o = _mm256_srai_epi32(
-                _mm256_add_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(ar + x)), c1024), 11);
-            o          = _mm256_min_epu32(o, vpmax);
-            __m256i pk = _mm256_permute4x64_epi64(_mm256_packs_epi32(o, o), _MM_SHUFFLE(3, 1, 2, 0));
-            _mm_storeu_si128((__m128i*)(void*)(dr + x), _mm256_castsi256_si128(pk));
-        }
-        for (; x < w; x++) {
-            uint32_t o = (ar[x] + 1024) >> 11;
-            if (o > pmax) {
-                o = pmax;
-            }
-            dr[x] = (uint16_t)o;
-        }
-    }
-    return 1;
 }
 
 /* ================================================================== */

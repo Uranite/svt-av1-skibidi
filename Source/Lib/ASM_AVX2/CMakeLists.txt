@@ -118,6 +118,7 @@ if(ENABLE_GPL_MVUTENSILS)
     list(APPEND all_files
         mc_denoise_simd.c
         mc_denoise_cas_avx2.c
+        mc_denoise_degrain_avx2.c
         mc_denoise_dfttest_avx2.c
         mc_denoise_me_avx2.c
         mc_denoise_pel_avx2.c

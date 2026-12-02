@@ -1,13 +1,7 @@
 /*
- * Copyright (c) 2026, Simulp
+ * Copyright (c) 2026, Simulp / SVT-AV1-Tritium contributors
  *
- * This source code is subject to the terms of the BSD 3-Clause Clear License
- * and the Alliance for Open Media Patent License 1.0. If the BSD 3-Clause Clear
- * License was not distributed with this source code in the LICENSE file, you
- * can obtain it at https://www.aomedia.org/license. If the Alliance for Open
- * Media Patent License 1.0 was not distributed with this source code in the
- * PATENTS file, you can obtain it at
- * https://www.aomedia.org/license/patent-license.
+ * SPDX-License-Identifier: GPL-2.0-or-later
  */
 /*
  * mc_denoise.c — encoder glue for the motion-compensated temporal denoiser.
@@ -1137,6 +1131,7 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
     const McdFrame*    refs[2 * MCD_MAX_TR];
     const McdMeResult* results[2 * MCD_MAX_TR];
     McdMeResult*       own[2 * MCD_MAX_TR];
+    int32_t            ref_deltas[2 * MCD_MAX_TR];
     uint32_t           n_refs = 0;
 
     /* backward neighbours (in the past) first, then forward neighbours */
@@ -1180,9 +1175,10 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
             svt_mcd_me_result_free(&res);
             goto fail;
         }
-        refs[n_refs]    = &neigh->frame;
-        results[n_refs] = res;
-        own[n_refs]     = res;
+        refs[n_refs]       = &neigh->frame;
+        results[n_refs]    = res;
+        own[n_refs]        = res;
+        ref_deltas[n_refs] = pop->neigh_delta[i];
         ++n_refs;
     }
 
@@ -1213,7 +1209,7 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
             dst[p].data   = center->out_buf[p];
         }
 
-        rc = svt_mcd_degrain_frame(fr, refs, results, n_refs, &s->cfg, dst);
+        rc = svt_mcd_degrain_frame_cfg(fr, refs, results, ref_deltas, n_refs, &s->pipe.degrain, dst);
         if (rc == MCD_SUCCESS) {
             mcd_write_back(center, pop->pcs->enhanced_pic);
         }

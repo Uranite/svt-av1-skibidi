@@ -1,13 +1,7 @@
 /*
- * Copyright (c) 2026, Simulp
+ * Copyright (c) 2026, Simulp / SVT-AV1-Tritium contributors
  *
- * This source code is subject to the terms of the BSD 3-Clause Clear License
- * and the Alliance for Open Media Patent License 1.0. If the BSD 3-Clause Clear
- * License was not distributed with this source code in the LICENSE file, you
- * can obtain it at https://www.aomedia.org/license. If the Alliance for Open
- * Media Patent License 1.0 was not distributed with this source code in the
- * PATENTS file, you can obtain it at
- * https://www.aomedia.org/license/patent-license.
+ * SPDX-License-Identifier: GPL-2.0-or-later
  */
 /*
  * mc_denoise_simd.h — runtime dispatch layer for the mc_denoise SIMD kernels.
@@ -95,13 +89,20 @@ void     svt_mcd_simd_pel_refine_u16_c(const uint16_t* src, uint32_t sstride, ui
 void     svt_mcd_simd_pel_quarters_u8_c(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
 void     svt_mcd_simd_pel_quarters_u16_c(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
 void     svt_mcd_simd_fetch_u8_row_c(const uint8_t* row, uint16_t* dst, uint32_t w);
-void     svt_mcd_simd_degrain_init_row_c(uint32_t* bacc, const McdPlane* sp, uint32_t Y, uint32_t x0_p, uint32_t wsrc,
-                                         uint32_t n);
-void     svt_mcd_simd_degrain_add_ref_c(uint32_t* bacc, const uint16_t* comp, uint32_t w, uint32_t n);
-void     svt_mcd_simd_degrain_shift_c(uint32_t* bacc, uint32_t n);
-void     svt_mcd_simd_degrain_acc_row_c(uint32_t* accrow, const uint32_t* brow, const uint32_t* win, uint32_t n);
-int svt_mcd_simd_degrain_finalize_row_c(McdPlane* dp, uint32_t y, const uint32_t* acc, const McdPlane* sp, int32_t lim,
-                                        uint32_t pmax);
+void     svt_mcd_simd_degrain_blk_u8_c(uint8_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
+                                       const uint8_t* const* refs, const int32_t* ref_strides, uint32_t n_refs,
+                                       uint16_t wsrc, const uint16_t* wrefs, uint32_t bw, uint32_t bh);
+void     svt_mcd_simd_degrain_blk_u16_c(uint16_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
+                                        const uint16_t* const* refs, const int32_t* ref_strides, uint32_t n_refs,
+                                        uint16_t wsrc, const uint16_t* wrefs, uint32_t bw, uint32_t bh);
+void     svt_mcd_simd_overlap_add_u8_c(uint16_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
+                                       const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);
+void     svt_mcd_simd_overlap_add_u16_c(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
+                                        const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);
+void     svt_mcd_simd_to_pixels_u8_c(uint8_t* dst, const uint16_t* acc, const uint8_t* src, uint32_t w, uint32_t pmax,
+                                     int32_t lim);
+void     svt_mcd_simd_to_pixels_u16_c(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w,
+                                      uint32_t pmax, int32_t lim);
 int svt_mcd_simd_mask_merge_c(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
                               uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth);
 int svt_mcd_simd_dfttest_plane_with_ctx_c(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
