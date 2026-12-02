@@ -65,6 +65,16 @@ uint64_t svt_mcd_simd_satd_u8u8_c(const uint8_t* a, int32_t sa, const uint8_t* b
                                   uint64_t bound);
 uint64_t svt_mcd_simd_satd_u16u16_c(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w,
                                     uint32_t h, uint64_t bound);
+typedef enum McdPelRefineMode {
+    MCD_PEL_BILIN_H  = 0,
+    MCD_PEL_BILIN_V  = 1,
+    MCD_PEL_BILIN_D  = 2,
+    MCD_PEL_BICUB_H  = 3,
+    MCD_PEL_BICUB_V  = 4,
+    MCD_PEL_WIENER_H = 5,
+    MCD_PEL_WIENER_V = 6,
+} McdPelRefineMode;
+
 void     svt_mcd_simd_halfpel_h_u8_c(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
                                      uint8_t* dst, uint32_t dstride, uint32_t maxval);
 void     svt_mcd_simd_halfpel_v_u8_c(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
@@ -73,6 +83,17 @@ void     svt_mcd_simd_halfpel_h_u16_c(const uint16_t* src, uint32_t sstride, uin
                                       uint16_t* dst, uint32_t dstride, uint32_t maxval);
 void     svt_mcd_simd_halfpel_v_u16_c(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
                                       uint16_t* dst, uint32_t dstride, uint32_t maxval);
+void     svt_mcd_simd_reduce_row_u8_c(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
+                                      uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp);
+void     svt_mcd_simd_reduce_row_u16_c(const uint16_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h,
+                                       uint32_t y, uint32_t w2, uint32_t h2, int32_t rfilter, uint16_t* dst,
+                                       uint16_t* tmp);
+void     svt_mcd_simd_pel_refine_u8_c(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
+                                      uint32_t dstride, uint32_t maxval, int32_t mode);
+void     svt_mcd_simd_pel_refine_u16_c(const uint16_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint16_t* dst,
+                                       uint32_t dstride, uint32_t maxval, int32_t mode);
+void     svt_mcd_simd_pel_quarters_u8_c(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
+void     svt_mcd_simd_pel_quarters_u16_c(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
 void     svt_mcd_simd_fetch_u8_row_c(const uint8_t* row, uint16_t* dst, uint32_t w);
 void     svt_mcd_simd_degrain_init_row_c(uint32_t* bacc, const McdPlane* sp, uint32_t Y, uint32_t x0_p, uint32_t wsrc,
                                          uint32_t n);

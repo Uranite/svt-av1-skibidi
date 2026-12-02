@@ -50,8 +50,6 @@
 #define svt_mcd_simd_sad_u8u16 mcd_avx2_sad_u8u16
 #define svt_mcd_simd_sad_u16u8 mcd_avx2_sad_u16u8
 #define svt_mcd_simd_fetch_u8_row mcd_avx2_fetch_u8_row
-#define svt_mcd_simd_halfpel_h_u8 mcd_avx2_halfpel_h_u8
-#define svt_mcd_simd_halfpel_v_u8 mcd_avx2_halfpel_v_u8
 #define svt_mcd_simd_degrain_init_row mcd_avx2_degrain_init_row
 #define svt_mcd_simd_degrain_add_ref mcd_avx2_degrain_add_ref
 #define svt_mcd_simd_degrain_shift mcd_avx2_degrain_shift
@@ -242,100 +240,6 @@ void svt_mcd_simd_fetch_u8_row(const uint8_t* row, uint16_t* dst, uint32_t w) {
         dst[x] = (uint16_t)row[x];
     }
 }
-
-static inline void mcd_halfpel_h_row_u8(const uint8_t* srow, uint32_t X, uint8_t* drow) {
-    const __m256i s0 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(const void*)(srow + X - 2)));
-    const __m256i s1 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(const void*)(srow + X - 1)));
-    const __m256i s2 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(const void*)(srow + X)));
-    const __m256i s3 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(const void*)(srow + X + 1)));
-    const __m256i s4 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(const void*)(srow + X + 2)));
-    const __m256i s5 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(const void*)(srow + X + 3)));
-    const __m256i t  = _mm256_add_epi16(
-        _mm256_add_epi16(_mm256_add_epi16(s0, s5), _mm256_mullo_epi16(_mm256_add_epi16(s2, s3), _mm256_set1_epi16(20))),
-        _mm256_mullo_epi16(_mm256_add_epi16(s1, s4), _mm256_set1_epi16(-5)));
-    const __m256i v = _mm256_srai_epi16(_mm256_add_epi16(t, _mm256_set1_epi16(16)), 5);
-    _mm_storeu_si128((__m128i*)(void*)(drow + X),
-                     _mm_packus_epi16(_mm256_castsi256_si128(v), _mm256_extracti128_si256(v, 1)));
-}
-
-void svt_mcd_simd_halfpel_h_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
-                               uint32_t dstride, uint32_t maxval) {
-    const uint32_t tw  = w + 2 * pad;
-    const int32_t  wm1 = (int32_t)w - 1;
-    for (uint32_t Y = 0; Y < h + 2 * pad; Y++) {
-        /* row base WITHOUT the +pad offset: core column c sits at
-         * srow[pad + c]; the vector kernel's taps srow[X-2 .. X+18] for
-         * output X therefore evaluate core positions x = X - pad, and
-         * taps past a core edge land in the replicated margin, which is
-         * exactly the scalar clamp. Only the final 18 columns need a
-         * scalar (memory-bounded) tail. */
-        const uint8_t* srow = src + (size_t)Y * sstride;
-        const uint8_t* vrow = srow + pad; /* visible origin (scalar path) */
-        uint8_t*       drow = dst + (size_t)Y * dstride;
-        uint32_t       X    = 0;
-        for (; X < pad + 2 && X < tw; X++) { /* taps clamp into the core */
-            const int32_t x = (int32_t)X - (int32_t)pad;
-            const int32_t v = (vrow[mcd_simd_clampi(x - 2, 0, wm1)] - 5 * vrow[mcd_simd_clampi(x - 1, 0, wm1)] +
-                               20 * vrow[mcd_simd_clampi(x, 0, wm1)] + 20 * vrow[mcd_simd_clampi(x + 1, 0, wm1)] -
-                               5 * vrow[mcd_simd_clampi(x + 2, 0, wm1)] + vrow[mcd_simd_clampi(x + 3, 0, wm1)] + 16) >>
-                5;
-            drow[X] = (uint8_t)(v < 0 ? 0 : (v > (int32_t)maxval ? (int32_t)maxval : v));
-        }
-        for (X = pad + 2; X + 19 <= tw; X += 16) {
-            mcd_halfpel_h_row_u8(srow, X, drow);
-        }
-        for (; X < tw; X++) {
-            const int32_t x = (int32_t)X - (int32_t)pad;
-            const int32_t v = (vrow[mcd_simd_clampi(x - 2, 0, wm1)] - 5 * vrow[mcd_simd_clampi(x - 1, 0, wm1)] +
-                               20 * vrow[mcd_simd_clampi(x, 0, wm1)] + 20 * vrow[mcd_simd_clampi(x + 1, 0, wm1)] -
-                               5 * vrow[mcd_simd_clampi(x + 2, 0, wm1)] + vrow[mcd_simd_clampi(x + 3, 0, wm1)] + 16) >>
-                5;
-            drow[X] = (uint8_t)(v < 0 ? 0 : (v > (int32_t)maxval ? (int32_t)maxval : v));
-        }
-    }
-}
-
-void svt_mcd_simd_halfpel_v_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
-                               uint32_t dstride, uint32_t maxval) {
-    const uint32_t tw  = w + 2 * pad;
-    const int32_t  hm1 = (int32_t)h - 1;
-    for (uint32_t Y = 0; Y < h + 2 * pad; Y++) {
-        const int32_t y = (int32_t)Y - (int32_t)pad;
-        /* clamped CORE row indices offset by pad into the padded plane;
-         * X below indexes padded columns directly */
-        const uint8_t* r0   = src + (size_t)(mcd_simd_clampi(y - 2, 0, hm1) + (int32_t)pad) * sstride;
-        const uint8_t* r1   = src + (size_t)(mcd_simd_clampi(y - 1, 0, hm1) + (int32_t)pad) * sstride;
-        const uint8_t* r2   = src + (size_t)(mcd_simd_clampi(y, 0, hm1) + (int32_t)pad) * sstride;
-        const uint8_t* r3   = src + (size_t)(mcd_simd_clampi(y + 1, 0, hm1) + (int32_t)pad) * sstride;
-        const uint8_t* r4   = src + (size_t)(mcd_simd_clampi(y + 2, 0, hm1) + (int32_t)pad) * sstride;
-        const uint8_t* r5   = src + (size_t)(mcd_simd_clampi(y + 3, 0, hm1) + (int32_t)pad) * sstride;
-        uint8_t*       drow = dst + (size_t)Y * dstride;
-        uint32_t       X    = 0;
-        for (; X + 16 <= tw; X += 16) {
-            const __m256i s0 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(const void*)(r0 + X)));
-            const __m256i s1 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(const void*)(r1 + X)));
-            const __m256i s2 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(const void*)(r2 + X)));
-            const __m256i s3 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(const void*)(r3 + X)));
-            const __m256i s4 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(const void*)(r4 + X)));
-            const __m256i s5 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(const void*)(r5 + X)));
-            const __m256i t  = _mm256_add_epi16(
-                _mm256_add_epi16(_mm256_add_epi16(s0, s5),
-                                 _mm256_mullo_epi16(_mm256_add_epi16(s2, s3), _mm256_set1_epi16(20))),
-                _mm256_mullo_epi16(_mm256_add_epi16(s1, s4), _mm256_set1_epi16(-5)));
-            const __m256i v = _mm256_srai_epi16(_mm256_add_epi16(t, _mm256_set1_epi16(16)), 5);
-            _mm_storeu_si128((__m128i*)(void*)(drow + X),
-                             _mm_packus_epi16(_mm256_castsi256_si128(v), _mm256_extracti128_si256(v, 1)));
-        }
-        for (; X < tw; X++) {
-            const int32_t v = (r0[X] - 5 * r1[X] + 20 * r2[X] + 20 * r3[X] - 5 * r4[X] + r5[X] + 16) >> 5;
-            drow[X]         = (uint8_t)(v < 0 ? 0 : (v > (int32_t)maxval ? (int32_t)maxval : v));
-        }
-    }
-}
-
-/* 16-bit passes: i32 math (52 * 1023 exceeds i16), 16 outputs per zmm.
- * Saturation to [0, maxval] with maxval <= 0xFFFF, then a truncating
- * narrowing store is exact. */
 
 void svt_mcd_simd_degrain_init_row(uint32_t* bacc, const McdPlane* sp, uint32_t Y, uint32_t x0_p, uint32_t wsrc,
                                    uint32_t n) {

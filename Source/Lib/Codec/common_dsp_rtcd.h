@@ -68,6 +68,18 @@ RTCD_EXTERN void(*svt_mcd_simd_halfpel_h_u16)(const uint16_t* src, uint32_t sstr
                                 uint16_t* dst, uint32_t dstride, uint32_t maxval);
 RTCD_EXTERN void(*svt_mcd_simd_halfpel_v_u16)(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
                                 uint16_t* dst, uint32_t dstride, uint32_t maxval);
+RTCD_EXTERN void(*svt_mcd_simd_reduce_row_u8)(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h,
+                                              uint32_t y, uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst,
+                                              uint8_t* tmp);
+RTCD_EXTERN void(*svt_mcd_simd_reduce_row_u16)(const uint16_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h,
+                                               uint32_t y, uint32_t w2, uint32_t h2, int32_t rfilter, uint16_t* dst,
+                                               uint16_t* tmp);
+RTCD_EXTERN void(*svt_mcd_simd_pel_refine_u8)(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th,
+                                              uint8_t* dst, uint32_t dstride, uint32_t maxval, int32_t mode);
+RTCD_EXTERN void(*svt_mcd_simd_pel_refine_u16)(const uint16_t* src, uint32_t sstride, uint32_t tw, uint32_t th,
+                                               uint16_t* dst, uint32_t dstride, uint32_t maxval, int32_t mode);
+RTCD_EXTERN void(*svt_mcd_simd_pel_quarters_u8)(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
+RTCD_EXTERN void(*svt_mcd_simd_pel_quarters_u16)(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
 RTCD_EXTERN void(*svt_mcd_simd_fetch_u8_row)(const uint8_t* row, uint16_t* dst, uint32_t w);
 RTCD_EXTERN void(*svt_mcd_simd_degrain_init_row)(uint32_t* bacc, const McdPlane* sp, uint32_t Y, uint32_t x0_p, uint32_t wsrc,
                                    uint32_t n);

@@ -869,7 +869,14 @@ static int mcd_bufs_build_search(SvtMcdState* s, McdBufs* b) {
     }
 
     if (!fr->pyr_valid) {
-        rc = svt_mcd_pyramid_create(fr->fplanes, fr->num_planes, MCD_PAD_SEARCH, 4, (McdPyramid**)&fr->pyr);
+        const uint32_t max_levels = s->pipe.super_search.onelevel ? 1u : 4u;
+        rc                        = svt_mcd_pyramid_create_ex(fr->fplanes,
+                                                              fr->num_planes,
+                                                              MCD_PAD_SEARCH,
+                                                              MCD_PAD_SEARCH,
+                                                              max_levels,
+                                                              s->pipe.super_search.rfilter,
+                                                              (McdPyramid**)&fr->pyr);
         if (rc) {
             goto unlock;
         }
@@ -927,8 +934,17 @@ static int mcd_bufs_build_pel(SvtMcdState* s, McdBufs* b) {
             }
         }
         if (rc == MCD_SUCCESS) {
-            rc = svt_mcd_pelset_create(
-                pel_src, b->frame.num_planes, b->frame.bitdepth, pad, (McdPelSet**)&b->frame.pel);
+            const uint32_t hpad = (uint32_t)s->pipe.super_comp.hpad > pad ? (uint32_t)s->pipe.super_comp.hpad : pad;
+            const uint32_t vpad = (uint32_t)s->pipe.super_comp.vpad > pad ? (uint32_t)s->pipe.super_comp.vpad : pad;
+            rc                  = svt_mcd_pelset_create_ex(pel_src,
+                                                           b->frame.num_planes,
+                                                           b->frame.bitdepth,
+                                                           hpad,
+                                                           vpad,
+                                                           2u,
+                                                           s->pipe.super_comp.sharp,
+                                                           NULL,
+                                                           (McdPelSet**)&b->frame.pel);
         }
         for (uint32_t p = 0; p < 3; ++p) {
             EB_FREE(comp_buf[p]);
@@ -958,8 +974,20 @@ static int mcd_bufs_build_me_pel(SvtMcdState* s, McdBufs* b) {
          * pelset would be (same pad, stride and edge replication), so adopt
          * its storage instead of rebuilding one padded luma plane per slot.
          * mcd_bufs_free_caches destroys me_pel before freeing fplane_buf. */
-        const McdPlane* borrow = (b->fplane_buf[0] && pad == MCD_PAD_SEARCH) ? &b->frame.fplanes[0] : NULL;
-        rc = svt_mcd_pelset_create_borrow0(src, 1, b->frame.bitdepth, pad, borrow, (McdPelSet**)&b->frame.me_pel);
+        const uint32_t  hpad   = (uint32_t)s->pipe.super_search.hpad > pad ? (uint32_t)s->pipe.super_search.hpad : pad;
+        const uint32_t  vpad   = (uint32_t)s->pipe.super_search.vpad > pad ? (uint32_t)s->pipe.super_search.vpad : pad;
+        const McdPlane* borrow = (b->fplane_buf[0] && hpad == MCD_PAD_SEARCH && vpad == MCD_PAD_SEARCH)
+            ? &b->frame.fplanes[0]
+            : NULL;
+        rc                     = svt_mcd_pelset_create_ex(src,
+                                                          1u,
+                                                          b->frame.bitdepth,
+                                                          hpad,
+                                                          vpad,
+                                                          2u,
+                                                          s->pipe.super_search.sharp,
+                                                          borrow,
+                                                          (McdPelSet**)&b->frame.me_pel);
         if (rc == MCD_SUCCESS) {
             b->frame.me_pel_valid = true;
         }

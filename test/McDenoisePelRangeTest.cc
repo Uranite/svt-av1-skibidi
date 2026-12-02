@@ -468,4 +468,106 @@ TEST_F(McDenoiseSimdTest, MixedDepthSadCDispatchDoesNotRecurse) {
         svt_mcd_simd_sad_u16u8(high.data(), s16, low.data(), s8, w, h, 0));
 }
 
+TEST_F(McDenoiseSimdTest, PyramidRfilterAvx2MatchesScalarBitExact) {
+    const uint32_t bitdepths[] = {8, 10, 12};
+    const uint32_t dims[][2] = {{64, 48}, {71, 39}, {19, 17}};
+    for (uint32_t bd : bitdepths) {
+        const bool hb = bd > 8;
+        const uint32_t maxval = (1u << bd) - 1u;
+        SVTRandom rnd(0, (int)maxval, 0x51a0u + bd);
+        for (const auto& d : dims) {
+            const uint32_t w = d[0], h = d[1];
+            std::vector<uint8_t> buf((size_t)w * h * (hb ? 2u : 1u));
+            if (hb) {
+                uint16_t* p = (uint16_t*)buf.data();
+                for (size_t i = 0; i < (size_t)w * h; ++i) p[i] = (uint16_t)rnd.random();
+            } else {
+                for (size_t i = 0; i < (size_t)w * h; ++i) buf[i] = (uint8_t)rnd.random();
+            }
+            McdPlane src = {w, h, w, hb, buf.data()};
+            for (int32_t rf = 0; rf <= 2; ++rf) {
+                McdPyramid* pyr_simd = nullptr;
+                McdPyramid* pyr_c = nullptr;
+#if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
+                svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+#endif
+                ASSERT_EQ(MCD_SUCCESS, svt_mcd_pyramid_create_ex(&src, 1, 16, 8, 4, rf, &pyr_simd));
+                svt_aom_setup_common_rtcd_internal(0);
+                ASSERT_EQ(MCD_SUCCESS, svt_mcd_pyramid_create_ex(&src, 1, 16, 8, 4, rf, &pyr_c));
+#if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
+                svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+#endif
+                ASSERT_EQ(svt_mcd_pyramid_levels(pyr_c), svt_mcd_pyramid_levels(pyr_simd));
+                for (uint32_t l = 1; l < svt_mcd_pyramid_levels(pyr_c); ++l) {
+                    const McdPlane* ps = svt_mcd_pyramid_get(pyr_simd, 0, l);
+                    const McdPlane* pc = svt_mcd_pyramid_get(pyr_c, 0, l);
+                    ASSERT_NE(nullptr, ps);
+                    ASSERT_NE(nullptr, pc);
+                    ASSERT_EQ(pc->w, ps->w);
+                    ASSERT_EQ(pc->h, ps->h);
+                    const size_t esz = hb ? 2u : 1u;
+                    for (uint32_t y = 0; y < pc->h; ++y) {
+                        EXPECT_EQ(0, memcmp((const uint8_t*)pc->data + (size_t)y * pc->stride * esz,
+                                            (const uint8_t*)ps->data + (size_t)y * ps->stride * esz,
+                                            (size_t)pc->w * esz))
+                            << "bd=" << bd << " dim=" << w << "x" << h << " rf=" << rf << " lvl=" << l << " y=" << y;
+                    }
+                }
+                svt_mcd_pyramid_destroy(&pyr_simd);
+                svt_mcd_pyramid_destroy(&pyr_c);
+            }
+        }
+    }
+}
+
+TEST_F(McDenoiseSimdTest, PelSetSharpAndPel124Avx2MatchesScalarBitExact) {
+    const uint32_t bitdepths[] = {8, 10, 12};
+    const uint32_t pels[] = {1, 2, 4};
+    for (uint32_t bd : bitdepths) {
+        const bool hb = bd > 8;
+        const uint32_t maxval = (1u << bd) - 1u;
+        const uint32_t w = 37, h = 23;
+        std::vector<uint8_t> buf((size_t)w * h * (hb ? 2u : 1u));
+        SVTRandom rnd(0, (int)maxval, 0x9911u + bd);
+        if (hb) {
+            uint16_t* p = (uint16_t*)buf.data();
+            for (size_t i = 0; i < (size_t)w * h; ++i) p[i] = (uint16_t)rnd.random();
+        } else {
+            for (size_t i = 0; i < (size_t)w * h; ++i) buf[i] = (uint8_t)rnd.random();
+        }
+        McdPlane src = {w, h, w, hb, buf.data()};
+        for (uint32_t pel : pels) {
+            for (int32_t sharp = 0; sharp <= 2; ++sharp) {
+                McdPelSet* ps_simd = nullptr;
+                McdPelSet* ps_c = nullptr;
+#if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
+                svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+#endif
+                ASSERT_EQ(MCD_SUCCESS, svt_mcd_pelset_create_ex(&src, 1, bd, 12, 8, pel, sharp, nullptr, &ps_simd));
+                svt_aom_setup_common_rtcd_internal(0);
+                ASSERT_EQ(MCD_SUCCESS, svt_mcd_pelset_create_ex(&src, 1, bd, 12, 8, pel, sharp, nullptr, &ps_c));
+#if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
+                svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+#endif
+                EXPECT_EQ(pel, svt_mcd_pelset_pel(ps_simd));
+                std::vector<uint16_t> out_simd((size_t)w * h);
+                std::vector<uint16_t> out_c((size_t)w * h);
+                for (uint32_t fy = 0; fy < pel; ++fy) {
+                    for (uint32_t fx = 0; fx < pel; ++fx) {
+                        svt_mcd_pelset_fetch(ps_simd, 0, (int32_t)fx, (int32_t)fy, w, h, out_simd.data());
+                        svt_mcd_pelset_fetch(ps_c, 0, (int32_t)fx, (int32_t)fy, w, h, out_c.data());
+                        EXPECT_EQ(out_c, out_simd)
+                            << "bd=" << bd << " pel=" << pel << " sharp=" << sharp << " phase=" << fx << "," << fy;
+                        for (uint16_t v : out_simd) {
+                            EXPECT_LE(v, maxval);
+                        }
+                    }
+                }
+                svt_mcd_pelset_destroy(&ps_simd);
+                svt_mcd_pelset_destroy(&ps_c);
+            }
+        }
+    }
+}
+
 }  // namespace

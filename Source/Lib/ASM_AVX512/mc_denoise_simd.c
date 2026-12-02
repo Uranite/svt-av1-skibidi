@@ -47,8 +47,6 @@
 #include "svt_threads.h"
 #define svt_mcd_simd_satd_u8u8 mcd_avx512_satd_u8u8
 #define svt_mcd_simd_satd_u16u16 mcd_avx512_satd_u16u16
-#define svt_mcd_simd_halfpel_h_u16 mcd_avx512_halfpel_h_u16
-#define svt_mcd_simd_halfpel_v_u16 mcd_avx512_halfpel_v_u16
 #define mcd_merge_plane512 mcd_avx512_merge_plane512
 
 #if EN_AVX512_SUPPORT
@@ -217,104 +215,6 @@ uint64_t svt_mcd_simd_satd_u16u16(const uint16_t* a, int32_t sa, const uint16_t*
         }
     }
     return total;
-}
-
-#endif /* EN_AVX512_SUPPORT */
-
-
-#if EN_AVX512_SUPPORT
-static inline __m512i mcd_halfpel_load16(const uint16_t* p, uint32_t X) {
-    return _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(p + X)));
-}
-
-void svt_mcd_simd_halfpel_h_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
-                                uint16_t* dst, uint32_t dstride, uint32_t maxval) {
-    const uint32_t tw   = w + 2 * pad;
-    const int32_t  wm1  = (int32_t)w - 1;
-    const __m512i  zero = _mm512_setzero_si512();
-    const __m512i  vmax = _mm512_set1_epi32((int)maxval);
-    for (uint32_t Y = 0; Y < h + 2 * pad; Y++) {
-        /* see the 8-bit H pass for the row-base / tap-offset scheme */
-        const uint16_t* srow = src + (size_t)Y * sstride;
-        const uint16_t* vrow = srow + pad; /* visible origin (scalar path) */
-        uint16_t*       drow = dst + (size_t)Y * dstride;
-        uint32_t        X    = 0;
-        for (; X < pad + 2 && X < tw; X++) { /* taps clamp into the core */
-            const int32_t x = (int32_t)X - (int32_t)pad;
-            const int32_t v = (vrow[mcd_simd_clampi(x - 2, 0, wm1)] - 5 * vrow[mcd_simd_clampi(x - 1, 0, wm1)] +
-                               20 * vrow[mcd_simd_clampi(x, 0, wm1)] + 20 * vrow[mcd_simd_clampi(x + 1, 0, wm1)] -
-                               5 * vrow[mcd_simd_clampi(x + 2, 0, wm1)] + vrow[mcd_simd_clampi(x + 3, 0, wm1)] + 16) >>
-                5;
-            drow[X] = (uint16_t)(v < 0 ? 0 : (v > (int32_t)maxval ? (int32_t)maxval : v));
-        }
-        for (X = pad + 2; X + 19 <= tw; X += 16) {
-            const __m512i s0 = mcd_halfpel_load16(srow, X - 2);
-            const __m512i s1 = mcd_halfpel_load16(srow, X - 1);
-            const __m512i s2 = mcd_halfpel_load16(srow, X);
-            const __m512i s3 = mcd_halfpel_load16(srow, X + 1);
-            const __m512i s4 = mcd_halfpel_load16(srow, X + 2);
-            const __m512i s5 = mcd_halfpel_load16(srow, X + 3);
-            const __m512i t  = _mm512_add_epi32(
-                _mm512_add_epi32(_mm512_add_epi32(s0, s5),
-                                 _mm512_mullo_epi32(_mm512_add_epi32(s2, s3), _mm512_set1_epi32(20))),
-                _mm512_mullo_epi32(_mm512_add_epi32(s1, s4), _mm512_set1_epi32(-5)));
-            const __m512i v = _mm512_srai_epi32(_mm512_add_epi32(t, _mm512_set1_epi32(16)), 5);
-            _mm256_storeu_si256((__m256i*)(void*)(drow + X),
-                                /* signed max handles negative Wiener
-                                 * overshoot; value is then <= 0x7FFF so the
-                                 * unsigned min against vmax stays correct */
-                                _mm512_cvtusepi32_epi16(_mm512_min_epu32(_mm512_max_epi32(v, zero), vmax)));
-        }
-        for (; X < tw; X++) {
-            const int32_t x = (int32_t)X - (int32_t)pad;
-            const int32_t v = (vrow[mcd_simd_clampi(x - 2, 0, wm1)] - 5 * vrow[mcd_simd_clampi(x - 1, 0, wm1)] +
-                               20 * vrow[mcd_simd_clampi(x, 0, wm1)] + 20 * vrow[mcd_simd_clampi(x + 1, 0, wm1)] -
-                               5 * vrow[mcd_simd_clampi(x + 2, 0, wm1)] + vrow[mcd_simd_clampi(x + 3, 0, wm1)] + 16) >>
-                5;
-            drow[X] = (uint16_t)(v < 0 ? 0 : (v > (int32_t)maxval ? (int32_t)maxval : v));
-        }
-    }
-}
-
-void svt_mcd_simd_halfpel_v_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
-                                uint16_t* dst, uint32_t dstride, uint32_t maxval) {
-    const uint32_t tw   = w + 2 * pad;
-    const int32_t  hm1  = (int32_t)h - 1;
-    const __m512i  zero = _mm512_setzero_si512();
-    const __m512i  vmax = _mm512_set1_epi32((int)maxval);
-    for (uint32_t Y = 0; Y < h + 2 * pad; Y++) {
-        const int32_t   y    = (int32_t)Y - (int32_t)pad;
-        const uint16_t* r0   = src + (size_t)(mcd_simd_clampi(y - 2, 0, hm1) + (int32_t)pad) * sstride;
-        const uint16_t* r1   = src + (size_t)(mcd_simd_clampi(y - 1, 0, hm1) + (int32_t)pad) * sstride;
-        const uint16_t* r2   = src + (size_t)(mcd_simd_clampi(y, 0, hm1) + (int32_t)pad) * sstride;
-        const uint16_t* r3   = src + (size_t)(mcd_simd_clampi(y + 1, 0, hm1) + (int32_t)pad) * sstride;
-        const uint16_t* r4   = src + (size_t)(mcd_simd_clampi(y + 2, 0, hm1) + (int32_t)pad) * sstride;
-        const uint16_t* r5   = src + (size_t)(mcd_simd_clampi(y + 3, 0, hm1) + (int32_t)pad) * sstride;
-        uint16_t*       drow = dst + (size_t)Y * dstride;
-        uint32_t        X    = 0;
-        for (; X + 16 <= tw; X += 16) {
-            const __m512i s0 = mcd_halfpel_load16(r0, X);
-            const __m512i s1 = mcd_halfpel_load16(r1, X);
-            const __m512i s2 = mcd_halfpel_load16(r2, X);
-            const __m512i s3 = mcd_halfpel_load16(r3, X);
-            const __m512i s4 = mcd_halfpel_load16(r4, X);
-            const __m512i s5 = mcd_halfpel_load16(r5, X);
-            const __m512i t  = _mm512_add_epi32(
-                _mm512_add_epi32(_mm512_add_epi32(s0, s5),
-                                 _mm512_mullo_epi32(_mm512_add_epi32(s2, s3), _mm512_set1_epi32(20))),
-                _mm512_mullo_epi32(_mm512_add_epi32(s1, s4), _mm512_set1_epi32(-5)));
-            const __m512i v = _mm512_srai_epi32(_mm512_add_epi32(t, _mm512_set1_epi32(16)), 5);
-            _mm256_storeu_si256((__m256i*)(void*)(drow + X),
-                                /* signed max handles negative Wiener
-                                 * overshoot; value is then <= 0x7FFF so the
-                                 * unsigned min against vmax stays correct */
-                                _mm512_cvtusepi32_epi16(_mm512_min_epu32(_mm512_max_epi32(v, zero), vmax)));
-        }
-        for (; X < tw; X++) {
-            const int32_t v = (r0[X] - 5 * r1[X] + 20 * r2[X] + 20 * r3[X] - 5 * r4[X] + r5[X] + 16) >> 5;
-            drow[X]         = (uint16_t)(v < 0 ? 0 : (v > (int32_t)maxval ? (int32_t)maxval : v));
-        }
-    }
 }
 
 #endif /* EN_AVX512_SUPPORT */

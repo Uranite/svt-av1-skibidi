@@ -43,6 +43,34 @@ void mcd_avx2_halfpel_h_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uin
                                uint32_t dstride, uint32_t maxval);
 void mcd_avx2_halfpel_v_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
                                uint32_t dstride, uint32_t maxval);
+void mcd_avx2_halfpel_h_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint16_t* dst,
+                            uint32_t dstride, uint32_t maxval);
+void mcd_avx2_halfpel_v_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint16_t* dst,
+                            uint32_t dstride, uint32_t maxval);
+void mcd_avx2_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
+                            uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp);
+void mcd_avx2_reduce_row_u16(const uint16_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
+                             uint32_t w2, uint32_t h2, int32_t rfilter, uint16_t* dst, uint16_t* tmp);
+void mcd_avx2_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
+                            uint32_t dstride, uint32_t maxval, int32_t mode);
+void mcd_avx2_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint16_t* dst,
+                             uint32_t dstride, uint32_t maxval, int32_t mode);
+void mcd_avx2_pel_quarters_u8(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
+void mcd_avx2_pel_quarters_u16(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
+void mcd_avx512_halfpel_h_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
+                             uint32_t dstride, uint32_t maxval);
+void mcd_avx512_halfpel_v_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
+                             uint32_t dstride, uint32_t maxval);
+void mcd_avx512_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
+                              uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp);
+void mcd_avx512_reduce_row_u16(const uint16_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
+                               uint32_t w2, uint32_t h2, int32_t rfilter, uint16_t* dst, uint16_t* tmp);
+void mcd_avx512_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
+                              uint32_t dstride, uint32_t maxval, int32_t mode);
+void mcd_avx512_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint16_t* dst,
+                               uint32_t dstride, uint32_t maxval, int32_t mode);
+void mcd_avx512_pel_quarters_u8(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
+void mcd_avx512_pel_quarters_u16(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
 void mcd_avx2_degrain_init_row(uint32_t* bacc, const McdPlane* sp, uint32_t Y, uint32_t x0_p, uint32_t wsrc,
                                    uint32_t n);
 void mcd_avx2_degrain_add_ref(uint32_t* bacc, const uint16_t* comp, uint32_t w, uint32_t n);
@@ -627,41 +655,65 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
 #else
     SET_ONLY_C(svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c);
 #endif
-#if defined(ARCH_X86_64)
+#if defined(ARCH_X86_64) && EN_AVX512_SUPPORT
     if (mcd_no_simd) {
         SET_ONLY_C(svt_mcd_simd_halfpel_h_u8, svt_mcd_simd_halfpel_h_u8_c);
+        SET_ONLY_C(svt_mcd_simd_halfpel_v_u8, svt_mcd_simd_halfpel_v_u8_c);
+        SET_ONLY_C(svt_mcd_simd_halfpel_h_u16, svt_mcd_simd_halfpel_h_u16_c);
+        SET_ONLY_C(svt_mcd_simd_halfpel_v_u16, svt_mcd_simd_halfpel_v_u16_c);
+        SET_ONLY_C(svt_mcd_simd_reduce_row_u8, svt_mcd_simd_reduce_row_u8_c);
+        SET_ONLY_C(svt_mcd_simd_reduce_row_u16, svt_mcd_simd_reduce_row_u16_c);
+        SET_ONLY_C(svt_mcd_simd_pel_refine_u8, svt_mcd_simd_pel_refine_u8_c);
+        SET_ONLY_C(svt_mcd_simd_pel_refine_u16, svt_mcd_simd_pel_refine_u16_c);
+        SET_ONLY_C(svt_mcd_simd_pel_quarters_u8, svt_mcd_simd_pel_quarters_u8_c);
+        SET_ONLY_C(svt_mcd_simd_pel_quarters_u16, svt_mcd_simd_pel_quarters_u16_c);
+    } else {
+        SET_AVX2_AVX512(svt_mcd_simd_halfpel_h_u8, svt_mcd_simd_halfpel_h_u8_c, mcd_avx2_halfpel_h_u8, mcd_avx512_halfpel_h_u8);
+        SET_AVX2_AVX512(svt_mcd_simd_halfpel_v_u8, svt_mcd_simd_halfpel_v_u8_c, mcd_avx2_halfpel_v_u8, mcd_avx512_halfpel_v_u8);
+        SET_AVX2_AVX512(svt_mcd_simd_halfpel_h_u16, svt_mcd_simd_halfpel_h_u16_c, mcd_avx2_halfpel_h_u16, mcd_avx512_halfpel_h_u16);
+        SET_AVX2_AVX512(svt_mcd_simd_halfpel_v_u16, svt_mcd_simd_halfpel_v_u16_c, mcd_avx2_halfpel_v_u16, mcd_avx512_halfpel_v_u16);
+        SET_AVX2_AVX512(svt_mcd_simd_reduce_row_u8, svt_mcd_simd_reduce_row_u8_c, mcd_avx2_reduce_row_u8, mcd_avx512_reduce_row_u8);
+        SET_AVX2_AVX512(svt_mcd_simd_reduce_row_u16, svt_mcd_simd_reduce_row_u16_c, mcd_avx2_reduce_row_u16, mcd_avx512_reduce_row_u16);
+        SET_AVX2_AVX512(svt_mcd_simd_pel_refine_u8, svt_mcd_simd_pel_refine_u8_c, mcd_avx2_pel_refine_u8, mcd_avx512_pel_refine_u8);
+        SET_AVX2_AVX512(svt_mcd_simd_pel_refine_u16, svt_mcd_simd_pel_refine_u16_c, mcd_avx2_pel_refine_u16, mcd_avx512_pel_refine_u16);
+        SET_AVX2_AVX512(svt_mcd_simd_pel_quarters_u8, svt_mcd_simd_pel_quarters_u8_c, mcd_avx2_pel_quarters_u8, mcd_avx512_pel_quarters_u8);
+        SET_AVX2_AVX512(svt_mcd_simd_pel_quarters_u16, svt_mcd_simd_pel_quarters_u16_c, mcd_avx2_pel_quarters_u16, mcd_avx512_pel_quarters_u16);
+    }
+#elif defined(ARCH_X86_64)
+    if (mcd_no_simd) {
+        SET_ONLY_C(svt_mcd_simd_halfpel_h_u8, svt_mcd_simd_halfpel_h_u8_c);
+        SET_ONLY_C(svt_mcd_simd_halfpel_v_u8, svt_mcd_simd_halfpel_v_u8_c);
+        SET_ONLY_C(svt_mcd_simd_halfpel_h_u16, svt_mcd_simd_halfpel_h_u16_c);
+        SET_ONLY_C(svt_mcd_simd_halfpel_v_u16, svt_mcd_simd_halfpel_v_u16_c);
+        SET_ONLY_C(svt_mcd_simd_reduce_row_u8, svt_mcd_simd_reduce_row_u8_c);
+        SET_ONLY_C(svt_mcd_simd_reduce_row_u16, svt_mcd_simd_reduce_row_u16_c);
+        SET_ONLY_C(svt_mcd_simd_pel_refine_u8, svt_mcd_simd_pel_refine_u8_c);
+        SET_ONLY_C(svt_mcd_simd_pel_refine_u16, svt_mcd_simd_pel_refine_u16_c);
+        SET_ONLY_C(svt_mcd_simd_pel_quarters_u8, svt_mcd_simd_pel_quarters_u8_c);
+        SET_ONLY_C(svt_mcd_simd_pel_quarters_u16, svt_mcd_simd_pel_quarters_u16_c);
     } else {
         SET_AVX2(svt_mcd_simd_halfpel_h_u8, svt_mcd_simd_halfpel_h_u8_c, mcd_avx2_halfpel_h_u8);
+        SET_AVX2(svt_mcd_simd_halfpel_v_u8, svt_mcd_simd_halfpel_v_u8_c, mcd_avx2_halfpel_v_u8);
+        SET_AVX2(svt_mcd_simd_halfpel_h_u16, svt_mcd_simd_halfpel_h_u16_c, mcd_avx2_halfpel_h_u16);
+        SET_AVX2(svt_mcd_simd_halfpel_v_u16, svt_mcd_simd_halfpel_v_u16_c, mcd_avx2_halfpel_v_u16);
+        SET_AVX2(svt_mcd_simd_reduce_row_u8, svt_mcd_simd_reduce_row_u8_c, mcd_avx2_reduce_row_u8);
+        SET_AVX2(svt_mcd_simd_reduce_row_u16, svt_mcd_simd_reduce_row_u16_c, mcd_avx2_reduce_row_u16);
+        SET_AVX2(svt_mcd_simd_pel_refine_u8, svt_mcd_simd_pel_refine_u8_c, mcd_avx2_pel_refine_u8);
+        SET_AVX2(svt_mcd_simd_pel_refine_u16, svt_mcd_simd_pel_refine_u16_c, mcd_avx2_pel_refine_u16);
+        SET_AVX2(svt_mcd_simd_pel_quarters_u8, svt_mcd_simd_pel_quarters_u8_c, mcd_avx2_pel_quarters_u8);
+        SET_AVX2(svt_mcd_simd_pel_quarters_u16, svt_mcd_simd_pel_quarters_u16_c, mcd_avx2_pel_quarters_u16);
     }
 #else
     SET_ONLY_C(svt_mcd_simd_halfpel_h_u8, svt_mcd_simd_halfpel_h_u8_c);
-#endif
-#if defined(ARCH_X86_64)
-    if (mcd_no_simd) {
-        SET_ONLY_C(svt_mcd_simd_halfpel_v_u8, svt_mcd_simd_halfpel_v_u8_c);
-    } else {
-        SET_AVX2(svt_mcd_simd_halfpel_v_u8, svt_mcd_simd_halfpel_v_u8_c, mcd_avx2_halfpel_v_u8);
-    }
-#else
     SET_ONLY_C(svt_mcd_simd_halfpel_v_u8, svt_mcd_simd_halfpel_v_u8_c);
-#endif
-#if defined(ARCH_X86_64) && EN_AVX512_SUPPORT
-    if (mcd_no_simd) {
-        SET_ONLY_C(svt_mcd_simd_halfpel_h_u16, svt_mcd_simd_halfpel_h_u16_c);
-    } else {
-        SET_AVX512(svt_mcd_simd_halfpel_h_u16, svt_mcd_simd_halfpel_h_u16_c, mcd_avx512_halfpel_h_u16);
-    }
-#else
     SET_ONLY_C(svt_mcd_simd_halfpel_h_u16, svt_mcd_simd_halfpel_h_u16_c);
-#endif
-#if defined(ARCH_X86_64) && EN_AVX512_SUPPORT
-    if (mcd_no_simd) {
-        SET_ONLY_C(svt_mcd_simd_halfpel_v_u16, svt_mcd_simd_halfpel_v_u16_c);
-    } else {
-        SET_AVX512(svt_mcd_simd_halfpel_v_u16, svt_mcd_simd_halfpel_v_u16_c, mcd_avx512_halfpel_v_u16);
-    }
-#else
     SET_ONLY_C(svt_mcd_simd_halfpel_v_u16, svt_mcd_simd_halfpel_v_u16_c);
+    SET_ONLY_C(svt_mcd_simd_reduce_row_u8, svt_mcd_simd_reduce_row_u8_c);
+    SET_ONLY_C(svt_mcd_simd_reduce_row_u16, svt_mcd_simd_reduce_row_u16_c);
+    SET_ONLY_C(svt_mcd_simd_pel_refine_u8, svt_mcd_simd_pel_refine_u8_c);
+    SET_ONLY_C(svt_mcd_simd_pel_refine_u16, svt_mcd_simd_pel_refine_u16_c);
+    SET_ONLY_C(svt_mcd_simd_pel_quarters_u8, svt_mcd_simd_pel_quarters_u8_c);
+    SET_ONLY_C(svt_mcd_simd_pel_quarters_u16, svt_mcd_simd_pel_quarters_u16_c);
 #endif
 #if defined(ARCH_X86_64)
     if (mcd_no_simd) {

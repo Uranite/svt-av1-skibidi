@@ -119,6 +119,7 @@ if(ENABLE_GPL_MVUTENSILS)
         mc_denoise_simd.c
         mc_denoise_cas_avx2.c
         mc_denoise_dfttest_avx2.c
+        mc_denoise_pel_avx2.c
         mc_denoise_tbilateral_avx2.c
     )
 endif()

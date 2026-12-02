@@ -186,21 +186,24 @@ typedef struct McdPyramid McdPyramid; /* opaque */
  * max_levels: cap on reduction levels (typ. 4).                              */
 int             svt_mcd_pyramid_create(const McdPlane* src_planes, uint32_t n_planes, uint32_t pad, uint32_t max_levels,
                                        McdPyramid** out);
+int             svt_mcd_pyramid_create_ex(const McdPlane* src_planes, uint32_t n_planes, uint32_t hpad, uint32_t vpad,
+                                          uint32_t max_levels, int32_t rfilter, McdPyramid** out);
 void            svt_mcd_pyramid_destroy(McdPyramid** p);
 const McdPlane* svt_mcd_pyramid_get(const McdPyramid* p, uint32_t plane, uint32_t level);
 uint32_t        svt_mcd_pyramid_levels(const McdPyramid* p);
 
 typedef struct McdPelSet McdPelSet; /* opaque */
 
-/* Half-pel (pel=2) phase planes over the ORIGINAL pixels, with Wiener 6-tap
- * (1,-5,20,20,-5,1)/32 interpolation for non-integer phases (mvtools
- * sharp=2), edge-replicated beyond borders by `pad` (pad >= 32).
+/* Sub-pel phase planes (MVUtensils Super parity: pel=1,2,4; sharp=0 bilinear,
+ * 1 bicubic Catmull-Rom 4-tap, 2 Wiener 6-tap; independent hpad/vpad).
  * bitdepth is the owning frame's native depth (8, 10 or 12); interpolation
  * clamps to that depth's sample range, including for uint16-backed planes.
- * Fetch clamps requested coordinates into the valid padded region, so any
+ * Fetch/locate clamp requested coordinates into the valid padded region, so any
  * in-range motion vector is safe to fetch.                                   */
 int svt_mcd_pelset_create(const McdPlane* src_planes, uint32_t n_planes, uint32_t bitdepth, uint32_t pad,
                           McdPelSet** out);
+int svt_mcd_pelset_create_ex(const McdPlane* src_planes, uint32_t n_planes, uint32_t bitdepth, uint32_t hpad,
+                             uint32_t vpad, uint32_t pel, int32_t sharp, const McdPlane* borrow0, McdPelSet** out);
 
 /* Create variant for callers that already hold an identical padded copy of
  * src_planes[0] (same w/h/stride/highbd, edge-replicated margin of exactly
@@ -210,38 +213,25 @@ int svt_mcd_pelset_create(const McdPlane* src_planes, uint32_t n_planes, uint32_
  * other phases and planes are built exactly as svt_mcd_pelset_create would;
  * fetches are bit-identical. borrow0 == NULL behaves like
  * svt_mcd_pelset_create. */
-int  svt_mcd_pelset_create_borrow0(const McdPlane* src_planes, uint32_t n_planes, uint32_t bitdepth, uint32_t pad,
-                                   const McdPlane* borrow0, McdPelSet** out);
-void svt_mcd_pelset_destroy(McdPelSet** p);
+int      svt_mcd_pelset_create_borrow0(const McdPlane* src_planes, uint32_t n_planes, uint32_t bitdepth, uint32_t pad,
+                                       const McdPlane* borrow0, McdPelSet** out);
+void     svt_mcd_pelset_destroy(McdPelSet** p);
+uint32_t svt_mcd_pelset_pel(const McdPelSet* s);
 
-/* Copy a w x h block whose top-left corner is at (x_halfpel, y_halfpel) in
- * half-pel luma-sample units (for chroma planes the caller passes the same
- * vector's chroma coordinates: x_halfpel >> x_ss is NOT done here — the
- * caller pre-shifts, see mc_denoise_degrain.c). Interpolated with the
- * 6-tap Wiener filter for fractional phases. dst is uint16_t[w * h] and
- * holds native-depth values regardless of plane bit width.                   */
+/* Copy a w x h block whose top-left corner is at (x_pel, y_pel) in sub-pel
+ * units of this pelset (1/2/4-pel). dst is uint16_t[w * h] and holds
+ * native-depth values regardless of plane bit width.                         */
 void svt_mcd_pelset_fetch(const McdPelSet* s, uint32_t plane, int32_t x_halfpel, int32_t y_halfpel, uint32_t w,
                           uint32_t h, uint16_t* dst);
 
-/* Same fetch, with the coordinate clamp applied as if the pelset carried the
- * margin `eff_pad` instead of its own (clamped to the pelset's own pad, so
- * reads stay in bounds). The phase-plane CONTENT of a pelset does not depend
- * on its pad — only the clamp range does — so fetching from a wider pelset
- * with a smaller eff_pad is bit-identical to fetching from a pelset built
- * with that smaller pad. Callers use this to share one cached pelset across
- * users that were built expecting different margins. */
 void svt_mcd_pelset_fetch_pad(const McdPelSet* s, uint32_t plane, int32_t x_halfpel, int32_t y_halfpel, uint32_t w,
                               uint32_t h, uint32_t eff_pad, uint16_t* dst);
 
-/* Direct-access twin of svt_mcd_pelset_fetch_pad: applies the exact same
- * coordinate clamp and phase selection, but instead of copying a w x h
- * block it returns a pointer to the FIRST ROW of the selected phase plane
- * (row r of the block sits at (const uint8_t*)row0 + (ptrdiff_t)r*stride
- * *element_size, element_size 2 for highbd pelsets / 1 otherwise, samples
- * in their native depth). Callers can therefore run block kernels (e.g.
- * SAD) straight over the phase plane with no staging copy. */
 void svt_mcd_pelset_locate(const McdPelSet* s, uint32_t plane, int32_t x_halfpel, int32_t y_halfpel, uint32_t w,
                            uint32_t h, uint32_t eff_pad, const void** row0, int32_t* stride);
+
+void svt_mcd_pelset_locate_hv(const McdPelSet* s, uint32_t plane, int32_t x_pel, int32_t y_pel, uint32_t w, uint32_t h,
+                              uint32_t eff_hpad, uint32_t eff_vpad, const void** row0, int32_t* stride);
 
 /* ---------------------------------------------------------------------- */
 /* mc_denoise_dfttest.c — spatial prefilter                                */
