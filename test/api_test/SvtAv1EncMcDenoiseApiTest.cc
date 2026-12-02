@@ -35,7 +35,6 @@ struct McDenoiseParam {
     bool enable_overlays;
     uint32_t frame_count;
     const char* chain;
-    uint32_t preset;
     int32_t film_grain_level;
     uint64_t use_cpu_flags;
 };
@@ -77,7 +76,6 @@ bool encode_mc_denoise(const McDenoiseParam& prm,
     cfg.mc_denoise = 1;
     cfg.mc_denoise_tr = 2;
     cfg.mc_denoise_prefilter = 0;
-    cfg.mc_denoise_preset = prm.preset;
     std::string chain_buf;
     if (prm.chain && prm.chain[0]) {
         chain_buf = prm.chain;
@@ -211,35 +209,27 @@ static constexpr const char* kTargetUserChain =
 INSTANTIATE_TEST_SUITE_P(
     McDenoiseOrdering, McDenoiseOrderingApiTest,
     ::testing::Values(
-        McDenoiseParam{"LowDelayMultiThread8Bit", LOW_DELAY, 8, 4, false, 8, nullptr, 0, 0, UINT64_MAX},
-        McDenoiseParam{"LowDelayMultiThread10Bit", LOW_DELAY, 10, 4, false, 8, nullptr, 0, 0, UINT64_MAX},
-        McDenoiseParam{"AllIntraSingleThread10Bit", ALL_INTRA, 10, 1, false, 16, nullptr, 0, 0, UINT64_MAX},
-        McDenoiseParam{"AllIntraMultiThread8Bit", ALL_INTRA, 8, 4, false, 16, nullptr, 0, 0, UINT64_MAX},
-        McDenoiseParam{"RandomAccessOverlays8Bit", RANDOM_ACCESS, 8, 4, true, 40, nullptr, 0, 0, UINT64_MAX},
-        McDenoiseParam{"TargetUserChain8Bit", RANDOM_ACCESS, 8, 4, false, 12, kTargetUserChain, 0, 0, UINT64_MAX},
-        McDenoiseParam{"TargetUserChain10Bit", RANDOM_ACCESS, 10, 4, false, 12, kTargetUserChain, 0, 0, UINT64_MAX}),
+        McDenoiseParam{"LowDelayMultiThread8Bit", LOW_DELAY, 8, 4, false, 8, nullptr, 0, UINT64_MAX},
+        McDenoiseParam{"LowDelayMultiThread10Bit", LOW_DELAY, 10, 4, false, 8, nullptr, 0, UINT64_MAX},
+        McDenoiseParam{"AllIntraSingleThread10Bit", ALL_INTRA, 10, 1, false, 16, nullptr, 0, UINT64_MAX},
+        McDenoiseParam{"AllIntraMultiThread8Bit", ALL_INTRA, 8, 4, false, 16, nullptr, 0, UINT64_MAX},
+        McDenoiseParam{"RandomAccessOverlays8Bit", RANDOM_ACCESS, 8, 4, true, 40, nullptr, 0, UINT64_MAX},
+        McDenoiseParam{"TargetUserChain8Bit", RANDOM_ACCESS, 8, 4, false, 12, kTargetUserChain, 0, UINT64_MAX},
+        McDenoiseParam{"TargetUserChain10Bit", RANDOM_ACCESS, 10, 4, false, 12, kTargetUserChain, 0, UINT64_MAX}),
     [](const ::testing::TestParamInfo<McDenoiseParam>& info) {
         return info.param.name;
     });
 
 TEST(McDenoisePipelineApiTest, TargetUserChainWithAutoFilmGrainCompletes) {
-    McDenoiseParam prm{"TargetChainFilmGrain", RANDOM_ACCESS, 10, 4, false, 10, kTargetUserChain, 0, -1, UINT64_MAX};
+    McDenoiseParam prm{"TargetChainFilmGrain", RANDOM_ACCESS, 10, 4, false, 10, kTargetUserChain, -1, UINT64_MAX};
     std::vector<uint8_t> bs;
     ASSERT_TRUE(encode_mc_denoise(prm, &bs));
     EXPECT_FALSE(bs.empty());
 }
 
-TEST(McDenoisePipelineApiTest, AllBuiltInPresetsComplete) {
-    for (uint32_t preset = 0; preset <= 5; ++preset) {
-        McDenoiseParam prm{"Preset", RANDOM_ACCESS, 8, 2, false, 8, nullptr, preset, 0, UINT64_MAX};
-        std::vector<uint8_t> bs;
-        ASSERT_TRUE(encode_mc_denoise(prm, &bs)) << "preset=" << preset << " failed";
-    }
-}
-
 TEST(McDenoisePipelineApiTest, TargetUserChainSimdMatchesScalarBitExact) {
-    McDenoiseParam p_simd{"ChainSimd", RANDOM_ACCESS, 8, 2, false, 8, kTargetUserChain, 0, 0, UINT64_MAX};
-    McDenoiseParam p_c{"ChainScalar", RANDOM_ACCESS, 8, 2, false, 8, kTargetUserChain, 0, 0, 0};
+    McDenoiseParam p_simd{"ChainSimd", RANDOM_ACCESS, 8, 2, false, 8, kTargetUserChain, 0, UINT64_MAX};
+    McDenoiseParam p_c{"ChainScalar", RANDOM_ACCESS, 8, 2, false, 8, kTargetUserChain, 0, 0};
     std::vector<uint8_t> bs_simd, bs_c;
     ASSERT_TRUE(encode_mc_denoise(p_simd, &bs_simd));
     ASSERT_TRUE(encode_mc_denoise(p_c, &bs_c));

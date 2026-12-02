@@ -1439,12 +1439,6 @@ typedef struct EbSvtAv1EncConfiguration {
     * Default is NULL. */
     char* mc_denoise_chain;
 
-    /* Named preset selector for --mc-denoise-preset.
-    * 0 = default (flat flags), 1 = fast, 2 = balanced, 3 = hq, 4 = sharp,
-    * 5 = tbilateral-cas.
-    * Default is 0. */
-    uint32_t mc_denoise_preset;
-
     /* Convenience CAS sharpness for the compensation super clip [0.0, 1.0].
     * 0.0 disables compensation sharpening unless configured by mc_denoise_chain.
     * Default is 0.0f. */

@@ -11,7 +11,7 @@
  */
 /*
  * mc_denoise_chain.c — Stage-chain parser, preset definitions, and validation
- * for the hybrid --mc-denoise-chain / --mc-denoise-preset configuration.
+ * for the hybrid --mc-denoise-chain and flat --mc-denoise-* configuration.
  */
 #include <ctype.h>
 #include <errno.h>
@@ -387,76 +387,6 @@ void svt_mcd_pipeline_set_defaults(McdPipelineConfig* out) {
     mcd_super_defaults(&out->super_comp);
     mcd_analyse_defaults(&out->analyse);
     mcd_degrain_defaults(&out->degrain);
-}
-
-const char* svt_mcd_preset_chain(uint32_t preset) {
-    switch (preset) {
-    case MCD_PRESET_DEFAULT:
-        return NULL;
-    case MCD_PRESET_FAST:
-        return "search=dfttest(sigma=4,sbsize=8,sosize=4);super(pel=2,rfilter=1,sharp=1);"
-               "analyse(blksize=16,overlap=8,search=2,searchparam=2);degrain(tr=1,thsad=200)";
-    case MCD_PRESET_BALANCED:
-        return "search=dfttest(sigma=8,mask=1);super(pel=2,rfilter=2,sharp=2);"
-               "analyse(blksize=16,overlap=8,search=3,searchparam=2,satd=1);"
-               "recalc(blksize=8,overlap=4,search=2,searchparam=2,satd=1);degrain(tr=2,thsad=250)";
-    case MCD_PRESET_HQ:
-        return "search=dfttest(sigma=10,mask=1);super(pel=2,rfilter=2,sharp=2);"
-               "analyse(blksize=32,overlap=16,search=3,searchparam=3,satd=1);"
-               "recalc(blksize=16,overlap=8,search=3,searchparam=3,satd=1);"
-               "recalc(blksize=8,overlap=4,search=2,searchparam=2,satd=1);degrain(tr=3,thsad=300)";
-    case MCD_PRESET_SHARP:
-        return "search=dfttest(sigma=8,mask=1);comp=cas(sharpness=0.2);super(pel=2,rfilter=2,sharp=2);"
-               "analyse(blksize=32,overlap=16,search=3,searchparam=3,satd=1);"
-               "recalc(blksize=16,overlap=8,search=3,searchparam=3,satd=1);degrain(tr=2,thsad=250)";
-    case MCD_PRESET_TBILATERAL_CAS:
-        return "pre=tbilateral(diameter=3,sdev=1.0,idev=50.0,cs=3.0,restype=2);comp=cas(sharpness=0.2);"
-               "super(hpad=16,vpad=16,rfilter=2);"
-               "analyse(blksize=32,overlap=16,search=3,searchparam=3,truemotion=1);"
-               "recalc(blksize=16,overlap=8,search=3,searchparam=3,dct=10);"
-               "degrain(tr=3,thsad=350,thscd1=400)";
-    default:
-        return NULL;
-    }
-}
-
-bool svt_mcd_parse_preset(const char* value, uint32_t* out_preset) {
-    if (!value || !*value || !out_preset) {
-        return false;
-    }
-    int32_t num = 0;
-    if (mcd_parse_i32(value, &num)) {
-        if (num >= 0 && num < MCD_PRESET_COUNT) {
-            *out_preset = (uint32_t)num;
-            return true;
-        }
-        return false;
-    }
-    if (mcd_streq_ci(value, "default") || mcd_streq_ci(value, "legacy")) {
-        *out_preset = MCD_PRESET_DEFAULT;
-        return true;
-    }
-    if (mcd_streq_ci(value, "fast")) {
-        *out_preset = MCD_PRESET_FAST;
-        return true;
-    }
-    if (mcd_streq_ci(value, "balanced")) {
-        *out_preset = MCD_PRESET_BALANCED;
-        return true;
-    }
-    if (mcd_streq_ci(value, "hq")) {
-        *out_preset = MCD_PRESET_HQ;
-        return true;
-    }
-    if (mcd_streq_ci(value, "sharp")) {
-        *out_preset = MCD_PRESET_SHARP;
-        return true;
-    }
-    if (mcd_streq_ci(value, "tbilateral-cas") || mcd_streq_ci(value, "tbilateral_cas")) {
-        *out_preset = MCD_PRESET_TBILATERAL_CAS;
-        return true;
-    }
-    return false;
 }
 
 /* Iterate over comma-separated k=v (or positional) arguments inside `args`. */
@@ -1653,22 +1583,9 @@ EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPip
     }
     svt_mcd_pipeline_set_defaults(out);
 
-    const bool has_chain  = cfg->mc_denoise_chain && cfg->mc_denoise_chain[0] != '\0';
-    const bool has_preset = cfg->mc_denoise_preset != MCD_PRESET_DEFAULT;
+    const bool has_chain = cfg->mc_denoise_chain && cfg->mc_denoise_chain[0] != '\0';
 
-    if (cfg->mc_denoise_preset >= MCD_PRESET_COUNT) {
-        mcd_set_err(errbuf, errbuf_sz, "mc-denoise-preset %u is out of range [0, %d]", cfg->mc_denoise_preset,
-                    MCD_PRESET_COUNT - 1);
-        return EB_ErrorBadParameter;
-    }
-
-    if (has_preset) {
-        const char* pchain = svt_mcd_preset_chain(cfg->mc_denoise_preset);
-        EbErrorType rc     = svt_mcd_chain_parse(pchain, out, errbuf, errbuf_sz);
-        if (rc != EB_ErrorNone) {
-            return rc;
-        }
-    } else if (!has_chain) {
+    if (!has_chain) {
         /* Legacy flat-flag pipeline (matches original --mc-denoise defaults) */
         if (cfg->mc_denoise_prefilter != 0) {
             McdSpatialFilterSpec* f = &out->search.filters[0];

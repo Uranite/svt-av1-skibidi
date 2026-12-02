@@ -361,9 +361,8 @@ both 6 and 7 map to 6. Maps with at most eight distinct offsets keep their exact
 | **McDenoiseThscd1**              | --mc-denoise-thscd1        | [0-10000]      | 400         | Per-block scene change SAD threshold of the motion-compensated denoiser, using the same normalized SAD unit as McDenoiseThsad, default is 400 [0-10000: scene change SAD threshold] |
 | **McDenoiseThscd2**              | --mc-denoise-thscd2        | [0-100]        | 51          | Percentage of blocks above thscd1 required to judge a scene change (0 still requires one changed block; 100 requires every block), default is 51 [0-100: percent of changed blocks] |
 | **McDenoiseLimit**               | --mc-denoise-limit         | [0-255]        | 0           | Maximum absolute output change vs. the source (normalized 8-bit scale), default is 0 [0: off, 1-255: maximum change]                                                  |
-| **McDenoisePreset**              | --mc-denoise-preset        | [0-5 / name]   | 0           | Named motion-compensated denoiser preset [0/`default`: legacy flat flags, 1/`fast`, 2/`balanced`, 3/`hq`, 4/`sharp`, 5/`tbilateral-cas`]. Automatically enables `--mc-denoise 1` when > 0 |
 | **McDenoiseCompSharp**           | --mc-denoise-comp-sharp    | [0.0-1.0]      | 0.0         | Convenience AMD FidelityFX CAS sharpening strength applied to the motion-compensation (`comp=`) reference clip before degrain, default is 0.0 [0.0: off] |
-| **McDenoiseChain**               | --mc-denoise-chain         | string         | ""          | Semicolon-separated MVUtensils/spatial stage-chain specification supporting `pre=`, `search=`, `comp=` (`dfttest`, `tbilateral`, `cas`), `super(...)`, `super_comp(...)`, `analyse(...)`, repeatable `recalc(...)`, and `degrain(...)`. Automatically enables `--mc-denoise 1` when non-empty |
+| **McDenoiseChain**               | --mc-denoise-chain         | string         | ""          | Semicolon-separated MVUtensils/spatial stage-chain specification supporting `pre=`, `search=`, `comp=` (`dfttest`, `tbilateral`, `cas`), `super(...)`, `super_comp(...)`, `analyse(...)`, repeatable `recalc(...)`, and `degrain(...)` |
 | **SuperresMode**                 | --superres-mode            | [0-4]          | 0           | Enable super-resolution mode, refer to the super-resolution section below for more info                                                                               |
 | **SuperresDenom**                | --superres-denom           | [8-16]         | 8           | Super-resolution denominator, only applicable for mode == 1 [8: no scaling, 16: half-scaling]                                                                         |
 | **SuperresKfDenom**              | --superres-kf-denom        | [8-16]         | 8           | Super-resolution denominator for key frames, only applicable for mode == 1 [8: no scaling, 16: half-scaling]                                                          |
@@ -650,18 +649,17 @@ Combining `--mc-denoise 1` with automatic film grain analysis (`--film-grain -1`
 
 Notes: each in-flight picture carries one extra frame-sized snapshot between Picture Analysis and Picture Decision, which adds memory proportional to the pipeline depth. Combining mc-denoise with a *manual* film grain strength (`--film-grain 1-50`) still degrades the grain estimate, because that path analyzes the already-denoised pixels; a fixed `--fgs-table` is unaffected and pairs well with mc-denoise.
 
-### `--mc-denoise-chain`, `--mc-denoise-preset`, and `-DENABLE_GPL_MVUTENSILS`
+### `--mc-denoise-chain` and `-DENABLE_GPL_MVUTENSILS`
 The motion-compensated denoiser provides upstream algorithm parity with **MVUtensils** (`Super`, `Analyse`, repeatable `Recalculate`, `Degrain1..25`), **vs-dfttest2**, **VapourSynth-TBilateral**, and **VapourSynth-CAS** (AMD FidelityFX CAS), with AVX2 and AVX-512 SIMD acceleration.
 
 - **Build-time license gate:** Controlled by CMake option `-DENABLE_GPL_MVUTENSILS=ON` (default `ON`, effective license GPL-3.0-or-later due to `vs-dfttest2` + GPL-2.0-or-later MVUtensils/TBilateral). Pass `-DENABLE_GPL_MVUTENSILS=OFF` for a strictly BSD-3-Clause-Clear build (all GPL denoiser sources are excluded and `--mc-denoise 1` returns `EB_ErrorBadParameter`).
-- **Stage-chain syntax (`--mc-denoise-chain`):** Semicolon-separated stages applied in order:
+- **Stage-chain syntax (`--mc-denoise-chain`):** Semicolon-separated stages applied in order (used with `--mc-denoise 1`):
   - Spatial branches (`pre=`, `search=`, `comp=`, chainable with `+`): `dfttest(...)`, `tbilateral(...)`, `cas(...)`.
   - Motion stages: `super(...)`, optional `super_comp(...)`, `analyse(...)`, zero or more `recalc(...)` passes, and `degrain(...)`.
 - **Example (TBilateral + CAS sharpened compensation + 32→16 SATD Recalculate + Degrain3):**
   ```
-  --mc-denoise-chain "pre=tbilateral(diameter=3,sdev=1.0,idev=50.0,cs=3.0,restype=2);comp=cas(sharpness=0.2);super(hpad=16,vpad=16,rfilter=2);analyse(blksize=32,overlap=16,search=3,searchparam=3,truemotion=1);recalc(blksize=16,overlap=8,search=3,searchparam=3,dct=10);degrain(tr=3,thsad=350,thscd1=400)"
+  --mc-denoise 1 --mc-denoise-chain "pre=tbilateral(diameter=3,sdev=1.0,idev=50.0,cs=3.0,restype=2);comp=cas(sharpness=0.2);super(hpad=16,vpad=16,rfilter=2);analyse(blksize=32,overlap=16,search=3,searchparam=3,truemotion=1);recalc(blksize=16,overlap=8,search=3,searchparam=3,dct=10);degrain(tr=3,thsad=350,thscd1=400)"
   ```
-  This exact pipeline is also available directly via `--mc-denoise-preset tbilateral-cas` (or `--mc-denoise-preset 5`).
 
 ### `--tf-strength [0-4]`
 `--tf-strength` is a parameter that allows users to configure the strength of temporal filtering on alternate reference frames, with an offset for keyframes if using Tune 0 (VQ). Based on the material, this can be perceptually salient.

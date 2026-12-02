@@ -11,7 +11,7 @@
  */
 /*
  * mc_denoise_chain.h — Hybrid configuration and stage-chain parser for
- * --mc-denoise-chain, --mc-denoise-preset, and flat --mc-denoise-* flags.
+ * --mc-denoise-chain and flat --mc-denoise-* flags.
  *
  * Fixed pipeline topology:
  *   input -> [pre= spatial filters]
@@ -47,16 +47,6 @@ extern "C" {
 #define MCD_MAX_RECALC 4
 #define MCD_MAX_BRANCH_FILTERS 3
 #define MCD_MAX_SLOC 16
-
-typedef enum McdPreset {
-    MCD_PRESET_DEFAULT        = 0,
-    MCD_PRESET_FAST           = 1,
-    MCD_PRESET_BALANCED       = 2,
-    MCD_PRESET_HQ             = 3,
-    MCD_PRESET_SHARP          = 4,
-    MCD_PRESET_TBILATERAL_CAS = 5,
-    MCD_PRESET_COUNT          = 6,
-} McdPreset;
 
 typedef enum McdSpatialFilterKind {
     MCD_FILT_NONE       = 0,
@@ -206,23 +196,16 @@ typedef struct McdPipelineConfig {
 /* Initialize a pipeline config to MVUtensils-aligned defaults. */
 void svt_mcd_pipeline_set_defaults(McdPipelineConfig* out);
 
-/* Return the canonical chain string for a named preset (NULL for preset 0). */
-const char* svt_mcd_preset_chain(uint32_t preset);
-
-/* Parse preset name or numeric string ("0".."5", "default", "fast",
- * "balanced", "hq", "sharp", "tbilateral-cas"). Returns true on success. */
-bool svt_mcd_parse_preset(const char* value, uint32_t* out_preset);
-
 /* Parse a stage-chain string into `pipe`, mutating only stages/keys present
  * in `chain`. Returns EB_ErrorNone on success, EB_ErrorBadParameter on syntax
  * or range error (writing a human-readable diagnostic into errbuf if non-NULL). */
 EbErrorType svt_mcd_chain_parse(const char* chain, McdPipelineConfig* pipe, char* errbuf, size_t errbuf_sz);
 
 /* Resolve the complete pipeline from EbSvtAv1EncConfiguration:
- *   1. Preset (or legacy flat defaults when preset == 0 and chain == NULL)
- *   2. Explicit cfg->mc_denoise_chain (if non-NULL and non-empty)
- *   3. Convenience cfg->mc_denoise_comp_sharp (if > 0 and comp branch empty)
- *   4. Validation of all stage invariants.
+ *   1. Explicit cfg->mc_denoise_chain (if non-NULL and non-empty), or legacy
+ *      flat --mc-denoise-* defaults otherwise
+ *   2. Convenience cfg->mc_denoise_comp_sharp (if > 0 and comp branch empty)
+ *   3. Validation of all stage invariants.
  * Returns EB_ErrorNone or EB_ErrorBadParameter. */
 EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPipelineConfig* out, char* errbuf,
                                      size_t errbuf_sz);

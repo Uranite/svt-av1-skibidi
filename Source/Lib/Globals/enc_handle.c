@@ -4854,7 +4854,6 @@ static void copy_api_from_app(SequenceControlSet* scs, EbSvtAv1EncConfiguration*
     scs->static_config.mc_denoise_thscd1    = config_struct->mc_denoise_thscd1;
     scs->static_config.mc_denoise_thscd2     = config_struct->mc_denoise_thscd2;
     scs->static_config.mc_denoise_limit      = config_struct->mc_denoise_limit;
-    scs->static_config.mc_denoise_preset     = config_struct->mc_denoise_preset;
     scs->static_config.mc_denoise_comp_sharp = config_struct->mc_denoise_comp_sharp;
     if (scs->static_config.mc_denoise && scs->static_config.film_grain_denoise_strength > 0) {
         SVT_WARN(

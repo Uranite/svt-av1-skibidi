@@ -104,7 +104,6 @@
 #define MC_DENOISE_THSCD2_TOKEN "--mc-denoise-thscd2"
 #define MC_DENOISE_LIMIT_TOKEN "--mc-denoise-limit"
 #define MC_DENOISE_CHAIN_TOKEN "--mc-denoise-chain"
-#define MC_DENOISE_PRESET_TOKEN "--mc-denoise-preset"
 #define MC_DENOISE_COMP_SHARP_TOKEN "--mc-denoise-comp-sharp"
 #define NOISE_TOKEN "--noise"
 #define NOISE_CHROMA_TOKEN "--noise-chroma"
@@ -1239,10 +1238,6 @@ ConfigDescription config_entry_specific[] = {
      "Stage-chain pipeline string for motion-compensated denoising "
      "(pre=, search=, comp=, super, super_comp, analyse, recalc, degrain)"},
 
-    {MC_DENOISE_PRESET_TOKEN,
-     "Named preset for motion-compensated denoising, default is 0 "
-     "[0: default, 1: fast, 2: balanced, 3: hq, 4: sharp, 5: tbilateral-cas]"},
-
     {MC_DENOISE_COMP_SHARP_TOKEN,
      "CAS sharpness applied to the compensation reference super clip, default is 0.0 [0.0-1.0]"},
 
@@ -1544,7 +1539,6 @@ ConfigEntry config_entry[] = {
     {MC_DENOISE_THSCD2_TOKEN, "McDenoiseThscd2", set_cfg_generic_token},
     {MC_DENOISE_LIMIT_TOKEN, "McDenoiseLimit", set_cfg_generic_token},
     {MC_DENOISE_CHAIN_TOKEN, "McDenoiseChain", set_cfg_generic_token},
-    {MC_DENOISE_PRESET_TOKEN, "McDenoisePreset", set_cfg_generic_token},
     {MC_DENOISE_COMP_SHARP_TOKEN, "McDenoiseCompSharp", set_cfg_generic_token},
 
 #ifdef LIBHDR10PLUS_RS_FOUND

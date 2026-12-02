@@ -1364,7 +1364,6 @@ EbErrorType svt_av1_set_default_params(EbSvtAv1EncConfiguration* config_ptr) {
     config_ptr->mc_denoise_thscd2     = 51;
     config_ptr->mc_denoise_limit      = 0;
     config_ptr->mc_denoise_chain      = NULL;
-    config_ptr->mc_denoise_preset     = 0;
     config_ptr->mc_denoise_comp_sharp = 0.0f;
 
     // CPU Flags
@@ -1784,9 +1783,8 @@ void svt_av1_print_lib_params(SequenceControlSet* scs) {
                      config->mc_denoise_thscd1,
                      config->mc_denoise_thscd2,
                      config->mc_denoise_limit);
-            if (config->mc_denoise_preset || config->mc_denoise_comp_sharp > 0.0f || config->mc_denoise_chain) {
-                SVT_INFO("SVT [config]: mc denoise preset / comp-sharp / chain \t\t\t: %u / %.2f / %s\n",
-                         config->mc_denoise_preset,
+            if (config->mc_denoise_comp_sharp > 0.0f || config->mc_denoise_chain) {
+                SVT_INFO("SVT [config]: mc denoise comp-sharp / chain \t\t\t\t: %.2f / %s\n",
                          config->mc_denoise_comp_sharp,
                          config->mc_denoise_chain ? config->mc_denoise_chain : "(none)");
             }
@@ -2877,20 +2875,6 @@ EB_API EbErrorType svt_av1_enc_parse_parameter(EbSvtAv1EncConfiguration* config_
         free(config_struct->mc_denoise_chain);
         config_struct->mc_denoise_chain = dup;
         return EB_ErrorNone;
-    }
-
-    if (!strcmp(name, "mc-denoise-preset")) {
-#if CONFIG_ENABLE_GPL_MVUTENSILS
-        uint32_t preset = 0;
-        if (!svt_mcd_parse_preset(value, &preset)) {
-            return EB_ErrorBadParameter;
-        }
-        config_struct->mc_denoise_preset = preset;
-        return EB_ErrorNone;
-#else
-        (void)value;
-        return EB_ErrorBadParameter;
-#endif
     }
 
     if (!strcmp(name, "mc-denoise-comp-sharp")) {
