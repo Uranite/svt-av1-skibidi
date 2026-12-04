@@ -1,8 +1,8 @@
 /*
  * MIT License
  *
- * Copyright (c) 2020 Holy Wu (VapourSynth-CAS)
- * Copyright (c) 2026 Simulp (SVT-AV1-Tritium integration)
+ * Copyright (c) 2020, Holy Wu (VapourSynth-CAS)
+ * Copyright (c) 2026, Uranite
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal

@@ -1,6 +1,7 @@
 /*
- * Copyright (c) 2022-2025 AmusementClub (vs-dfttest2)
- * Copyright (c) 2026 Simulp (SVT-AV1-Tritium integration)
+ * Copyright (c) 2022-2025, AmusementClub (vs-dfttest2)
+ * Copyright (c) 2026, Simulp
+ * Copyright (c) 2026, Uranite
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by

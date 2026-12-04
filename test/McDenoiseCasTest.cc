@@ -1,7 +1,7 @@
 /*
  * MIT License
  *
- * Copyright (c) 2026 Simulp
+ * Copyright (c) 2026, Uranite
  */
 #include <cstdint>
 #include <vector>

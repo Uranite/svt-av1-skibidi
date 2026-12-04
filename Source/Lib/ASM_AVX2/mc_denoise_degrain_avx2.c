@@ -1,6 +1,7 @@
 /*
- * Copyright (c) 2006 A.G.Balakhnin aka Fizick
- * Copyright (c) 2026 Simulp / SVT-AV1-Tritium contributors
+ * Copyright (c) 2006, A.G.Balakhnin aka Fizick
+ * Copyright (c) 2024-2026, Fredrik Mellbin (MVUtensils)
+ * Copyright (c) 2026, Uranite
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  *

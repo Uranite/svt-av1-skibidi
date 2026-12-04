@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Simulp
+ * Copyright (c) 2026, Uranite
  * GPL-2.0-or-later
  */
 #include <cstdint>

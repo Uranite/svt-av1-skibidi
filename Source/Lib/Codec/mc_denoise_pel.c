@@ -2,6 +2,7 @@
  * Copyright (c) 2006, A.G.Balakhnin aka Fizick (MVTools)
  * Copyright (c) 2024-2026, Fredrik Mellbin (MVUtensils)
  * Copyright (c) 2026, Simulp
+ * Copyright (c) 2026, Uranite
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by

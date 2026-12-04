@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2026, Simulp / SVT-AV1-Tritium contributors
+ * Copyright (c) 2026, Simulp
+ * Copyright (c) 2026, Uranite
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026, Simulp
+ * Copyright (c) 2026, Uranite
  *
  * This source code is subject to the terms of the BSD 3-Clause Clear License
  * and the Alliance for Open Media Patent License 1.0. If the BSD 3-Clause Clear
