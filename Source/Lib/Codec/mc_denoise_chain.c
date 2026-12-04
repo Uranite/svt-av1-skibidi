@@ -1595,41 +1595,34 @@ EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPip
             mcd_dft_defaults(&f->u.dft);
             f->u.dft.mask             = true;
             f->u.dft.legacy_sigma_pct = 0u;
-            if (cfg->mc_denoise_sigma < 0.0f) {
-                /* -1.0f / auto: vs-jetpack Prefilter.DFTTEST slocation profile */
-                f->u.dft.sloc_count   = 3;
-                f->u.dft.sloc_freq[0] = 0.0f;
-                f->u.dft.sloc_val[0]  = 4.0f;
-                f->u.dft.sloc_freq[1] = 0.2f;
-                f->u.dft.sloc_val[1]  = 9.0f;
-                f->u.dft.sloc_freq[2] = 1.0f;
-                f->u.dft.sloc_val[2]  = 15.0f;
-            } else {
-                /* Direct vs-dfttest2 scalar sigma */
-                f->u.dft.sloc_count = 0;
-                f->u.dft.sigma      = cfg->mc_denoise_sigma;
-                f->u.dft.sigma2     = cfg->mc_denoise_sigma;
-            }
+            /* vs-jetpack Prefilter.DFTTEST slocation profile */
+            f->u.dft.sloc_count   = 3;
+            f->u.dft.sloc_freq[0] = 0.0f;
+            f->u.dft.sloc_val[0]  = 4.0f;
+            f->u.dft.sloc_freq[1] = 0.2f;
+            f->u.dft.sloc_val[1]  = 9.0f;
+            f->u.dft.sloc_freq[2] = 1.0f;
+            f->u.dft.sloc_val[2]  = 15.0f;
             out->search.count = 1;
         }
         out->analyse.blksize     = (int32_t)(cfg->mc_denoise_blksize ? cfg->mc_denoise_blksize : 16);
         out->analyse.blksizev    = out->analyse.blksize;
         out->analyse.overlap     = out->analyse.blksize / 2;
-        out->analyse.overlapv    = out->analyse.blksizev / 2;
+        out->analyse.overlapv    = out->analyse.overlap;
         out->analyse.satd        = true;
         out->analyse.mvlambda    = 100;
         out->super_search.hpad   = out->analyse.blksize;
         out->super_search.vpad   = out->analyse.blksizev;
         out->super_comp          = out->super_search;
 
-        /* One recalc pass at blksize/2 (mc_degrain refine=1, HQ_SAD) when blksize >= 8 */
+        /* One recalc pass at blksize/2 (mc_degrain refine=1, HQ_SAD) when blksize >= 8. */
         if (out->analyse.blksize >= 8) {
             out->num_recalc = 1;
             mcd_recalc_defaults(&out->recalc[0]);
             out->recalc[0].blksize  = out->analyse.blksize / 2;
-            out->recalc[0].blksizev = out->analyse.blksizev / 2;
-            out->recalc[0].overlap  = out->recalc[0].blksize / 2;
-            out->recalc[0].overlapv = out->recalc[0].blksizev / 2;
+            out->recalc[0].blksizev = out->recalc[0].blksize;
+            out->recalc[0].overlap  = out->analyse.overlap / 2;
+            out->recalc[0].overlapv = out->recalc[0].overlap;
             out->recalc[0].thsad    = (int32_t)((cfg->mc_denoise_thsad + 1u) / 2u);
             out->recalc[0].satd     = true;
             out->recalc[0].mvlambda = 100;
@@ -1644,8 +1637,10 @@ EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPip
         out->degrain.thsad2[0] = out->degrain.thsad[0];
         out->degrain.thsad2[1] = out->degrain.thsad[1];
         out->degrain.thsad2[2] = out->degrain.thsad[2];
-        out->degrain.thscd1    = (int32_t)cfg->mc_denoise_thscd1;
-        out->degrain.thscd2    = cfg->mc_denoise_thscd2;
+        out->degrain.has_thsad2 = false;
+        out->degrain.plane_mask = 0x7u;
+        out->degrain.thscd1     = 400;
+        out->degrain.thscd2     = 51.0f;
         for (int i = 0; i < 3; ++i) {
             out->degrain.limit[i]     = cfg->mc_denoise_limit;
             out->degrain.has_limit[i] = (cfg->mc_denoise_limit > 0.0f && cfg->mc_denoise_limit < 255.0f);

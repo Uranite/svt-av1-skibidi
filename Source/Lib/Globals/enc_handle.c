@@ -4855,9 +4855,6 @@ static void copy_api_from_app(SequenceControlSet* scs, EbSvtAv1EncConfiguration*
     scs->static_config.mc_denoise_thsad     = config_struct->mc_denoise_thsad;
     scs->static_config.mc_denoise_blksize   = config_struct->mc_denoise_blksize;
     scs->static_config.mc_denoise_prefilter = config_struct->mc_denoise_prefilter;
-    scs->static_config.mc_denoise_sigma     = config_struct->mc_denoise_sigma;
-    scs->static_config.mc_denoise_thscd1    = config_struct->mc_denoise_thscd1;
-    scs->static_config.mc_denoise_thscd2     = config_struct->mc_denoise_thscd2;
     scs->static_config.mc_denoise_limit      = config_struct->mc_denoise_limit;
     scs->static_config.mc_denoise_comp_sharp = config_struct->mc_denoise_comp_sharp;
     if (scs->static_config.mc_denoise && scs->static_config.film_grain_denoise_strength > 0) {

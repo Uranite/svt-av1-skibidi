@@ -92,9 +92,6 @@ TEST(McDenoiseChainTest, DefaultMatchesVsJetpackMcDegrainWithDfttest) {
     cfg.mc_denoise_thsad      = 400;
     cfg.mc_denoise_blksize    = 16;
     cfg.mc_denoise_prefilter  = 1;
-    cfg.mc_denoise_sigma      = -1.0f;
-    cfg.mc_denoise_thscd1     = 400;
-    cfg.mc_denoise_thscd2     = 51.0f;
     cfg.mc_denoise_limit      = 255.0f;
     cfg.mc_denoise_comp_sharp = 0.25f;
 
@@ -144,35 +141,68 @@ TEST(McDenoiseChainTest, FlatFlagsUseUpstreamScalesAndGuardBlksize4) {
     cfg.mc_denoise_thsad     = 300;
     cfg.mc_denoise_blksize   = 4;
     cfg.mc_denoise_prefilter = 1;
-    cfg.mc_denoise_sigma     = 8.5f;
-    cfg.mc_denoise_thscd1    = 350;
-    cfg.mc_denoise_thscd2    = 50.5f;
     cfg.mc_denoise_limit     = 2.5f;
 
     McdPipelineConfig pipe;
     char              err[256] = {0};
     ASSERT_EQ(svt_mcd_pipeline_resolve(&cfg, &pipe, err, sizeof(err)), EB_ErrorNone) << err;
     ASSERT_EQ(pipe.search.count, 1u);
-    EXPECT_EQ(pipe.search.filters[0].u.dft.sloc_count, 0u);
-    EXPECT_FLOAT_EQ(pipe.search.filters[0].u.dft.sigma, 8.5f);
-    EXPECT_FLOAT_EQ(pipe.search.filters[0].u.dft.sigma2, 8.5f);
+    EXPECT_EQ(pipe.search.filters[0].u.dft.sloc_count, 3u);
+    EXPECT_FLOAT_EQ(pipe.search.filters[0].u.dft.sloc_val[2], 15.0f);
     EXPECT_TRUE(pipe.search.filters[0].u.dft.mask);
     EXPECT_EQ(pipe.analyse.blksize, 4);
     EXPECT_EQ(pipe.num_recalc, 0u);
-    EXPECT_FLOAT_EQ(pipe.degrain.thscd2, 50.5f);
+    EXPECT_FLOAT_EQ(pipe.degrain.thscd2, 51.0f);
     EXPECT_TRUE(pipe.degrain.has_limit[0]);
     EXPECT_FLOAT_EQ(pipe.degrain.limit[0], 2.5f);
 
     /* CLI parameter parser checks */
-    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-sigma", "auto"), EB_ErrorNone);
-    EXPECT_FLOAT_EQ(cfg.mc_denoise_sigma, -1.0f);
-    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-sigma", "6.25"), EB_ErrorNone);
-    EXPECT_FLOAT_EQ(cfg.mc_denoise_sigma, 6.25f);
-    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-sigma", "-2"), EB_ErrorBadParameter);
-    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-thscd2", "51.5"), EB_ErrorNone);
-    EXPECT_FLOAT_EQ(cfg.mc_denoise_thscd2, 51.5f);
+    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-tr", "3"), EB_ErrorNone);
+    EXPECT_EQ(cfg.mc_denoise_tr, 3u);
+    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-thsad", "250"), EB_ErrorNone);
+    EXPECT_EQ(cfg.mc_denoise_thsad, 250u);
+    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-blksize", "32"), EB_ErrorNone);
+    EXPECT_EQ(cfg.mc_denoise_blksize, 32u);
+    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-prefilter", "0"), EB_ErrorNone);
+    EXPECT_EQ(cfg.mc_denoise_prefilter, 0u);
     EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-limit", "3.5"), EB_ErrorNone);
     EXPECT_FLOAT_EQ(cfg.mc_denoise_limit, 3.5f);
+
+    /* Low-level knobs are chain-only. */
+    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-thsad2", "250"), EB_ErrorBadParameter);
+    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-overlap", "4"), EB_ErrorBadParameter);
+    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-planes", "3"), EB_ErrorBadParameter);
+}
+
+TEST(McDenoiseChainTest, ChainCoversHiddenMcDegrainKnobs) {
+    EbSvtAv1EncConfiguration cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.mc_denoise = 1;
+    char chain[] =
+        "analyse(blksize=32,overlap=12);"
+        "recalc(blksize=16,overlap=6,thsad=175);"
+        "recalc(blksize=8,overlap=3,thsad=175);"
+        "degrain(tr=3,thsad=400,thsad2=250,thscd1=450,thscd2=52.5,planes=0)";
+    cfg.mc_denoise_chain = chain;
+
+    McdPipelineConfig pipe;
+    char              err[256] = {0};
+    ASSERT_EQ(svt_mcd_pipeline_resolve(&cfg, &pipe, err, sizeof(err)), EB_ErrorNone) << err;
+    EXPECT_EQ(pipe.analyse.blksize, 32);
+    EXPECT_EQ(pipe.analyse.overlap, 12);
+    ASSERT_EQ(pipe.num_recalc, 2u);
+    EXPECT_EQ(pipe.recalc[0].blksize, 16);
+    EXPECT_EQ(pipe.recalc[0].overlap, 6);
+    EXPECT_EQ(pipe.recalc[0].thsad, 175);
+    EXPECT_EQ(pipe.recalc[1].blksize, 8);
+    EXPECT_EQ(pipe.recalc[1].overlap, 3);
+    EXPECT_EQ(pipe.recalc[1].thsad, 175);
+    EXPECT_EQ(pipe.degrain.tr, 3u);
+    EXPECT_TRUE(pipe.degrain.has_thsad2);
+    EXPECT_EQ(pipe.degrain.thsad2[0], 250);
+    EXPECT_EQ(pipe.degrain.thscd1, 450);
+    EXPECT_FLOAT_EQ(pipe.degrain.thscd2, 52.5f);
+    EXPECT_EQ(pipe.degrain.plane_mask, 1u);
 }
 
 TEST(McDenoiseChainTest, RejectsInvalidChains) {

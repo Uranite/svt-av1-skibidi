@@ -99,9 +99,6 @@
 #define MC_DENOISE_THSAD_TOKEN "--mc-denoise-thsad"
 #define MC_DENOISE_BLKSIZE_TOKEN "--mc-denoise-blksize"
 #define MC_DENOISE_PREFILTER_TOKEN "--mc-denoise-prefilter"
-#define MC_DENOISE_SIGMA_TOKEN "--mc-denoise-sigma"
-#define MC_DENOISE_THSCD1_TOKEN "--mc-denoise-thscd1"
-#define MC_DENOISE_THSCD2_TOKEN "--mc-denoise-thscd2"
 #define MC_DENOISE_LIMIT_TOKEN "--mc-denoise-limit"
 #define MC_DENOISE_CHAIN_TOKEN "--mc-denoise-chain"
 #define MC_DENOISE_COMP_SHARP_TOKEN "--mc-denoise-comp-sharp"
@@ -1223,16 +1220,6 @@ ConfigDescription config_entry_specific[] = {
     {MC_DENOISE_PREFILTER_TOKEN,
      "Spatial prefilter guiding the motion-compensated denoiser motion search, default is 1 [0: off, 1: dfttest]"},
 
-    {MC_DENOISE_SIGMA_TOKEN,
-     "dfttest prefilter noise sigma (vs-dfttest2 scale), default is -1 [-1/auto: Prefilter.DFTTEST, >=0.0: sigma]"},
-
-    {MC_DENOISE_THSCD1_TOKEN,
-     "Per-block scene change SAD threshold of the motion-compensated denoiser, default is 400 [0-10000]"},
-
-    {MC_DENOISE_THSCD2_TOKEN,
-     "Percentage of changed blocks judged a scene change by the motion-compensated denoiser, default is 51.0 "
-     "[0.0-100.0]"},
-
     {MC_DENOISE_LIMIT_TOKEN,
      "Maximum absolute change vs. the source allowed by the motion-compensated denoiser (8-bit scale, vs-jetpack/"
      "MVUtensils), default is 255.0 [0.0-255.0; 255.0/0.0: unlimited]"},
@@ -1537,9 +1524,6 @@ ConfigEntry config_entry[] = {
     {MC_DENOISE_THSAD_TOKEN, "McDenoiseThsad", set_cfg_generic_token},
     {MC_DENOISE_BLKSIZE_TOKEN, "McDenoiseBlksize", set_cfg_generic_token},
     {MC_DENOISE_PREFILTER_TOKEN, "McDenoisePrefilter", set_cfg_generic_token},
-    {MC_DENOISE_SIGMA_TOKEN, "McDenoiseSigma", set_cfg_generic_token},
-    {MC_DENOISE_THSCD1_TOKEN, "McDenoiseThscd1", set_cfg_generic_token},
-    {MC_DENOISE_THSCD2_TOKEN, "McDenoiseThscd2", set_cfg_generic_token},
     {MC_DENOISE_LIMIT_TOKEN, "McDenoiseLimit", set_cfg_generic_token},
     {MC_DENOISE_CHAIN_TOKEN, "McDenoiseChain", set_cfg_generic_token},
     {MC_DENOISE_COMP_SHARP_TOKEN, "McDenoiseCompSharp", set_cfg_generic_token},
