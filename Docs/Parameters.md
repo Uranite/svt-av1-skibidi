@@ -643,7 +643,7 @@ Motion-compensated temporal denoising applied to the input before encoding. `--m
 Example `--mc-denoise-chain`:
 
 ```
---mc-denoise 1 --mc-denoise-chain "pre=tbilateral(diameter=3,sdev=1.0,idev=50.0,cs=3.0,restype=2);comp=cas(sharpness=0.2);super(hpad=16,vpad=16,rfilter=2);analyse(blksize=32,overlap=16,search=3,searchparam=3,truemotion=1);recalc(blksize=16,overlap=8,search=3,searchparam=3,dct=10);degrain(tr=3,thsad=350,thscd1=400)"
+--mc-denoise 1 --mc-denoise-chain "pre=tbilateral(diameter=11,sdev=1.0,idev=50.0,cs=3.0,restype=2,d2=1);comp=cas(sharpness=0.2);super(hpad=16,vpad=16,pel=4,rfilter=4,sharp=2);analyse(blksize=64,overlap=32,search=3,searchparam=4,truemotion=1);recalc(blksize=32,overlap=16,search=3,searchparam=4,dct=10);recalc(blksize=16,overlap=8,search=3,searchparam=4,dct=10);recalc(blksize=8,overlap=4,search=3,searchparam=4,dct=10);recalc(blksize=4,overlap=2,search=3,searchparam=4,dct=10);degrain(tr=3,thsad=80,thscd1=400)"
 ```
 
 ### `--tf-strength [0-4]`
