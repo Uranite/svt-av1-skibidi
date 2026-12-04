@@ -640,6 +640,12 @@ Adaptive film grain is enabled by default.
 ### `--mc-denoise [0-1]`
 Motion-compensated temporal denoising applied to the input before encoding. `--mc-denoise-chain` takes a semicolon-separated stage chain: `pre=`, `search=`, and `comp=` accept `dfttest`, `tbilateral`, or `cas`, followed by `super`, `analyse`, `recalc`, and `degrain`. When set, it replaces the flat `--mc-denoise-*` options. The denoiser requires `-DENABLE_GPL_MVUTENSILS=ON` (the default); with the option off, `--mc-denoise 1` returns `EB_ErrorBadParameter`. With `--film-grain -1`, film grain is estimated from the original pixels and mc-denoise acts as the denoise pass.
 
+Example:
+
+```
+--mc-denoise 1 --mc-denoise-chain "pre=tbilateral(diameter=3,sdev=1.0,idev=50.0,cs=3.0,restype=2);comp=cas(sharpness=0.2);super(hpad=16,vpad=16,rfilter=2);analyse(blksize=32,overlap=16,search=3,searchparam=3,truemotion=1);recalc(blksize=16,overlap=8,search=3,searchparam=3,dct=10);degrain(tr=3,thsad=350,thscd1=400)"
+```
+
 ### `--tf-strength [0-4]`
 `--tf-strength` is a parameter that allows users to configure the strength of temporal filtering on alternate reference frames, with an offset for keyframes if using Tune 0 (VQ). Based on the material, this can be perceptually salient.
 
