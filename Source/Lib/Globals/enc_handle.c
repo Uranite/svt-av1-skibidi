@@ -4279,6 +4279,11 @@ static void set_param_based_on_input(SequenceControlSet* scs) {
         SVT_INFO(
             "mc-denoise with automatic film grain: grain is estimated from the original (pre-denoise) "
             "pixels, and mc-denoise replaces the film grain denoise pass.\n");
+        if (scs->static_config.film_grain_denoise_apply) {
+            SVT_WARN(
+                "--film-grain-denoise is ignored with --mc-denoise: the picture being encoded is already "
+                "denoised by mc-denoise.\n");
+        }
     }
 #endif
 
