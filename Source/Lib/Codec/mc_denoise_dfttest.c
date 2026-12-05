@@ -16,20 +16,6 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-/*
- * mc_denoise_dfttest.c — Faithful C port of spatial vs-dfttest2 (tbsize=1),
- * plus the optional vsdenoise luma-masked merge helper.
- *
- * Matches vs-dfttest2 formulas:
- *   - All 12 spatial windows (swin=0..11) + overlap-normalized synthesis/analysis
- *     window divided by sbsize (for unnormalized 2D DFT).
- *   - Exact wscale = sum(win^2) scaling of sigma / sigma2 / pmin / pmax.
- *   - Exact frequency-domain zmean subtraction/restoration using DFT(win).
- *   - All 7 internal filter_types (ftype=0..4 plus f0beta=0.5 and general f0beta).
- *   - Piecewise-linear slocation frequency-dependent sigma profiles.
- *   - Fast radix-2 16x16 path (bit-exact with AVX2/AVX-512) and general sbsize
- *     support for any sbsize in [2, 64] and sosize in [0, sbsize - 1].
- */
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -57,8 +43,6 @@ static inline int32_t mcd_mirror(int32_t i, uint32_t w) {
     return i;
 }
 
-/* ---------------------------------------------------------------------- */
-/* vs-dfttest2 window functions (swin = 0..11, exact constants)           */
 
 static double dft_bessel_i0(double p) {
     p *= 0.5;
@@ -142,8 +126,7 @@ static double dft_interp_sloc(double f, const float* freqs, const float* vals, u
     return (double)vals[count - 1];
 }
 
-/* Matches vs-dfttest2 to_func(..., norm=math.sqrt) for spatial (tbsize=1, ssystem=0):
- * linearly interpolates sqrt(sigma_i) per axis so sx * sy stays on the native sigma scale. */
+// vs-dfttest2 to_func norm=sqrt: interp sqrt(sigma) per axis so sx*sy stays native sigma scale
 static double dft_interp_sloc_sqrt(double f, const float* freqs, const float* vals, uint32_t count) {
     if (count == 0) {
         return 0.0;
@@ -164,8 +147,6 @@ static double dft_interp_sloc_sqrt(double f, const float* freqs, const float* va
     return vals[count - 1] > 0.0f ? sqrt((double)vals[count - 1]) : 0.0;
 }
 
-/* ---------------------------------------------------------------------- */
-/* 1D / 2D DFT transforms (fast length-16 radix-2 + general N)            */
 
 static void mcd_fft16(const McdDftCtx* c, float* re, float* im, int inverse) {
     for (uint32_t i = 0; i < MCD_DFT_N; i++) {
@@ -219,7 +200,6 @@ static void mcd_fft2d_16(const McdDftCtx* c, float* re, float* im, int inverse) 
     }
 }
 
-/* General 1D DFT (radix-2 when N is a power of 2, direct otherwise; N <= 64). */
 static void mcd_dft1d_gen(float* re, float* im, int32_t n, int inverse) {
     if ((n & (n - 1)) == 0) {
         int32_t bits = 0;
@@ -299,8 +279,6 @@ static void mcd_dft2d_gen(float* re, float* im, int32_t n, int inverse) {
     }
 }
 
-/* ---------------------------------------------------------------------- */
-/* Context creation / destruction                                         */
 
 int svt_mcd_dfttest_ctx_create_cfg(const McdDftCfg* cfg, McdDftCtx** out) {
     if (!cfg || !out || cfg->sbsize < 2 || cfg->sbsize > 64 || cfg->sosize < 0 || cfg->sosize >= cfg->sbsize) {
@@ -317,7 +295,6 @@ int svt_mcd_dfttest_ctx_create_cfg(const McdDftCfg* cfg, McdDftCtx** out) {
     c->step   = cfg->sbsize - cfg->sosize;
     c->zmean  = cfg->zmean;
 
-    /* Map ftype + f0beta to vs-dfttest2 filter_type (0..6) */
     if (cfg->ftype == 0) {
         if (fabsf(cfg->f0beta - 1.0f) < 0.00005f) {
             c->filter_type = 0;
@@ -330,7 +307,6 @@ int svt_mcd_dfttest_ctx_create_cfg(const McdDftCfg* cfg, McdDftCtx** out) {
         c->filter_type = cfg->ftype;
     }
 
-    /* Length-16 radix-2 twiddles & bit-reversal (always populated) */
     for (uint32_t k = 0; k < MCD_DFT_N / 2; ++k) {
         const double ang = -2.0 * MCD_PI * (double)k / (double)MCD_DFT_N;
         c->twr[k]        = (float)cos(ang);
@@ -366,7 +342,6 @@ int svt_mcd_dfttest_ctx_create_cfg(const McdDftCfg* cfg, McdDftCtx** out) {
         sigma_ptr = c->sigma_dyn;
     }
 
-    /* Spatial 1D window + overlap normalization (exact vs-dfttest2 formula) */
     double w1[64], nw[64];
     for (int32_t i = 0; i < n; ++i) {
         w1[i] = dft_window_value((double)i + 0.5, n, cfg->swin, (double)cfg->sbeta);
@@ -392,7 +367,6 @@ int svt_mcd_dfttest_ctx_create_cfg(const McdDftCfg* cfg, McdDftCtx** out) {
     }
     c->wscale = (float)wscale;
 
-    /* Precompute window_freq = 2D_DFT(win) for zmean removal/restoration */
     memcpy(wfre_ptr, win_ptr, (size_t)n2 * sizeof(float));
     memset(wfim_ptr, 0, (size_t)n2 * sizeof(float));
     if (n == MCD_DFT_N) {
@@ -401,7 +375,6 @@ int svt_mcd_dfttest_ctx_create_cfg(const McdDftCfg* cfg, McdDftCtx** out) {
         mcd_dft2d_gen(wfre_ptr, wfim_ptr, n, 0);
     }
 
-    /* Per-bin sigma table */
     const double mult_wscale = (cfg->ftype < 2) ? wscale : 1.0;
     bool         all_zero    = true;
     for (int32_t ky = 0; ky < n; ++ky) {
@@ -410,8 +383,6 @@ int svt_mcd_dfttest_ctx_create_cfg(const McdDftCfg* cfg, McdDftCtx** out) {
             const double lx = dft_freq_location(kx, n);
             double       sv = 0.0;
             if (cfg->legacy_sigma_pct > 0) {
-                /* Legacy vsdenoise radial piecewise-linear profile:
-                 * (0.0, 4), (0.2, 9), (1.0, 15) scaled by sigma_pct/100 */
                 static const float lfreq[3] = {0.0f, 0.2f, 1.0f};
                 static const float lval[3]  = {4.0f, 9.0f, 15.0f};
                 const double       fr       = sqrt(0.5 * (lx * lx + ly * ly));
@@ -473,8 +444,6 @@ void svt_mcd_dfttest_ctx_destroy(McdDftCtx** ctx) {
     *ctx = NULL;
 }
 
-/* ---------------------------------------------------------------------- */
-/* Scalar C dfttest shrinkage + overlap-add                               */
 
 static inline float dft_shrink_mult(float psd, float sig, const McdDftCtx* ctx) {
     switch (ctx->filter_type) {
@@ -713,8 +682,6 @@ int svt_mcd_dfttest_plane(const McdPlane* src, McdPlane* dst, uint32_t sigma_pct
     return rc;
 }
 
-/* ---------------------------------------------------------------------- */
-/* Luma-masked merge (scalar C reference)                                 */
 
 int svt_mcd_simd_mask_merge_c(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
                               uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth) {

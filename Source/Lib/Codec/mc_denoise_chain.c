@@ -9,10 +9,6 @@
  * PATENTS file, you can obtain it at
  * https://www.aomedia.org/license/patent-license.
  */
-/*
- * mc_denoise_chain.c — Stage-chain parser, preset definitions, and validation
- * for the hybrid --mc-denoise-chain and flat --mc-denoise-* configuration.
- */
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
@@ -106,8 +102,7 @@ static bool mcd_parse_bool(const char* s, bool* out) {
     return false;
 }
 
-/* Parse a scalar or '|'-separated list of up to 3 integers (broadcasting the
- * last specified value to remaining planes, matching VapourSynth convention). */
+// broadcast last value to remaining planes (vs convention)
 static bool mcd_parse_i32_list3(const char* s, int32_t out[3], uint32_t* count_out) {
     uint32_t n = 0;
     const char* p = s;
@@ -179,7 +174,6 @@ static bool mcd_parse_f32_list3(const char* s, float out[3], uint32_t* count_out
     return true;
 }
 
-/* Parse planes list ("0", "0|1|2", "y", "uv", "yuv") into a 3-bit mask. */
 static bool mcd_parse_planes(const char* s, uint8_t* mask_out) {
     if (mcd_streq_ci(s, "y")) {
         *mask_out = 0x1;
@@ -217,7 +211,6 @@ static bool mcd_parse_planes(const char* s, uint8_t* mask_out) {
     return mask != 0;
 }
 
-/* Parse mvtools plane=0..4 (0=Y, 1=U, 2=V, 3=UV, 4=YUV). */
 static bool mcd_parse_mvtools_plane(const char* s, uint8_t* mask_out) {
     int32_t p = 0;
     if (!mcd_parse_i32(s, &p)) {
@@ -281,7 +274,7 @@ static bool mcd_parse_slocation(const char* s, McdDftCfg* dft) {
 
 static void mcd_cas_defaults(McdCasCfg* c) {
     c->sharpness  = 0.5f;
-    c->plane_mask = 0x1; /* VapourSynth-CAS defaults to luma-only on YUV */
+    c->plane_mask = 0x1; // vs-cas default: luma only
 }
 
 static void mcd_tbil_defaults(McdTbilCfg* t) {
@@ -389,7 +382,6 @@ void svt_mcd_pipeline_set_defaults(McdPipelineConfig* out) {
     mcd_degrain_defaults(&out->degrain);
 }
 
-/* Iterate over comma-separated k=v (or positional) arguments inside `args`. */
 typedef EbErrorType (*McdKvCallback)(void* ctx, const char* key, const char* val, uint32_t index, char* errbuf,
                                      size_t errbuf_sz);
 
@@ -951,7 +943,7 @@ static EbErrorType mcd_kv_analyse(void* ctx, const char* key, const char* val, u
         }
         return EB_ErrorNone;
     }
-    /* MVTools compatibility aliases */
+    // mvtools compat aliases
     if (mcd_streq_ci(key, "dct")) {
         int32_t dct = 0;
         if (!mcd_parse_i32(val, &dct) || dct < 0 || dct > 10) {
@@ -1296,7 +1288,6 @@ static EbErrorType mcd_parse_branch(const char* rhs, McdFilterBranch* branch, ch
         return EB_ErrorNone;
     }
     while (*p) {
-        /* Split on '+' outside parentheses */
         int         depth = 0;
         const char* sep   = NULL;
         for (const char* q = p; *q; ++q) {
@@ -1452,7 +1443,6 @@ EbErrorType svt_mcd_chain_parse(const char* chain, McdPipelineConfig* pipe, char
         memcpy(stage, p, len);
         stage[len] = '\0';
 
-        /* Check branch assignment syntax: pre=... / search=... / comp=... */
         const char* lparen = strchr(stage, '(');
         const char* eq     = strchr(stage, '=');
         if (eq && (!lparen || eq < lparen)) {
@@ -1480,7 +1470,6 @@ EbErrorType svt_mcd_chain_parse(const char* chain, McdPipelineConfig* pipe, char
                 return rc;
             }
         } else {
-            /* Stage call syntax: name(k=v,...) or name */
             char name[32];
             char args[704];
             args[0] = '\0';
@@ -1539,7 +1528,6 @@ EbErrorType svt_mcd_chain_parse(const char* chain, McdPipelineConfig* pipe, char
                     }
                     McdRecalcCfg* r = &pipe->recalc[pipe->num_recalc];
                     mcd_recalc_defaults(r);
-                    /* Default each recalc block size to half the previous stage */
                     int32_t prev_bx = (pipe->num_recalc == 0) ? pipe->analyse.blksize
                                                               : pipe->recalc[pipe->num_recalc - 1].blksize;
                     int32_t prev_by = (pipe->num_recalc == 0) ? pipe->analyse.blksizev
@@ -1586,16 +1574,14 @@ EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPip
     const bool has_chain = cfg->mc_denoise_chain && cfg->mc_denoise_chain[0] != '\0';
 
     if (!has_chain) {
-        /* Default flat-flag pipeline: matches vs-jetpack mc_degrain(prefilter=Prefilter.DFTTEST)
-         * with MVToolsPreset.HQ_SAD (rfilter=1, sharp=2, pel=2, blksize=16->8, satd=1, mvlambda=100,
-         * tr=1, thsad=400, thsad_recalc=round(thsad/2), Prefilter.DFTTEST {0:4,0.2:9,1:15} + (16,75) mask). */
+        // flat-flag default mirrors vs-jetpack mc_degrain(prefilter=dfttest) + MVToolsPreset.HQ_SAD
         if (cfg->mc_denoise_prefilter != 0) {
             McdSpatialFilterSpec* f = &out->search.filters[0];
             f->kind                 = MCD_FILT_DFTTEST;
             mcd_dft_defaults(&f->u.dft);
             f->u.dft.mask             = true;
             f->u.dft.legacy_sigma_pct = 0u;
-            /* vs-jetpack Prefilter.DFTTEST slocation profile */
+            // vs-jetpack dfttest slocation profile
             f->u.dft.sloc_count   = 3;
             f->u.dft.sloc_freq[0] = 0.0f;
             f->u.dft.sloc_val[0]  = 4.0f;
@@ -1615,7 +1601,7 @@ EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPip
         out->super_search.vpad   = out->analyse.blksizev;
         out->super_comp          = out->super_search;
 
-        /* One recalc pass at blksize/2 (mc_degrain refine=1, HQ_SAD) when blksize >= 8. */
+        // one recalc pass at blksize/2 (mc_degrain refine=1, HQ_SAD), blksize >= 8
         if (out->analyse.blksize >= 8) {
             out->num_recalc = 1;
             mcd_recalc_defaults(&out->recalc[0]);
@@ -1654,8 +1640,6 @@ EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPip
         }
     }
 
-    /* Convenience --mc-denoise-comp-sharp applies CAS on comp branch if not
-     * already specified by chain/preset. */
     if (cfg->mc_denoise_comp_sharp < 0.0f || cfg->mc_denoise_comp_sharp > 1.0f ||
         !isfinite(cfg->mc_denoise_comp_sharp)) {
         mcd_set_err(errbuf, errbuf_sz, "mc-denoise-comp-sharp %.3f must be in [0.0, 1.0]", cfg->mc_denoise_comp_sharp);

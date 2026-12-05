@@ -6,18 +6,6 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * Faithful MVUtensils Degrain port (Degrains.cpp, Degrains.h, Overlap.cpp,
- * Overlap.h):
- *   - Supports temporal radius tr = 1..MCD_MAX_TR (up to 50 references).
- *   - Cosine-interpolated per-plane thsad -> thsad2 across temporal distance,
- *     MVUtensils thscdScale normalization, DegrainWeight, and normaliseWeights
- *     (WSum = 256 + 1 + sum(w_r)) with distinct per-plane weight-set caching.
- *   - Zero-copy sub-pel block compensation via svt_mcd_pelset_locate_hv.
- *   - MVUtensils 9-window OverlapWindows (0..2048) with a cache-friendly
- *     sliding strip accumulator ((src * win) >> 6, ToPixels (acc + 16) >> 5).
- *   - Plane selection mask (plane_mask) and per-plane LimitChanges fused into
- *     strip output (safe even when dst aliases center->planes).
- *   - AVX2 and AVX-512 SIMD kernels via common_dsp_rtcd (respecting MCD_NO_SIMD).
  */
 
 #include <math.h>
@@ -78,7 +66,6 @@ static inline void mcd_mvu_normalise_weights(uint16_t* wsrc_out, uint16_t* wrefs
     *wsrc_out = (uint16_t)(wsrc < 0 ? 0 : wsrc);
 }
 
-/* Exact MVUtensils OverlapWindows::Init (9 windows: TL, TM, TR, ML, MM, MR, BL, BM, BR) */
 static int16_t* mcd_build_overlap_windows(uint32_t nx, uint32_t ny, uint32_t ox, uint32_t oy) {
     const size_t size = (size_t)nx * ny;
     int16_t*     wins = (int16_t*)malloc(size * 9u * sizeof(int16_t));
@@ -325,7 +312,6 @@ int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* ref
         }
     }
 
-    /* Precompute block weights once per distinct per-plane threshold set */
     uint32_t       weight_set[3] = {0, 0, 0};
     const uint32_t n_weights     = n_refs + 1u;
     const size_t   n_blks        = (size_t)nbx * nby;
@@ -393,7 +379,6 @@ int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* ref
         }
     }
 
-    /* Cache per-ref pel parameters */
     uint32_t ref_pel_val[MCD_MAX_REFS];
     uint32_t ref_lpel[MCD_MAX_REFS];
     uint32_t ref_vpel[MCD_MAX_REFS];
@@ -437,7 +422,6 @@ int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* ref
         const uint16_t* wtable = weights[weight_set[p]];
 
         if (ox_p == 0u && oy_p == 0u) {
-            /* Non-overlapping direct block path */
             for (uint32_t by = 0; by < nby; ++by) {
                 const uint32_t y0_p = by * step_y_p;
                 if (y0_p >= sp->h) {
@@ -565,9 +549,8 @@ int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* ref
                 }
             }
         } else {
-            /* Overlapping sliding-strip path (exact MVUtensils OverlapWindows) */
             if (p == 2u && over_win[1]) {
-                over_win[2] = over_win[1]; /* U and V share identical windows */
+                over_win[2] = over_win[1]; // u,v share windows
             } else {
                 over_win[p] = mcd_build_overlap_windows(bw_p, bh_p, ox_p, oy_p);
                 if (!over_win[p]) {
@@ -744,7 +727,6 @@ int svt_mcd_degrain_frame(const McdFrame* center, const McdFrame* const* refs, c
     return svt_mcd_degrain_frame_cfg(center, refs, results, NULL, n_refs, &dcfg, dst_planes);
 }
 
-/* ---------------- scalar C implementations (RTCD defaults) -------------- */
 
 void svt_mcd_simd_degrain_blk_u8_c(uint8_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
                                    const uint8_t* const* refs, const int32_t* ref_strides, uint32_t n_refs,

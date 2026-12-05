@@ -18,13 +18,6 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
-/*
- * mc_denoise_pel.c — MVUtensils-faithful picture pyramids (Super), sub-pel
- * phase planes (pel=1/2/4, sharp=0/1/2, rfilter=0/1/2, independent hpad/vpad),
- * and block fetch/locate for the motion-compensated denoiser.
- *
- * Based on myrsloik/mvutensils (Super.cpp, SuperPyramid.cpp).
- */
 
 #include <stdlib.h>
 #include <string.h>
@@ -36,9 +29,6 @@
 #define MCD_PYR_MAX_LEVELS 12
 #define MCD_STRIDE_ALIGN 16
 #define MCD_PYR_MIN_DIM 8
-
-/* ---------------------------------------------------------------------- */
-/* small helpers                                                          */
 
 static inline int32_t mcd_clampi(int32_t v, int32_t lo, int32_t hi) {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -55,9 +45,6 @@ static uint32_t mcd_align_stride(uint32_t samples) {
 static size_t mcd_plane_bytes(uint32_t stride, uint32_t rows, bool highbd) {
     return (size_t)stride * rows * (highbd ? 2u : 1u);
 }
-
-/* ---------------------------------------------------------------------- */
-/* edge-replication padding (independent hpad / vpad)                     */
 
 static void mcd_pad_fill_u8(uint8_t* data, uint32_t stride, uint32_t w, uint32_t h, uint32_t hpad, uint32_t vpad) {
     const uint32_t full = w + 2u * hpad;
@@ -111,9 +98,7 @@ static void mcd_plane_copy_in_u16(const uint16_t* src, uint32_t sstride, uint32_
     }
 }
 
-/* ---------------------------------------------------------------------- */
-/* MVUtensils pyramid reduction filters (rfilter = 0 Simple, 1 Bilinear,  */
-/* 2 Cubic; >= 3 aliases Cubic). Exact SuperPyramid.cpp formulas.         */
+// rfilter 0=simple 1=bilinear 2=cubic (>=3 aliases cubic), per SuperPyramid.cpp
 
 void svt_mcd_simd_reduce_row_u8_c(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
                                   uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp) {
@@ -123,7 +108,7 @@ void svt_mcd_simd_reduce_row_u8_c(const uint8_t* src, uint32_t sstride, uint32_t
     const uint8_t* r1 = src + (size_t)y1 * sstride;
 
     if (rfilter == 0) {
-        /* RFilterParam::Simple — 2x2 box average */
+        // RFilterParam::Simple: 2x2 box avg
         for (uint32_t x = 0; x < w2; ++x) {
             const uint32_t x0 = mcd_minu(2u * x, src_w - 1u);
             const uint32_t x1 = mcd_minu(2u * x + 1u, src_w - 1u);
@@ -134,7 +119,7 @@ void svt_mcd_simd_reduce_row_u8_c(const uint8_t* src, uint32_t sstride, uint32_t
 
     const uint32_t sw2 = w2 * 2u;
     if (rfilter == 1) {
-        /* RFilterParam::Bilinear — separable (1, 3, 3, 1) / 8 */
+        // RFilterParam::Bilinear: separable (1,3,3,1)/8
         if (y == 0 || y + 1u >= h2) {
             for (uint32_t x = 0; x < src_w; ++x) {
                 tmp[x] = (uint8_t)(((uint32_t)r0[x] + r1[x] + 1u) >> 1);
@@ -163,7 +148,7 @@ void svt_mcd_simd_reduce_row_u8_c(const uint8_t* src, uint32_t sstride, uint32_t
         return;
     }
 
-    /* RFilterParam::Cubic (rfilter >= 2) — separable (1, 5, 10, 10, 5, 1) / 32 */
+    // RFilterParam::Cubic (rfilter>=2): separable (1,5,10,10,5,1)/32
     if (y == 0 || y + 1u >= h2) {
         for (uint32_t x = 0; x < src_w; ++x) {
             tmp[x] = (uint8_t)(((uint32_t)r0[x] + r1[x] + 1u) >> 1);
@@ -270,16 +255,13 @@ void svt_mcd_simd_reduce_row_u16_c(const uint16_t* src, uint32_t sstride, uint32
     }
 }
 
-/* ---------------------------------------------------------------------- */
-/* pyramid object                                                         */
-
 struct McdPyramid {
     uint32_t n_planes;
     uint32_t n_levels;
     uint32_t hpad;
     uint32_t vpad;
     McdPlane planes[MCD_MAX_PLANES][MCD_PYR_MAX_LEVELS];
-    void*    bufs[MCD_MAX_PLANES][MCD_PYR_MAX_LEVELS]; /* NULL at level 0 */
+    void*    bufs[MCD_MAX_PLANES][MCD_PYR_MAX_LEVELS]; // null at level 0
 };
 
 int svt_mcd_pyramid_create_ex(const McdPlane* src_planes, uint32_t n_planes, uint32_t hpad, uint32_t vpad,
@@ -446,8 +428,7 @@ uint32_t svt_mcd_pyramid_vpad(const McdPyramid* p) {
     return p ? p->vpad : 0;
 }
 
-/* ---------------------------------------------------------------------- */
-/* Sub-pel interpolation filters (MVUtensils sharp=0/1/2 + pel=4 quarters)*/
+// MVUtensils sharp 0=bilinear 1=bicubic 2=wiener; pel=4 quarters
 
 void svt_mcd_simd_pel_refine_u8_c(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
                                   uint32_t dstride, uint32_t maxval, int32_t mode) {
@@ -785,7 +766,7 @@ void svt_mcd_simd_pel_quarters_u16_c(uint16_t* const p[16], uint32_t stride, uin
     }
 }
 
-/* Legacy Wiener half-pel entry points (kept for direct RTCD callers/tests) */
+// legacy wiener half-pel entry points, kept for direct RTCD callers/tests
 void svt_mcd_simd_halfpel_h_u8_c(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
                                  uint8_t* dst, uint32_t dstride, uint32_t maxval) {
     svt_mcd_simd_pel_refine_u8_c(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_H);
@@ -806,13 +787,10 @@ void svt_mcd_simd_halfpel_v_u16_c(const uint16_t* src, uint32_t sstride, uint32_
     svt_mcd_simd_pel_refine_u16_c(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_V);
 }
 
-/* ---------------------------------------------------------------------- */
-/* pelset object (pel = 1, 2, or 4)                                       */
-
 struct McdPelSet {
     uint32_t n_planes;
-    uint32_t pel; /* 1, 2, or 4 */
-    uint32_t log_pel; /* 0, 1, or 2 */
+    uint32_t pel;
+    uint32_t log_pel;
     uint32_t hpad;
     uint32_t vpad;
     McdPlane ph[MCD_MAX_PLANES][16];

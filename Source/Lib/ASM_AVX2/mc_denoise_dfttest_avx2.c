@@ -15,11 +15,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-/*
- * mc_denoise_dfttest_avx2.c — Bit-exact AVX2 8-block parallel vs-dfttest2
- * kernel for sbsize == 16, arbitrary step (1..16), zmean toggle, and all
- * filter_type modes (0..6). Compiled with -mavx2 -ffp-contract=off.
- */
+// bit-exact vs-dfttest2 8-block kernel; -mavx2 -ffp-contract=off
 #include <immintrin.h>
 #include <math.h>
 #include <stddef.h>

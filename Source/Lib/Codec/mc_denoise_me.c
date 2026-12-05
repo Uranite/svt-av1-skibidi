@@ -18,13 +18,6 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
-/*
- * mc_denoise_me.c — MVUtensils-faithful hierarchical EPZ motion analysis
- * (Analyse) and repeatable block-grid refinement (Recalculate).
- *
- * Ported from myrsloik/mvutensils (Analyse.cpp, Recalculate.cpp,
- * MotionBlockPyramid.cpp, SADFunctions.cpp).
- */
 
 #include <limits.h>
 #include <math.h>
@@ -53,8 +46,6 @@ struct McdMeScratch {
     uint32_t   sort_cap;
 };
 
-/* -------------------------------------------------------------------------- */
-/* small helpers                                                              */
 
 static inline int32_t me_clampi(int32_t v, int32_t lo, int32_t hi) {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -85,7 +76,6 @@ static inline uint32_t me_log2u(uint32_t v) {
     return r;
 }
 
-/* Exact MVUtensils BlockAlignedDimension (SuperPyramid.cpp:268) */
 static uint32_t me_block_aligned_dim(uint32_t size, uint32_t blk, uint32_t ov) {
     if (size <= blk) {
         return blk;
@@ -105,7 +95,6 @@ static bool me_valid_blksize(uint32_t bw, uint32_t bh, bool satd) {
         (bw == 128u && bh == 128u);
 }
 
-/* Exact MVUtensils RescaleToPel (MotionBlockPyramid.cpp:1071) */
 static int32_t me_rescale_to_pel(int32_t v, uint32_t log_from, uint32_t log_to) {
     if (log_to >= log_from) {
         return v * (1 << (log_to - log_from));
@@ -121,8 +110,6 @@ static int me_cmp_i32(const void* a, const void* b) {
     return (va > vb) - (va < vb);
 }
 
-/* -------------------------------------------------------------------------- */
-/* Scalar C SAD & SATD kernels (RTCD defaults, bit-exact with AVX2/AVX-512)   */
 
 uint64_t svt_mcd_simd_sad_u8u8_c(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                                  uint64_t bound) {
@@ -192,7 +179,7 @@ uint64_t svt_mcd_simd_sad_u16u8_c(const uint16_t* a, int32_t sa, const uint8_t* 
     return sum;
 }
 
-/* Exact MVUtensils / x264 4x4 Hadamard SATD: (sum of |H * diff * H^T|) >> 1 */
+// x264 4x4 hadamard satd: sum(|H*diff*H^T|) >> 1
 static inline uint64_t me_satd_4x4(const int32_t d[16]) {
     int32_t  t[16];
     uint64_t sum = 0;
@@ -267,8 +254,6 @@ uint64_t svt_mcd_simd_satd_u16u16_c(const uint16_t* a, int32_t sa, const uint16_
     return sum;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Per-level search state (exact MVUtensils MotionBlockLevel)                 */
 
 #define CHECKMV_PENALTYNEW (1 << 1)
 #define CHECKMV_UPDATEDIR (1 << 2)
@@ -277,7 +262,7 @@ uint64_t svt_mcd_simd_satd_u16u16_c(const uint16_t* a, int32_t sa, const uint16_
 typedef struct McdMeLevelCtx {
     const McdPlane*  curp[3];
     const McdPlane*  refp[3];
-    const McdPelSet* ref_pel; /* non-NULL at level 0 when pel >= 1 */
+    const McdPelSet* ref_pel; // non-null only at level 0 (pel >= 1)
     bool             pel_has_chroma;
     bool             highbd;
     bool             chroma;
@@ -301,7 +286,6 @@ typedef struct McdMeLevelCtx {
     int32_t pglobal;
     int64_t very_big_sad;
 
-    /* per-block mutable state */
     int32_t   bx_origin[3];
     int32_t   by_origin[3];
     int32_t   dx_min, dx_max, dy_min, dy_max;
@@ -484,8 +468,6 @@ static inline void me_check_mvdir(McdMeLevelCtx* lv, int32_t vx, int32_t vy, int
     me_check_mv_flags(lv, vx, vy, CHECKMV_PENALTYNEW | CHECKMV_UPDATEDIR, dir, val);
 }
 
-/* -------------------------------------------------------------------------- */
-/* Search algorithms (exact MVUtensils MotionBlockPyramid.cpp)                */
 
 static void me_diamond_search(McdMeLevelCtx* lv, int32_t length) {
     enum { Right = 1, Left = 2, Down = 4, Up = 8 };
@@ -696,8 +678,6 @@ static void me_refine(McdMeLevelCtx* lv) {
     }
 }
 
-/* -------------------------------------------------------------------------- */
-/* Predictors, Global MV, and Parent->Child Interpolation                     */
 
 static void me_fetch_predictors(McdMeLevelCtx* lv, int32_t blk_idx, int32_t blkx, int32_t blky, int32_t scan_dir,
                                 McdRawVec preds[4]) {
@@ -753,7 +733,6 @@ static void me_pseudo_epz_search(McdMeLevelCtx* lv, int32_t blk_idx, int32_t blk
     int64_t   min_cost_many[8];
     memset(min_cost_many, 0, sizeof(min_cost_many));
 
-    /* Zero vector */
     lv->best_mv.x     = 0;
     lv->best_mv.y     = 0;
     const int64_t sz  = me_raw_sad(lv, 0, 0);
@@ -766,7 +745,6 @@ static void me_pseudo_epz_search(McdMeLevelCtx* lv, int32_t blk_idx, int32_t blk
         min_cost_many[0] = lv->min_cost;
     }
 
-    /* Global MV predictor (reuse zero's SAD if identical) */
     lv->global_mv_pred = me_clip_mv(lv, lv->global_mv_pred);
     const int64_t sg   = (lv->global_mv_pred.x == 0 && lv->global_mv_pred.y == 0)
         ? sz
@@ -784,7 +762,6 @@ static void me_pseudo_epz_search(McdMeLevelCtx* lv, int32_t blk_idx, int32_t blk
         min_cost_many[1] = lv->min_cost;
     }
 
-    /* Spatial / parent predictors */
     McdRawVec preds[4];
     me_fetch_predictors(lv, blk_idx, blkx, blky, scan_dir, preds);
 
@@ -806,7 +783,6 @@ static void me_pseudo_epz_search(McdMeLevelCtx* lv, int32_t blk_idx, int32_t blk
         min_cost_many[2] = lv->min_cost;
     }
 
-    /* Duplicate predictor pruning (exact MVUtensils MotionBlockPyramid.cpp:848-874) */
     for (int i = 0; i < 4; ++i) {
         if ((preds[i].x == 0 && preds[i].y == 0) ||
             (preds[i].x == lv->global_mv_pred.x && preds[i].y == lv->global_mv_pred.y) ||
@@ -849,7 +825,6 @@ static void me_pseudo_epz_search(McdMeLevelCtx* lv, int32_t blk_idx, int32_t blk
         me_refine(lv);
     }
 
-    /* Wide recovery for bad vectors */
     const int64_t found_sad = lv->best_mv.sad;
     if (blk_idx > 1 && found_sad > (bad_sad + bad_sad * (*bad_count) / MCD_BADCOUNT_LIMIT)) {
         (*bad_count)++;
@@ -1006,7 +981,6 @@ static void me_estimate_global_mv_doubled(const McdRawVec* vecs, uint32_t count,
     }
 }
 
-/* Exact MVUtensils InterpolatePredictorsFromParent (MotionBlockPyramid.cpp:15) */
 static void me_interp_from_parent(const McdRawVec* parent, uint32_t p_nbx, uint32_t p_nby, uint32_t p_log_pel,
                                   McdRawVec* child, uint32_t c_nbx, uint32_t c_nby, uint32_t c_log_pel, uint32_t blk_w,
                                   uint32_t blk_h, uint32_t ov_x, uint32_t ov_y) {
@@ -1073,8 +1047,6 @@ static void me_interp_from_parent(const McdRawVec* parent, uint32_t p_nbx, uint3
     }
 }
 
-/* -------------------------------------------------------------------------- */
-/* Scene change & normalized SAD helpers                                      */
 
 static double me_thscd_scale_factor(uint32_t blk_w, uint32_t blk_h, bool chroma, uint32_t x_ss, uint32_t y_ss,
                                     uint32_t bitdepth) {
@@ -1120,8 +1092,6 @@ static int32_t me_sad_to_norm(int64_t sad_raw, uint32_t blk_area, bool chroma, u
     return mcd_norm_sad((uint64_t)sad_raw, blk_area, x_ss, y_ss, bitdepth);
 }
 
-/* -------------------------------------------------------------------------- */
-/* Scratch management                                                         */
 
 int svt_mcd_me_scratch_create(McdMeScratch** out) {
     if (!out) {
@@ -1190,7 +1160,6 @@ static McdPelSet* me_get_ref_pel(const McdFrame* ref, uint32_t hpad, uint32_t vp
     if (ref->me_pel_valid && ref->me_pel) {
         McdPelSet* p = (McdPelSet*)ref->me_pel;
         if (svt_mcd_pelset_hpad(p) >= hpad && svt_mcd_pelset_vpad(p) >= vpad) {
-            /* Probe whether plane 1 exists in the cached pelset */
             if (want_planes > 1u) {
                 const void* r0 = NULL;
                 int32_t     st = 0;
@@ -1210,8 +1179,6 @@ static McdPelSet* me_get_ref_pel(const McdFrame* ref, uint32_t hpad, uint32_t vp
     return pel;
 }
 
-/* -------------------------------------------------------------------------- */
-/* MVUtensils Analyse (svt_mcd_me_analyze_cfg)                                */
 
 int svt_mcd_me_analyze_cfg(const McdFrame* cur, const McdFrame* ref, int32_t delta, const McdAnalyseCfg* acfg,
                            const McdDegrainCfg* dcfg, McdMeScratch* scratch, McdMeResult** out) {
@@ -1270,7 +1237,6 @@ int svt_mcd_me_analyze_cfg(const McdFrame* cur, const McdFrame* ref, int32_t del
         return MCD_ERR_PARAM;
     }
 
-    /* MVUtensils MotionBlockPyramid level count */
     uint32_t max_lev = 0;
     while ((w_b >> max_lev) >= blk_w && (h_b >> max_lev) >= blk_h) {
         max_lev++;
@@ -1321,7 +1287,6 @@ int svt_mcd_me_analyze_cfg(const McdFrame* cur, const McdFrame* ref, int32_t del
     const uint32_t pel_val = svt_mcd_pelset_pel(pel);
     const uint32_t log_pel = me_log2u(pel_val);
 
-    /* Exact MVUtensils Analyse.cpp scaling */
     const int32_t pixel_max  = (1 << cur->bitdepth) - 1;
     const int64_t blk_area   = (int64_t)blk_w * (int64_t)blk_h;
     int64_t       lambda_raw = (int64_t)acfg->mvlambda * blk_area / 64;
@@ -1520,8 +1485,6 @@ fail:
     return MCD_SUCCESS;
 }
 
-/* -------------------------------------------------------------------------- */
-/* MVUtensils Recalculate (svt_mcd_me_recalculate_cfg)                        */
 
 int svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const McdRecalcCfg* rcfg,
                                const McdDegrainCfg* dcfg, McdMeScratch* scratch, McdMeResult* inout) {
@@ -1593,7 +1556,6 @@ int svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const M
     const uint32_t pel_val = svt_mcd_pelset_pel(pel);
     const uint32_t log_pel = me_log2u(pel_val);
 
-    /* Exact MVUtensils Recalculate.cpp scaling */
     const int32_t pixel_max  = (1 << cur->bitdepth) - 1;
     const int64_t blk_area   = (int64_t)blk_w * (int64_t)blk_h;
     int64_t       lambda_raw = (int64_t)rcfg->mvlambda * blk_area / 64;
@@ -1681,7 +1643,6 @@ int svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const M
             }
             lv.lambda = (blky == 0) ? 0 : lambda_lvl;
 
-            /* Interpolate or pick nearest old vector (exact DoRecalculateMVs) */
             const int32_t center_x = (int32_t)(blk_w / 2u) + x0;
             const int32_t center_y = (int32_t)(blk_h / 2u) + y0;
             const int32_t bx_old   = (center_x - (int32_t)(old_bw / 2u)) / (int32_t)old_stepx;
@@ -1763,8 +1724,6 @@ fail:
     return ret;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Legacy McdConfig wrappers                                                  */
 
 int svt_mcd_me_analyze_s(const McdFrame* cur, const McdFrame* ref, int32_t delta, const McdConfig* cfg,
                          McdMeScratch* scratch, McdMeResult** out) {

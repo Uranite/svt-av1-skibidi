@@ -107,7 +107,6 @@ TEST(McDenoiseChainTest, FlatFlagsUseUpstreamScalesAndGuardBlksize4) {
     EXPECT_TRUE(pipe.degrain.has_limit[0]);
     EXPECT_FLOAT_EQ(pipe.degrain.limit[0], 2.5f);
 
-    /* CLI parameter parser checks */
     EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-tr", "3"), EB_ErrorNone);
     EXPECT_EQ(cfg.mc_denoise_tr, 3u);
     EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-thsad", "250"), EB_ErrorNone);
@@ -119,7 +118,7 @@ TEST(McDenoiseChainTest, FlatFlagsUseUpstreamScalesAndGuardBlksize4) {
     EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-limit", "3.5"), EB_ErrorNone);
     EXPECT_FLOAT_EQ(cfg.mc_denoise_limit, 3.5f);
 
-    /* Low-level knobs are chain-only. */
+    // low-level knobs chain-only
     EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-thsad2", "250"), EB_ErrorBadParameter);
     EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-overlap", "4"), EB_ErrorBadParameter);
     EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-planes", "3"), EB_ErrorBadParameter);

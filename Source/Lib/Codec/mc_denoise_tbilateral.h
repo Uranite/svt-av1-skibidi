@@ -41,11 +41,9 @@ typedef struct McdTbilCtx {
 int  svt_mcd_tbil_ctx_create(const McdTbilCfg* cfg, uint32_t bitdepth, McdTbilCtx** out);
 void svt_mcd_tbil_ctx_destroy(McdTbilCtx** ctx);
 
-/* Apply TBilateral to one plane (plane_idx in 0..2 selects per-plane tables).
- * src and dst must have identical dimensions and must not alias. */
+// plane_idx 0..2 selects per-plane tables; no aliasing
 int svt_mcd_tbil_plane_with_ctx(const McdTbilCtx* ctx, uint32_t plane_idx, const McdPlane* src, McdPlane* dst);
 
-/* Scalar C inner-row RTCD defaults (interior x in [radius, width - radius)). */
 void svt_mcd_simd_tbil_mean_row_u8_c(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                                      uint32_t width, int32_t diameter, const double* spatial_w,
                                      const double* diff_w_center, bool d2);

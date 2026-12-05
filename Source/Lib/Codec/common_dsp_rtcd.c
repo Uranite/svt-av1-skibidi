@@ -29,7 +29,6 @@
 #include "mc_denoise_cas.h"
 #include "mc_denoise_tbilateral.h"
 
-/* mc-denoise RTCD pointers and kernel declarations */
 uint64_t mcd_avx2_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                                uint64_t bound);
 uint64_t mcd_avx2_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
@@ -629,7 +628,6 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
 
 #if CONFIG_ENABLE_GPL_MVUTENSILS
     const bool mcd_no_simd = svt_mcd_simd_disabled() != 0;
-    /* mc-denoise SIMD dispatch */
 #if defined(ARCH_X86_64) && EN_AVX512_SUPPORT
     if (mcd_no_simd) {
         SET_ONLY_C(svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c);

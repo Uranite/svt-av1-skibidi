@@ -17,11 +17,7 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
-/*
- * mc_denoise_me_avx512.c — AVX-512 SAD and SATD (4x4 Hadamard) kernels for
- * MVUtensils Analyse and Recalculate. Mirrors mc_denoise_me_avx2.c at 512-bit
- * width with identical MVUtensils/x264 >>1 SATD normalization.
- */
+// bit-identical to scalar C in mc_denoise_me.c, incl MVUtensils/x264 >>1 SATD normalization
 
 #include <immintrin.h>
 #include <stddef.h>
@@ -33,7 +29,6 @@
 
 #if EN_AVX512_SUPPORT
 
-/* Forward declarations of AVX2 fallbacks for narrow widths */
 uint64_t mcd_avx2_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                            uint64_t bound);
 uint64_t mcd_avx2_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,

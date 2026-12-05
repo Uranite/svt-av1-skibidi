@@ -22,16 +22,6 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-/*
- * mc_denoise_cas.c — Faithful C port of VapourSynth-CAS (AMD FidelityFX CAS).
- *
- * Matches VapourSynth-CAS formulas verbatim:
- *   sharp_weight = -1.0f / (16.0f + sharpness * (5.0f - 16.0f))
- *   limit        = (1 << (bitdepth + 1)) - 1
- *   peak         = (1 << bitdepth) - 1
- *   Mirror 1-pixel borders (y==0 -> row 1; y==h-1 -> row h-2;
- *                           x==0 -> col 1; x==w-1 -> col w-2).
- */
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -133,7 +123,6 @@ int svt_mcd_cas_plane(const McdPlane* src, McdPlane* dst, float sharpness, uint3
     const uint32_t w = src->w;
     const uint32_t h = src->h;
     if (w < 3 || h < 3) {
-        /* Degenerate tiny plane: copy unchanged */
         const size_t esz = src->highbd ? sizeof(uint16_t) : sizeof(uint8_t);
         for (uint32_t y = 0; y < h; ++y) {
             memcpy((uint8_t*)dst->data + (size_t)y * dst->stride * esz,

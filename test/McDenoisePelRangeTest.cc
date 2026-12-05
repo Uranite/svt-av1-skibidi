@@ -11,12 +11,6 @@
  * https://www.aomedia.org/license/patent-license.
  */
 
-/* Regression tests for the motion-compensated denoiser module:
- *  - native bit-depth clipping of the Wiener half-pel interpolation,
- *  - half-pel kernels (scalar and AVX2) against a scalar reference,
- *  - dfttest output range at 12-bit (must not be clamped to 10-bit),
- *  - in-place mask merge (out aliasing src or filt) matching the
- *    out-of-place result. */
 
 #include <stdint.h>
 #include <string.h>
@@ -35,9 +29,7 @@ namespace {
 
 using svt_av1_test_tool::SVTRandom;
 
-/* The pelset, dfttest and mask-merge entry points reach the SIMD kernels
- * through the RTCD tables, so the unit-test environment has to initialise them
- * (see test/TestEnv.c). */
+/* pelset/dfttest/mask-merge reach simd via RTCD; test env must init them (see test/TestEnv.c) */
 class McDenoiseSimdTest : public ::testing::Test {
   protected:
     void SetUp() override {
@@ -84,8 +76,7 @@ void check_depth(uint32_t bitdepth) {
     svt_mcd_pelset_destroy(&pel);
 }
 
-/* 6-tap Wiener (1,-5,20,20,-5,1)/32 used by the pelset phase planes,
- * clamped to the 8-bit range. Only valid for interior coordinates. */
+/* 6-tap Wiener (1,-5,20,20,-5,1)/32 for pelset phase planes; clamped to 8-bit; interior coords only */
 uint32_t wiener_h(const uint8_t* p, uint32_t stride, uint32_t x, uint32_t y) {
     const int32_t v =
         (int32_t)p[y * stride + x - 2] - 5 * (int32_t)p[y * stride + x - 1] +
@@ -105,7 +96,6 @@ uint32_t wiener_v(const uint8_t* p, uint32_t stride, uint32_t x, uint32_t y) {
     return (uint32_t)(r < 0 ? 0 : (r > 255 ? 255 : r));
 }
 
-/* One plane triplet with its backing storage. */
 struct PlaneSet {
     std::vector<uint8_t> buf[3];
     McdPlane p[3];
@@ -158,8 +148,6 @@ TEST_F(McDenoiseSimdTest, HalfPelSamplesStayWithinNativeBitDepth) {
     check_depth(12);
 }
 
-/* Exercises the 8-bit half-pel kernels (AVX2 when available, scalar
- * otherwise) against the scalar 6-tap reference for every phase. */
 TEST_F(McDenoiseSimdTest, HalfPelMatchesScalarReference) {
     const uint32_t w = 16;
     const uint32_t h = 16;
@@ -174,8 +162,7 @@ TEST_F(McDenoiseSimdTest, HalfPelMatchesScalarReference) {
     }
     ASSERT_EQ(MCD_SUCCESS, svt_mcd_pelset_create(&plane, 1, 8, 8, &pel));
 
-    /* Only the interior rows are checked, so only those need a vertical
-     * phase reference (wiener_v reads y-2..y+3). */
+    /* interior rows only; wiener_v reads y-2..y+3 */
     for (uint32_t y = 2; y + 4 <= h; y++) {
         for (uint32_t x = 0; x < w; x++) {
             vphase[(size_t)y * w + x] = (uint8_t)wiener_v(src.data(), w, x, y);
@@ -206,8 +193,7 @@ TEST_F(McDenoiseSimdTest, HalfPelMatchesScalarReference) {
     svt_mcd_pelset_destroy(&pel);
 }
 
-/* The 12-bit dfttest path used to assume 10-bit (pmax = 1023) and clamped
- * every output sample to the 10-bit range. */
+/* 12-bit dfttest path previously assumed 10-bit (pmax=1023) and clamped output */
 TEST_F(McDenoiseSimdTest, TwelveBitOutputKeepsNativeRange) {
     const uint32_t w = 32;
     const uint32_t h = 32;
@@ -293,8 +279,7 @@ TEST_F(McDenoiseSimdTest, Avx2DftMatchesScalarAcrossDepthsAndTails) {
                   svt_mcd_simd_dfttest_plane_with_ctx);
     }
 #endif
-    /* Omit AVX-512 from the requested flags so this selects the AVX2 DFT
-     * implementation even in an AVX-512 build. */
+    /* omit AVX-512 flags to select AVX2 DFT even in an AVX-512 build */
 #if !CONFIG_X86_AVX2_IS_GUARANTEED
     svt_aom_setup_common_rtcd_internal(0);
     ASSERT_EQ(svt_mcd_simd_dfttest_plane_with_ctx_c,
@@ -322,8 +307,7 @@ TEST_F(McDenoiseSimdTest, Avx2DftMatchesScalarAcrossDepthsAndTails) {
     for (uint32_t bd : depths) {
         for (uint32_t sigma : sigmas) {
             for (const FrameSize& frame : sizes) {
-                /* Plane 0 covers mono and luma. Planes 1 and 2 use the
-                 * ceil-divided 4:2:0 chroma geometry for the same frame. */
+                /* plane 0 mono/luma; planes 1-2 ceil-divided 4:2:0 chroma */
                 for (uint32_t plane = 0; plane < 3; plane++) {
                     const uint32_t w = plane == 0 ? frame.w : (frame.w + 1) / 2;
                     const uint32_t h = plane == 0 ? frame.h : (frame.h + 1) / 2;
@@ -343,9 +327,7 @@ TEST_F(McDenoiseSimdTest, Avx2DftMatchesScalarAcrossDepthsAndTails) {
 }
 #endif
 
-/* In-place merging (out aliasing src or filt) must produce exactly the
- * same planes as the out-of-place merge. The chroma box masks read
- * neighbouring luma, so an out==src merge needs the luma snapshot. */
+/* in-place merge (out aliases src/filt) must equal out-of-place; out==src needs luma snapshot (chroma masks read neighbouring luma) */
 TEST_F(McDenoiseSimdTest, InPlaceMatchesOutOfPlace) {
     for (uint32_t bd = 8; bd <= 12; bd += 2) {
         for (int alias = 0; alias <= 1; alias++) {
@@ -382,8 +364,6 @@ TEST_F(McDenoiseSimdTest, InPlaceMatchesOutOfPlace) {
     }
 }
 
-/* The normal mask-merge dispatch (AVX-512, AVX2, or C) must match the scalar
- * reference for the depths supported by each vector kernel and its fallback. */
 TEST_F(McDenoiseSimdTest, MaskMergeDispatchMatchesScalar) {
 #if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
     const EbCpuFlags cpu_flags = svt_aom_get_cpu_flags_to_use();
@@ -417,10 +397,7 @@ TEST_F(McDenoiseSimdTest, MaskMergeDispatchMatchesScalar) {
     }
 }
 
-/* The mixed-depth RTCD C entries must be terminal scalar implementations.
- * Previously they called back through the RTCD pointer, recursing forever
- * when the C path was selected. Check both orientations with C-only and the
- * host's normal dispatch, including non-vector tails and padded strides. */
+/* mixed-depth RTCD C entries must be terminal scalar; previously recursed via RTCD pointer */
 TEST_F(McDenoiseSimdTest, MixedDepthSadCDispatchDoesNotRecurse) {
     const uint32_t w = 19;
     const uint32_t h = 7;

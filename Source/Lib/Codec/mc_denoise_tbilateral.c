@@ -17,19 +17,6 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
-/*
- * mc_denoise_tbilateral.c — Faithful C port of vapoursynth-tbilateral.
- *
- * Matches upstream vapoursynth-tbilateral across all 10 kernel types (0..9),
- * d1/d2 modes, truncated border windows, bit-depth idev scaling
- * (idev * pixel_max / 255.0), and all 4 result types:
- *   0 = Mean, 1 = Median, 2 = CWMedian, 3 = MultipleLinearRegression (SVD).
- *
- * Optimization over upstream: Median / CWMedian sort the N=diameter^2
- * (value, weight) taps directly instead of zeroing and scanning a
- * (pixel_max + 1)-entry double histogram per pixel — mathematically identical
- * while orders of magnitude faster on 10/12-bit frames.
- */
 #include <float.h>
 #include <math.h>
 #include <stddef.h>
@@ -165,9 +152,7 @@ void svt_mcd_tbil_ctx_destroy(McdTbilCtx** ctx) {
     *ctx = NULL;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Exact weighted median over N (value, weight) pairs                         */
-/* Equivalent to upstream histogram accumulation + scan (sum <= 0.5*total).   */
+// exact weighted median; matches upstream histogram scan (sum <= 0.5*total)
 
 typedef struct TbilTap {
     int32_t val;
@@ -189,7 +174,6 @@ static inline int32_t tbil_weighted_median(TbilTap* taps, int32_t n, int32_t fal
         ++n;
         total += cw_weight;
     }
-    /* Insertion sort (fast for N=9..25, optimal for small windows) */
     for (int32_t i = 1; i < n; ++i) {
         const TbilTap key = taps[i];
         int32_t       j   = i - 1;
@@ -217,8 +201,7 @@ static inline int32_t tbil_weighted_median(TbilTap* taps, int32_t n, int32_t fal
     return taps[n - 1].val;
 }
 
-/* -------------------------------------------------------------------------- */
-/* 3x3 SVD Multiple Linear Regression (exact port of upstream mlre/svdcmp)    */
+// 3x3 SVD MLR; exact port of upstream mlre/svdcmp
 
 static double tbil_pythag(double a, double b) {
     const double at = fabs(a);
@@ -461,8 +444,7 @@ static void tbil_svdcmp3(double a[9], double w[3], double v[9]) {
     }
 }
 
-/* Direct O(lw*lh) formation of X^T W X (3x3) and X^T W y (3x1) — algebraically
- * identical to upstream mlre() with zero heap allocations! */
+// forms X^T W X and X^T W y directly; algebraically identical to upstream mlre(), no heap
 static int32_t tbil_mlr_solve(const double* yi, const double* wi, int32_t lw, int32_t lh, int32_t cx, int32_t cy,
                               int32_t radius, int32_t diameter, int32_t pixel_max) {
     double xtwx[9] = {0};
@@ -531,9 +513,6 @@ static int32_t tbil_mlr_solve(const double* yi, const double* wi, int32_t lw, in
     }
     return res;
 }
-
-/* -------------------------------------------------------------------------- */
-/* Scalar C interior-row RTCD defaults                                        */
 
 void svt_mcd_simd_tbil_mean_row_u8_c(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                                      uint32_t width, int32_t diameter, const double* spatial_w,
@@ -627,9 +606,6 @@ void svt_mcd_simd_tbil_med3_row_u16_c(const uint16_t* src_top, const uint16_t* s
     }
 }
 
-/* -------------------------------------------------------------------------- */
-/* Generic pixel evaluator for border pixels and general diameter/restype     */
-
 static inline int32_t tbil_load(const McdPlane* p, int32_t x, int32_t y) {
     return p->highbd ? (int32_t)((const uint16_t*)p->data)[(size_t)y * p->stride + (uint32_t)x]
                      : (int32_t)((const uint8_t*)p->data)[(size_t)y * p->stride + (uint32_t)x];
@@ -695,7 +671,7 @@ static int32_t tbil_eval_pixel(const McdPlane* src, int32_t x, int32_t y, int32_
         return tbil_weighted_median(taps, n, c0, restype == TBIL_CWMEDIAN, c0, cw_weight);
     }
 
-    /* TBIL_MLR */
+    // TBIL_MLR
     double pixels[TBIL_MAX_WINDOW];
     double weights[TBIL_MAX_WINDOW];
     double sumw = 0.0;

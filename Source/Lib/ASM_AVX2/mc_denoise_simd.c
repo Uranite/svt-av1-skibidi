@@ -4,31 +4,10 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-/*
- * mc_denoise_simd.c - AVX2 kernels for the motion-compensated denoiser.
- *
- * This translation unit is compiled with -mavx2 / /arch:AVX2 by the build system (see
- * Source/Lib/ASM_AVX2/CMakeLists.txt), so the instructions are available
- * unconditionally here. The scalar implementations in mc_denoise_*.c stay the
- * default compile path and the correctness oracle; dispatching happens in
- * common_dsp_rtcd.c.
- *
- * Exactness contract:
- *   - Integer kernels (SAD, SATD, half-pel filters, degrain helpers) are
- *     BIT-IDENTICAL to the scalar versions: lane-wise integer operations
- *     only, accumulation order changes are associative-safe.
- *   - Float kernel (dfttest) is BIT-IDENTICAL to the scalar version: pure
- *     lane-wise IEEE-754 operations (mul/add/sub/div/compare/sqrt-free),
- *     NO fused multiply-adds and NO reassociation, so every element takes
- *     exactly the scalar operation sequence. (The library is compiled for
- *     generic x86-64 without FMA, so the scalar reference has no contractions
- *     to match — verified by disassembly.)
- *
- * Testing hook: environment variable MCD_NO_SIMD (any value) forces every
- * dispatch to the scalar path (see svt_mcd_simd_disabled).
- */
+// compiled -mavx2 / /arch:AVX2 (Source/Lib/ASM_AVX2/CMakeLists.txt); scalar mc_denoise_*.c is the oracle, dispatch in common_dsp_rtcd.c
+// integer kernels bit-identical to scalar (lane-wise int, order-independent); dfttest float lane-wise IEEE, no FMA/reassociation
+// MCD_NO_SIMD forces every dispatch to scalar
 
-/* AVX2 kernels: compiled with -mavx2 / /arch:AVX2 by the build system. */
 #include <immintrin.h>
 // for the CRT secure-API macros on Windows
 #if defined(_WIN32) && !defined(_CRT_SECURE_NO_WARNINGS)
@@ -54,25 +33,10 @@ void svt_mcd_simd_fetch_u8_row(const uint8_t* row, uint16_t* dst, uint32_t w) {
     }
 }
 
-/* ================================================================== */
-/* luma-masked merge: out = src + m * (filt - src), m from the SOURCE  */
-/* luma (see svt_mcd_prefilter_mask_merge).                                */
-/*                                                                     */
-/* Bit-exactness: lane-wise IEEE float ops in the exact scalar         */
-/* per-pixel order — y8 = y * (255 * inv_pmax), m = (y8 - 16) / 59,    */
-/* clamp [0,1], lerp mul+add, +0.5f, truncating conversion, clamps —   */
-/* no FMA (-mavx2 does not enable FMA, so no contraction is possible),  */
-/* no reassociation.                                                   */
-/* Planes are processed in order 0,1,2 and the chroma box taps are     */
-/* summed (((m00+m01)+m10)+m11) exactly like the scalar loop. The      */
-/* chroma mask reads the source luma plane handed in by the caller;    */
-/* svt_mcd_prefilter_mask_merge snapshots that plane when the output       */
-/* aliases the source, so the mask never observes merged luma. Scalar  */
-/* tails replicate the scalar formulas verbatim.                       */
-/* ================================================================== */
+// luma-masked merge: out = src + m*(filt-src), m from source luma
+// exactness: lane-wise IEEE float in scalar per-pixel order; no FMA/reassociation
+// planes 0,1,2; chroma taps summed (((m00+m01)+m10)+m11); chroma mask reads caller's source luma, snapshotted on alias
 
-/* One plane, 8 lanes per chunk (AVX2). Same structure as the AVX-512
- * kernel; chroma gathers precomputed luma mask rows (see above). */
 static void mcd_merge_mask_row256(const McdPlane* yl, uint32_t ly, float* dst, float kK) {
     const __m256 vK  = _mm256_set1_ps(kK);
     const __m256 v16 = _mm256_set1_ps(16.0f);
@@ -168,7 +132,7 @@ void mcd_merge_plane256(const McdPlane* s, const McdPlane* f, McdPlane* o, const
             iv              = _mm256_max_epi32(iv, vzeroi);
             iv              = _mm256_min_epi32(iv, vpmaxi);
             if (s->highbd) {
-                /* 8 x i32 -> 8 x u16 (values in [0, pmax] fit u16) */
+                // 8x i32 -> 8x u16; [0,pmax] fits u16
                 __m256i pk = _mm256_permute4x64_epi64(_mm256_packs_epi32(iv, iv), _MM_SHUFFLE(3, 1, 2, 0));
                 _mm_storeu_si128((__m128i*)(void*)((uint16_t*)orow + x), _mm256_castsi256_si128(pk));
             } else {
@@ -178,15 +142,13 @@ void mcd_merge_plane256(const McdPlane* s, const McdPlane* f, McdPlane* o, const
             }
         }
         for (; x < s->w; x++) {
-            /* chroma reaching here is always 4:2:0 (dispatcher gate) */
+            // chroma here always 4:2:0 (dispatcher gate)
             const float m = is_luma ? mcd_merge_mask(yl, x, y, kK) : mcd_merge_box(yl, x, y, 1u, 1u, kK);
             mcd_merge_pix(s, f, o, x, y, m, pmax);
         }
     }
 }
 
-/* Mask-merge RTCD kernel: validates the call and drives the per-plane
- * vector merge. Returns MCD_ERR_PARAM without writing when unsupported. */
 int mcd_avx2_mask_merge(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
                         uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth) {
     if (n_planes != 1 && n_planes != 3) {

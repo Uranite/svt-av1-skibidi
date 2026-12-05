@@ -1452,9 +1452,7 @@ EB_API EbErrorType svt_av1_enc_init(EbComponentType* svt_enc_component) {
     svt_aom_setup_rtcd_internal(scs->static_config.use_cpu_flags);
     svt_run_once(&global_tables_once, init_global_tables);
 
-    // Motion-compensated denoiser state: one per encoder instance, living on the
-    // shared EncodeContext (SCS objects are struct-copied, so the state cannot hang
-    // off SCS). Released by encode_context_dctor.
+    // state lives on shared EncodeContext: SCS is struct-copied; freed by encode_context_dctor
     if (scs->static_config.mc_denoise) {
         return_error = svt_mcd_state_create(&enc_handle_ptr->scs_instance->enc_ctx->mcd_state, &scs->static_config);
         if (return_error != EB_ErrorNone) {
@@ -4849,7 +4847,6 @@ static void copy_api_from_app(SequenceControlSet* scs, EbSvtAv1EncConfiguration*
     scs->static_config.noise_chroma_from_luma     = config_struct->noise_chroma_from_luma;
     scs->static_config.noise_size                 = config_struct->noise_size;
 
-    // Motion-compensated temporal denoising
     scs->static_config.mc_denoise           = config_struct->mc_denoise;
     scs->static_config.mc_denoise_tr        = config_struct->mc_denoise_tr;
     scs->static_config.mc_denoise_thsad     = config_struct->mc_denoise_thsad;

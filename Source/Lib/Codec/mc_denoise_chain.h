@@ -9,27 +9,6 @@
  * PATENTS file, you can obtain it at
  * https://www.aomedia.org/license/patent-license.
  */
-/*
- * mc_denoise_chain.h — Hybrid configuration and stage-chain parser for
- * --mc-denoise-chain and flat --mc-denoise-* flags.
- *
- * Fixed pipeline topology:
- *   input -> [pre= spatial filters]
- *         -> [search= spatial filters] -> super_search -> analyse -> recalc[0..N-1]
- *         -> [comp= spatial filters]   -> super_comp
- *         -> degrain(tr)
- *
- * Grammar:
- *   Semicolon-separated stages:
- *     pre=filter(k=v,...)[+filter(k=v,...)]
- *     search=filter(k=v,...)[+filter(k=v,...)]
- *     comp=filter(k=v,...)[+filter(k=v,...)]
- *     super(pel=2,hpad=16,vpad=16,sharp=2,rfilter=2,onelevel=0,chroma=1)
- *     super_comp(...)
- *     analyse(blksize=32,overlap=16,search=3,searchparam=3,satd=1,...)
- *     recalc(blksize=16,overlap=8,search=3,searchparam=3,thsad=200,satd=1,...)
- *     degrain(tr=3,thsad=350,thsad2=350,thscd1=400,thscd2=51,limit=0,planes=0|1|2)
- */
 #ifndef MC_DENOISE_CHAIN_H_
 #define MC_DENOISE_CHAIN_H_
 
@@ -43,7 +22,7 @@
 extern "C" {
 #endif
 
-#define MCD_MAX_TR 25 /* matches MVUtensils kMaxDegrainRadius */
+#define MCD_MAX_TR 25 // matches MVUtensils kMaxDegrainRadius
 #define MCD_MAX_RECALC 4
 #define MCD_MAX_BRANCH_FILTERS 3
 #define MCD_MAX_SLOC 16
@@ -65,40 +44,40 @@ typedef enum McdSearchType {
 } McdSearchType;
 
 typedef struct McdCasCfg {
-    float   sharpness; /* [0.0, 1.0], default 0.5 */
-    uint8_t plane_mask; /* bit 0=Y, 1=U, 2=V, default 0x7 */
+    float   sharpness;
+    uint8_t plane_mask; // bit 0=Y, 1=U, 2=V
 } McdCasCfg;
 
 typedef struct McdTbilCfg {
-    int32_t diameter[3]; /* odd >= 3, default 5 */
-    float   sdev[3]; /* > 0, default 1.4 */
-    float   idev[3]; /* > 0, default 7.0 */
-    float   cs[3]; /* >= 0, default 1.0 */
-    bool    d2; /* default false */
-    int32_t kern_s; /* 0..4, default 2 (Gaussian) */
-    int32_t kern_i; /* 0..4, default 2 (Gaussian) */
-    int32_t restype; /* 0=mean, 1=median, 2=cw-median, 3=mlr */
-    uint8_t plane_mask; /* bit 0=Y, 1=U, 2=V, default 0x7 */
+    int32_t diameter[3];
+    float   sdev[3];
+    float   idev[3];
+    float   cs[3];
+    bool    d2;
+    int32_t kern_s;
+    int32_t kern_i;
+    int32_t restype; // 0=mean, 1=median, 2=cw-median, 3=mlr
+    uint8_t plane_mask; // bit 0=Y, 1=U, 2=V
 } McdTbilCfg;
 
 typedef struct McdDftCfg {
-    int32_t  ftype; /* 0..4, default 0 (Wiener) */
-    float    sigma; /* default 8.0 */
-    float    sigma2; /* default 8.0 */
-    float    pmin; /* default 0.0 */
-    float    pmax; /* default 500.0 */
-    int32_t  sbsize; /* [2, 64], default 16 */
-    int32_t  sosize; /* [0, sbsize-1], default 12 */
-    int32_t  swin; /* 0..11, default 0 (Hanning) */
-    float    sbeta; /* default 2.5 */
-    bool     zmean; /* default true */
-    float    f0beta; /* default 1.0 */
-    uint32_t sloc_count; /* 0 = use scalar sigma; >0 = piecewise-linear curve */
+    int32_t  ftype;
+    float    sigma;
+    float    sigma2;
+    float    pmin;
+    float    pmax;
+    int32_t  sbsize;
+    int32_t  sosize;
+    int32_t  swin;
+    float    sbeta;
+    bool     zmean;
+    float    f0beta;
+    uint32_t sloc_count; // 0 = scalar sigma; >0 = piecewise-linear curve
     float    sloc_freq[MCD_MAX_SLOC];
     float    sloc_val[MCD_MAX_SLOC];
-    uint8_t  plane_mask; /* bit 0=Y, 1=U, 2=V, default 0x7 */
-    bool     mask; /* vsdenoise luma-mask merge; default false (matches vs-dfttest2) */
-    uint32_t legacy_sigma_pct; /* non-zero only for legacy vsdenoise sstring scaling */
+    uint8_t  plane_mask; // bit 0=Y, 1=U, 2=V
+    bool     mask; // luma-mask merge (matches vs-dfttest2)
+    uint32_t legacy_sigma_pct; // nonzero = legacy vsdenoise sstring scaling
 } McdDftCfg;
 
 typedef struct McdSpatialFilterSpec {
@@ -116,68 +95,68 @@ typedef struct McdFilterBranch {
 } McdFilterBranch;
 
 typedef struct McdSuperCfg {
-    int32_t pel; /* 1, 2, 4; default 2 */
-    int32_t hpad; /* >= 0; default 16 */
-    int32_t vpad; /* >= 0; default 16 */
-    bool    onelevel; /* default false */
-    int32_t sharp; /* 0=bilinear, 1=bicubic, 2=Wiener; default 2 */
-    int32_t rfilter; /* 0..4; default 2 */
-    bool    chroma; /* default true */
+    int32_t pel;
+    int32_t hpad;
+    int32_t vpad;
+    bool    onelevel;
+    int32_t sharp; // 0=bilinear, 1=bicubic, 2=wiener
+    int32_t rfilter;
+    bool    chroma;
 } McdSuperCfg;
 
 typedef struct McdAnalyseCfg {
-    int32_t blksize; /* 4, 8, 16, 32, 64, 128; default 16 */
-    int32_t blksizev; /* default = blksize */
-    int32_t overlap; /* [0, blksize/2]; default blksize/2 */
-    int32_t overlapv; /* [0, blksizev/2]; default blksizev/2 */
+    int32_t blksize;
+    int32_t blksizev;
+    int32_t overlap;
+    int32_t overlapv;
     bool    overlap_explicit;
-    int32_t levels; /* 0 = auto */
-    int32_t search; /* McdSearchType 0..5; default 2 (Hex2) */
-    int32_t searchparam; /* >= 1; default 2 */
-    int32_t pelsearch; /* 0 = inherit super.pel */
-    int32_t mvlambda; /* >= 0; default 1000 */
-    bool    chroma; /* default true */
-    int32_t lsad; /* default 400 (MVUtensils) */
-    int32_t plevel; /* 0..2; default 1 */
-    bool    globalmv; /* default true */
-    int32_t pnew; /* 0..256; default 25 */
-    int32_t pzero; /* 0..256; default = pnew */
+    int32_t levels; // 0 = auto
+    int32_t search;
+    int32_t searchparam;
+    int32_t pelsearch; // 0 = inherit super.pel
+    int32_t mvlambda;
+    bool    chroma;
+    int32_t lsad;
+    int32_t plevel;
+    bool    globalmv;
+    int32_t pnew;
+    int32_t pzero;
     bool    pzero_explicit;
-    int32_t pglobal; /* 0..256; default 0 */
-    int32_t badsad; /* default 10000 */
-    int32_t badrange; /* default 24 */
-    bool    meander; /* default true */
-    int32_t trymany; /* 0..2; default 0 */
-    bool    satd; /* default false (MVUtensils) */
+    int32_t pglobal;
+    int32_t badsad;
+    int32_t badrange;
+    bool    meander;
+    int32_t trymany;
+    bool    satd;
 } McdAnalyseCfg;
 
 typedef struct McdRecalcCfg {
-    int32_t thsad; /* default 200 */
-    bool    smooth; /* default true */
-    int32_t blksize; /* default 8 */
-    int32_t blksizev; /* default = blksize */
-    int32_t overlap; /* default blksize/2 */
-    int32_t overlapv; /* default blksizev/2 */
+    int32_t thsad;
+    bool    smooth;
+    int32_t blksize;
+    int32_t blksizev;
+    int32_t overlap;
+    int32_t overlapv;
     bool    overlap_explicit;
-    int32_t search; /* McdSearchType 0..5; default 2 */
-    int32_t searchparam; /* >= 1; default 2 */
-    int32_t mvlambda; /* >= 0; default 1000 */
-    bool    chroma; /* default true */
-    int32_t pnew; /* 0..256; default 25 */
-    bool    meander; /* default true */
-    bool    satd; /* default false */
+    int32_t search;
+    int32_t searchparam;
+    int32_t mvlambda;
+    bool    chroma;
+    int32_t pnew;
+    bool    meander;
+    bool    satd;
 } McdRecalcCfg;
 
 typedef struct McdDegrainCfg {
-    uint8_t tr; /* 1..MCD_MAX_TR, default 1 */
-    int32_t thsad[3]; /* per-plane [Y, U, V], default 400 */
-    int32_t thsad2[3]; /* cosine-interpolated far-delta thsad */
+    uint8_t tr;
+    int32_t thsad[3]; // per-plane [Y, U, V]
+    int32_t thsad2[3]; // cosine-interpolated far-delta thsad
     bool    has_thsad2;
-    uint8_t plane_mask; /* bit 0=Y, 1=U, 2=V, default 0x7 */
-    float   limit[3]; /* 8-bit normalized max delta (0 = unlimited) */
+    uint8_t plane_mask; // bit 0=Y, 1=U, 2=V
+    float   limit[3]; // 8-bit normalized max delta; 0 = unlimited
     bool    has_limit[3];
-    int32_t thscd1; /* default 400 */
-    float   thscd2; /* changed-block percentage [0.0, 100.0], default 51.0 */
+    int32_t thscd1;
+    float   thscd2;
 } McdDegrainCfg;
 
 typedef struct McdPipelineConfig {
@@ -193,20 +172,11 @@ typedef struct McdPipelineConfig {
     McdDegrainCfg   degrain;
 } McdPipelineConfig;
 
-/* Initialize a pipeline config to MVUtensils-aligned defaults. */
 void svt_mcd_pipeline_set_defaults(McdPipelineConfig* out);
 
-/* Parse a stage-chain string into `pipe`, mutating only stages/keys present
- * in `chain`. Returns EB_ErrorNone on success, EB_ErrorBadParameter on syntax
- * or range error (writing a human-readable diagnostic into errbuf if non-NULL). */
+// mutates only stages/keys present in chain; errbuf gets a diagnostic on error
 EbErrorType svt_mcd_chain_parse(const char* chain, McdPipelineConfig* pipe, char* errbuf, size_t errbuf_sz);
 
-/* Resolve the complete pipeline from EbSvtAv1EncConfiguration:
- *   1. Explicit cfg->mc_denoise_chain (if non-NULL and non-empty), or legacy
- *      flat --mc-denoise-* defaults otherwise
- *   2. Convenience cfg->mc_denoise_comp_sharp (if > 0 and comp branch empty)
- *   3. Validation of all stage invariants.
- * Returns EB_ErrorNone or EB_ErrorBadParameter. */
 EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPipelineConfig* out, char* errbuf,
                                      size_t errbuf_sz);
 

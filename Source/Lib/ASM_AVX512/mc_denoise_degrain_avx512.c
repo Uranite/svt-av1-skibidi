@@ -4,11 +4,8 @@
  * Copyright (c) 2026, Uranite
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
- *
- * AVX-512 (F/BW/DQ/VL) kernels for MVUtensils Degrain, OverlapWindows
- * accumulation, and ToPixels + LimitChanges finalization. Mirrors the tested
- * AVX2 kernels with 512-bit lanes and delegates narrow widths to AVX2.
  */
+// every kernel bit-identical to scalar C reference in mc_denoise_degrain.c
 
 #include <immintrin.h>
 #include <stdint.h>

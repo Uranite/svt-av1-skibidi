@@ -1982,13 +1982,7 @@ static void vmaf_preprocess_frame(PictureAnalysisContext* pa_ctx, PictureParentC
 #endif // CONFIG_ENABLE_VMAF
 
 #if CONFIG_ENABLE_FILM_GRAIN
-/* Snapshot the visible samples of enhanced_pic BEFORE mc-denoise modifies them,
- * so automatic film grain analysis (Picture Decision) can estimate grain from
- * the original pixels while the encoder codes the denoised ones. The snapshot
- * mirrors the source sample layout (split 8-bit + packed 2-bit planes for high
- * bit depth) but carries no border: the analysis only reads the visible core.
- * Consumed and released by the PD kernel after the grain analysis runs. */
-static EbErrorType mcd_fgs_snapshot(PictureParentControlSet* pcs) {
+static EbErrorType mcd_fgs_snapshot(PictureParentControlSet* pcs) { // must run before mc-denoise; consumed by PD kernel
     const EbPictureBufferDesc*  src = pcs->enhanced_pic;
     EbPictureBufferDescInitData init_data;
     memset(&init_data, 0, sizeof(init_data));
@@ -2006,8 +2000,7 @@ static EbErrorType mcd_fgs_snapshot(PictureParentControlSet* pcs) {
 
     const uint32_t ss_x = (src->color_format == EB_YUV444 ? 0 : 1);
     const uint32_t ss_y = (src->color_format >= EB_YUV422 ? 0 : 1);
-    /* 1 byte per sample for 8-bit and split high-bit-depth planes; packed
-     * high-bit-depth planes (no bit-increment) store 2 bytes per sample. */
+    // 1B/sample: 8-bit or split hbd; packed hbd (no bit-increment) = 2B/sample
     const uint32_t bps = (src->bit_depth == EB_EIGHT_BIT || src->buffer_bit_inc[0]) ? 1 : 2;
     for (uint32_t c = 0; c < 3; ++c) {
         if (!src->buffer[c]) {
@@ -2081,12 +2074,6 @@ EbErrorType svt_aom_picture_analysis_kernel_iter(void* context) {
     // Mariana : save enhanced picture ptr, move this from here
     pcs->enhanced_unscaled_pic = pcs->enhanced_pic;
 
-    // Motion-compensated denoiser: hand the arrived picture over to the
-    // per-instance denoiser state (its pixels are copied under the hood) and
-    // get back the picture(s) allowed to proceed: usually the arrived one,
-    // sometimes an earlier held one (temporal radius delay), or several at
-    // end of stream. When mc-denoise is off the state is NULL and the loop
-    // below runs exactly the original single-picture path.
     EbObjectWrapper*         work_wrapper[SVT_MCD_MAX_EMITTED];
     PictureParentControlSet* work_pcs[SVT_MCD_MAX_EMITTED];
     uint32_t                 n_work = 1;
@@ -2095,21 +2082,12 @@ EbErrorType svt_aom_picture_analysis_kernel_iter(void* context) {
     {
         EncodeContext* enc_ctx = pcs->scs->enc_ctx;
         if (enc_ctx->mcd_state) {
-            /* mc-denoise copies the input before the regular PA path applies
-             * its padding. Fill the minimum-block-size right/bottom padding
-             * first so the denoiser sees the same edge extension as the
-             * later encoder stages. The regular full padding call below is
-             * retained for the rest of PA. */
+            // pad min-blk edge first: denoiser sees same edge extension as later stages
             if (!pcs->is_overlay) {
                 svt_aom_pad_picture_to_multiple_of_min_blk_size_dimensions(pcs->scs, pcs->enhanced_pic);
             }
 #if CONFIG_ENABLE_FILM_GRAIN
-            /* With automatic film grain, keep the original pixels for the grain
-             * analysis in Picture Decision: mc-denoise replaces the film grain
-             * denoise pass, so the estimate must not run on denoised pixels.
-             * Snapshot before the arrival hook (which may denoise immediately
-             * in low-delay / all-intra mode). Overlays carry no input pixels
-             * here and a fixed fgs_table bypasses the analysis entirely. */
+            // auto FGS: snapshot before arrival hook (may denoise now); overlays/fgs_table skip
             if (pcs->scs->static_config.film_grain_denoise_strength == -1 && !pcs->scs->static_config.fgs_table &&
                 !pcs->is_overlay) {
                 const EbErrorType snap_err = mcd_fgs_snapshot(pcs);

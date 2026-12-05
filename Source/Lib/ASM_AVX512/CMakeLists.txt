@@ -77,7 +77,7 @@ elseif(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     set_source_files_properties(variance_window_avx512icl.c PROPERTIES COMPILE_OPTIONS "/clang:-mavx512vnni")
 endif()
 
-# mc-denoise float kernels must keep the scalar operation order (no FMA).
+# no FMA: keep scalar operation order
 if(ENABLE_GPL_MVUTENSILS)
     list(APPEND all_files
         mc_denoise_simd.c

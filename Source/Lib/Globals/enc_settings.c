@@ -1343,7 +1343,7 @@ EbErrorType svt_av1_set_default_params(EbSvtAv1EncConfiguration* config_ptr) {
     config_ptr->photon_noise_iso            = 0;
     config_ptr->enable_photon_noise_chroma  = 0;
 
-    // Motion-compensated temporal denoising (matches vs-jetpack mc_degrain + Prefilter.DFTTEST defaults)
+    // defaults match vs-jetpack mc_degrain + Prefilter.DFTTEST
     config_ptr->mc_denoise            = 0;
     config_ptr->mc_denoise_tr         = 1;
     config_ptr->mc_denoise_thsad      = 400;

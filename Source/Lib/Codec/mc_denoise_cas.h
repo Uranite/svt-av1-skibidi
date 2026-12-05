@@ -32,11 +32,9 @@
 extern "C" {
 #endif
 
-/* Apply VapourSynth-CAS to a single plane (8-bit or 10/12-bit).
- * src and dst must have identical dimensions and must not alias. */
+// one plane; no aliasing
 int svt_mcd_cas_plane(const McdPlane* src, McdPlane* dst, float sharpness, uint32_t bitdepth);
 
-/* Scalar C inner-row kernels (RTCD defaults). */
 void svt_mcd_simd_cas_row_u8_c(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst,
                                uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
 void svt_mcd_simd_cas_row_u16_c(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,

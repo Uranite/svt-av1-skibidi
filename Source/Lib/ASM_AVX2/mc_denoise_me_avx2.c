@@ -17,11 +17,7 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
-/*
- * mc_denoise_me_avx2.c — AVX2 SAD and SATD (4x4 Hadamard) kernels for
- * MVUtensils Analyse and Recalculate. Bit-identical to scalar C in
- * mc_denoise_me.c (including MVUtensils/x264 >>1 SATD normalization).
- */
+// bit-identical to scalar C in mc_denoise_me.c, incl MVUtensils/x264 >>1 SATD normalization
 
 #include <immintrin.h>
 #include <stddef.h>
@@ -30,9 +26,6 @@
 
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
-
-/* ---------------------------------------------------------------------- */
-/* SAD kernels                                                            */
 
 static inline uint64_t sad_hsum256_epi64(__m256i v) {
     __m128i s = _mm_add_epi64(_mm256_castsi256_si128(v), _mm256_extracti128_si256(v, 1));
@@ -99,8 +92,7 @@ uint64_t mcd_avx2_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32
 
 uint64_t mcd_avx2_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
                              uint64_t bound) {
-    /* Exact full-range u16 SAD via unsigned abs-diff + 0x8000 XOR bias + madd(1)
-     * (from MVUtensils SADWrapperU16_AVX2). Supports up to 128x128 full 16-bit. */
+    // full-range u16 SAD: unsigned abs-diff + 0x8000 XOR bias + madd(1), cap 128x128 (MVUtensils SADWrapperU16_AVX2)
     if ((uint64_t)w * h > 32768ull) {
         return svt_mcd_simd_sad_u16u16_c(a, sa, b, sb, w, h, bound);
     }
@@ -193,9 +185,6 @@ uint64_t mcd_avx2_sad_u16u8(const uint16_t* a, int32_t sa, const uint8_t* b, int
     return mcd_avx2_sad_u8u16(b, sb, a, sa, w, h, bound);
 }
 
-/* ---------------------------------------------------------------------- */
-/* SATD kernels (exact MVUtensils / x264 4x4 Hadamard >> 1)               */
-
 static inline __m128i satd_4x4_u8_sse2(const uint8_t* s, int32_t sp, const uint8_t* r, int32_t rp) {
     const __m128i z  = _mm_setzero_si128();
     uint32_t      s0, s1, s2, s3, r0, r1, r2, r3;
@@ -257,7 +246,7 @@ static inline __m128i satd_8x4_u8_sse2(const uint8_t* s, int32_t sp, const uint8
     return _mm_madd_epi16(_mm_add_epi16(m0, m1), _mm_set1_epi16(1));
 }
 
-/* 16x4 AVX2 SATD via pmaddubsw/hmul + amax (ported from MVUtensils SADFunctions_AVX2.cpp) */
+// 16x4 SATD: pmaddubsw/hmul + amax; ported from MVUtensils SADFunctions_AVX2.cpp
 static inline __m256i satd_16x4_u8_avx2(const uint8_t* s, int32_t sp, const uint8_t* r, int32_t rp) {
     const __m256i hmul = _mm256_setr_epi8(
         1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1);

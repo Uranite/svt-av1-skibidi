@@ -163,7 +163,6 @@ TEST(McDenoiseMeTest, SadAndSatdAvx2MatchesScalarExact) {
         const int32_t  cs  = (int32_t)w + 17;
         const int32_t  rs  = (int32_t)w + 23;
 
-        /* SAD u8 & u16 (full 16-bit range!) */
         svt_aom_setup_common_rtcd_internal(0);
         const uint64_t sad8_c  = svt_mcd_simd_sad_u8u8(a8.data(), cs, b8.data(), rs, w, h, 0);
         const uint64_t sad16_c = svt_mcd_simd_sad_u16u16(a16.data(), cs, b16.data(), rs, w, h, 0);
@@ -174,7 +173,6 @@ TEST(McDenoiseMeTest, SadAndSatdAvx2MatchesScalarExact) {
         EXPECT_EQ(sad8_a, sad8_c) << "sad_u8u8 " << w << "x" << h;
         EXPECT_EQ(sad16_a, sad16_c) << "sad_u16u16 " << w << "x" << h;
 
-        /* Early-abort bound test: below and above */
         if (sad8_c > 10) {
             EXPECT_GE(svt_mcd_simd_sad_u8u8(a8.data(), cs, b8.data(), rs, w, h, sad8_c / 2), sad8_c / 2);
             EXPECT_EQ(svt_mcd_simd_sad_u8u8(a8.data(), cs, b8.data(), rs, w, h, sad8_c + 1), sad8_c);
@@ -184,7 +182,6 @@ TEST(McDenoiseMeTest, SadAndSatdAvx2MatchesScalarExact) {
             EXPECT_EQ(svt_mcd_simd_sad_u16u16(a16.data(), cs, b16.data(), rs, w, h, sad16_c + 1), sad16_c);
         }
 
-        /* SATD u8 & u16 (multiples of 4x4) */
         if ((w % 4u) == 0 && (h % 4u) == 0) {
             std::vector<uint16_t> a12(a16.size()), b12(b16.size());
             for (size_t i = 0; i < a12.size(); ++i) {
@@ -208,7 +205,6 @@ TEST(McDenoiseMeTest, SyntheticTranslationAllSearchModesAndPel) {
     RtcdGuard guard;
     const uint32_t W = 128, H = 96;
 
-    /* Test all 6 SearchType modes (0..5) on 8-bit pel=2 */
     for (int st = 0; st <= 5; ++st) {
         const double sx = (st == MCD_SEARCH_VERTICAL) ? 0.0 : 3.5;
         const double sy = (st == MCD_SEARCH_HORIZONTAL) ? 0.0 : -2.5;
@@ -240,7 +236,7 @@ TEST(McDenoiseMeTest, SyntheticTranslationAllSearchModesAndPel) {
         ASSERT_NE(res, nullptr);
         EXPECT_FALSE(res->scene_change);
 
-        /* Check interior block median MV matches (sx*2, sy*2) within 1 half-pel */
+        // interior block median MV == (sx*2,sy*2) within 1 half-pel
         const int32_t exp_x = static_cast<int32_t>(std::lround(sx * 2.0));
         const int32_t exp_y = static_cast<int32_t>(std::lround(sy * 2.0));
         uint32_t      ok    = 0, tot = 0;
@@ -257,7 +253,6 @@ TEST(McDenoiseMeTest, SyntheticTranslationAllSearchModesAndPel) {
         svt_mcd_me_result_free(&res);
     }
 
-    /* Test quarter-pel (pel=4) on 10-bit with non-multiple size + multi-pass recalc */
     {
         const uint32_t W2 = 100, H2 = 76;
         const double   sx = 2.25, sy = -1.75;
@@ -367,14 +362,12 @@ TEST(McDenoiseMeTest, AnalyseAndRecalcAvx2MatchesScalarBitExact) {
         rc.meander          = true;
         rc.satd             = true;
 
-        /* Scalar */
         svt_aom_setup_common_rtcd_internal(0);
         McdMeResult* res_c = nullptr;
         ASSERT_EQ(svt_mcd_me_analyze_cfg(&cur.fr, &ref.fr, 1, &pipe.analyse, &pipe.degrain, nullptr, &res_c),
                   MCD_SUCCESS);
         ASSERT_EQ(svt_mcd_me_recalculate_cfg(&cur.fr, &ref.fr, &rc, &pipe.degrain, nullptr, res_c), MCD_SUCCESS);
 
-        /* AVX2 */
         svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
         McdMeResult* res_a = nullptr;
         ASSERT_EQ(svt_mcd_me_analyze_cfg(&cur.fr, &ref.fr, 1, &pipe.analyse, &pipe.degrain, nullptr, &res_a),

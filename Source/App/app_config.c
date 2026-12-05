@@ -1204,7 +1204,6 @@ ConfigDescription config_entry_specific[] = {
      "grain size]"},
 
 #endif
-    // Motion-compensated temporal denoising
     {MC_DENOISE_TOKEN,
      "Motion-compensated temporal denoising of the input picture (runs before encoding), default is 0 [0: off, "
      "1: on]"},
@@ -1518,7 +1517,6 @@ ConfigEntry config_entry[] = {
     {NOISE_SIZE_TOKEN, "NoiseSize", set_cfg_generic_token},
 #endif
 
-    // Motion-compensated temporal denoising
     {MC_DENOISE_TOKEN, "McDenoise", set_cfg_generic_token},
     {MC_DENOISE_TR_TOKEN, "McDenoiseTr", set_cfg_generic_token},
     {MC_DENOISE_THSAD_TOKEN, "McDenoiseThsad", set_cfg_generic_token},

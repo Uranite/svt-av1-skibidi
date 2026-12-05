@@ -36,8 +36,7 @@ if(MSVC)
     check_both_flags_add(/arch:AVX2)
 endif()
 
-# The DFT prefilter uses separate float multiply/add operations to match the
-# scalar implementation bit-for-bit. Keep the compiler from contracting them.
+# no FMA: keep scalar mul/add order for bit-exact dfttest
 if(ENABLE_GPL_MVUTENSILS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
         set_source_files_properties(mc_denoise_simd.c mc_denoise_cas_avx2.c mc_denoise_tbilateral_avx2.c mc_denoise_dfttest_avx2.c PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")

@@ -17,10 +17,7 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
-/*
- * mc_denoise_tbilateral_avx512.c — AVX-512 kernels for TBilateral (direct
- * 8-wide double-precision mirror of mc_denoise_tbilateral_avx2.c).
- */
+// double-precision 8-wide gather/accumulate for bit-exact parity with scalar reference
 #include <immintrin.h>
 #include <stdbool.h>
 #include <stddef.h>

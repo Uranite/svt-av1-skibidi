@@ -1130,9 +1130,7 @@ static void picture_parent_control_set_dctor(EbPtr ptr) {
         EB_DELETE(obj->chroma_downsampled_pic);
     }
 
-    /* Normally consumed and released by the PD kernel; defensive cleanup for
-     * teardown before Picture Decision ran (e.g. aborted encode). */
-    EB_DELETE(obj->mcd_fgs_pic);
+    EB_DELETE(obj->mcd_fgs_pic); // defensive: normally consumed by PD kernel
 
     if (obj->mean) {
         EB_FREE_ARRAY(obj->mean);

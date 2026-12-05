@@ -22,11 +22,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-/*
- * mc_denoise_cas_avx2.c — AVX2 kernels for VapourSynth-CAS.
- * Compiled with -mavx2 and -ffp-contract=off so float operations match the
- * scalar reference bit-for-bit.
- */
+// -mavx2, -ffp-contract=off: float ops bit-match scalar C reference
 #include <immintrin.h>
 #include <math.h>
 #include <stdint.h>
@@ -50,7 +46,7 @@ static inline __m256 cas_sharpen_avx2(__m256i a, __m256i b, __m256i c, __m256i d
     __m256i dist = _mm256_min_epi32(mn, _mm256_sub_epi32(vlimit, mx));
     __m256  fmx  = _mm256_cvtepi32_ps(mx);
     __m256  amp  = _mm256_div_ps(_mm256_cvtepi32_ps(dist), fmx);
-    /* Second operand is constant 0.0 / 1.0, so NaN (from mx == 0) resolves to 0.0 */
+    // const 2nd operand -> NaN (mx==0) resolves to 0.0
     amp = _mm256_max_ps(amp, vzero);
     amp = _mm256_min_ps(amp, vone);
     amp = _mm256_sqrt_ps(amp);

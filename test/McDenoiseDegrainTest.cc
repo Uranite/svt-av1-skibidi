@@ -229,7 +229,6 @@ TEST(McDenoiseDegrainTest, Avx2MatchesScalarBitExactAcrossTrOverlapLimitAndDepth
             EXPECT_EQ(dst_a[p], dst_c[p]) << "bd=" << tc.bd << " tr=" << (int)tc.tr << " p=" << p;
         }
 
-        /* Verify untouched planes copied verbatim and limit respected */
         const uint32_t pmax = (1u << tc.bd) - 1u;
         const int32_t  lim  = (tc.limit > 0.0f) ? (int32_t)(tc.limit * (double)pmax / 255.0 + 0.5) : 0;
         for (uint32_t p = 0; p < 3; ++p) {
@@ -297,7 +296,6 @@ TEST(McDenoiseDegrainTest, ReducesTemporalNoiseAndSupportsInPlaceAliasing) {
         results[r] = res_own[r];
     }
 
-    /* Out-of-place */
     std::vector<uint8_t> out_oop[3];
     McdPlane             pl_oop[3];
     for (uint32_t p = 0; p < 3; ++p) {
@@ -308,7 +306,6 @@ TEST(McDenoiseDegrainTest, ReducesTemporalNoiseAndSupportsInPlaceAliasing) {
     ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs.data(), results.data(), deltas, n_refs, &pipe.degrain, pl_oop),
               MCD_SUCCESS);
 
-    /* Compute MSE before vs after on luma */
     double mse_before = 0.0, mse_after = 0.0;
     for (uint32_t y = 0; y < H; ++y) {
         const uint8_t* cl = static_cast<const uint8_t*>(clean.fr.planes[0].data) + (size_t)y * clean.fr.planes[0].stride;
@@ -323,7 +320,7 @@ TEST(McDenoiseDegrainTest, ReducesTemporalNoiseAndSupportsInPlaceAliasing) {
     }
     EXPECT_LT(mse_after, mse_before * 0.55) << "mse_before=" << mse_before << " mse_after=" << mse_after;
 
-    /* In-place aliasing (dst == center.fr.planes) with limit > 0 must match out-of-place bit-exact */
+    // in-place aliasing (dst==planes) w/ limit>0 must match out-of-place bit-exact
     ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs.data(), results.data(), deltas, n_refs, &pipe.degrain,
                                         center.fr.planes),
               MCD_SUCCESS);

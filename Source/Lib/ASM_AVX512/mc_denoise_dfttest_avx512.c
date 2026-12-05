@@ -15,11 +15,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-/*
- * mc_denoise_dfttest_avx512.c — Bit-exact AVX-512 16-block parallel
- * vs-dfttest2 kernel (direct 16-wide mirror of mc_denoise_dfttest_avx2.c).
- * Compiled with -mavx512f,bw,dq,vl -ffp-contract=off.
- */
+// bit-exact vs-dfttest2 16-block kernel; -mavx512f,bw,dq,vl -ffp-contract=off
 #include <immintrin.h>
 #include <math.h>
 #include <stddef.h>

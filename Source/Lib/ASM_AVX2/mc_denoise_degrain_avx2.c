@@ -4,11 +4,8 @@
  * Copyright (c) 2026, Uranite
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
- *
- * AVX2 kernels for MVUtensils Degrain, OverlapWindows accumulation, and
- * ToPixels + LimitChanges finalization. Every kernel is bit-identical to the
- * scalar C reference in mc_denoise_degrain.c.
  */
+// every kernel bit-identical to scalar C reference in mc_denoise_degrain.c
 
 #include <immintrin.h>
 #include <stdint.h>

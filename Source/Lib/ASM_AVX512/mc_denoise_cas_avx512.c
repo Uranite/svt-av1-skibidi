@@ -22,10 +22,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-/*
- * mc_denoise_cas_avx512.c — AVX-512 kernels for VapourSynth-CAS.
- * Direct 16-wide mirror of mc_denoise_cas_avx2.c; compiled with -ffp-contract=off.
- */
+// -mavx512f,bw,dq,vl, -ffp-contract=off: float ops bit-match scalar C reference
 #include <immintrin.h>
 #include <stdint.h>
 

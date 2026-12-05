@@ -105,7 +105,7 @@ TEST(McDenoiseTbilateralTest, AllResTypesPreserveConstantPlaneAndSuppressImpulse
         ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pd), MCD_SUCCESS);
         EXPECT_EQ(flat, out) << "restype=" << rt;
 
-        /* Single mild noise impulse of +10 at (8,8) should be attenuated toward 120 */
+        /* +10 impulse at (8,8) attenuated toward 120 */
         flat[8 * w + 8] = 130;
         ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pd), MCD_SUCCESS);
         EXPECT_LT(out[8 * w + 8], 130) << "restype=" << rt;

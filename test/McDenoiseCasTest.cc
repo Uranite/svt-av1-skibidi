@@ -89,8 +89,7 @@ TEST(McDenoiseCasTest, IncreasesLocalContrastOnEdge) {
     McdPlane pd{w, h, w, false, dst.data()};
     svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
     ASSERT_EQ(svt_mcd_cas_plane(&ps, &pd, 1.0f, 8), MCD_SUCCESS);
-    // The bright-side step at x=8 has dark left (64) and bright right (180),
-    // while x=7 (64) is adjacent to 110 -> CAS pushes x=7 slightly down or holds >=0.
+    // x=8 step: dark 64 | bright 180; x=7 (64) adj 110 -> cas pushes down/held
     EXPECT_LE(dst[8 * w + 7], src[8 * w + 7]);
     EXPECT_GE(dst[8 * w + 9], src[8 * w + 9]);
 }

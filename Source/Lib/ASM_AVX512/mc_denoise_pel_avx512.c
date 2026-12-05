@@ -17,11 +17,7 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
-/*
- * mc_denoise_pel_avx512.c — AVX-512 kernels for MVUtensils Super pyramid
- * reduction (rfilter=0/1/2), sub-pel refinement (sharp=0/1/2), and quarter-pel
- * (pel=4). Mirrors mc_denoise_pel_avx2.c lane-for-lane at 512-bit width.
- */
+// bit-identical to scalar reference in mc_denoise_pel.c
 
 #include <immintrin.h>
 #include <string.h>
@@ -41,9 +37,7 @@ static inline __m256i pack_epi16_to_epu8_avx512(__m512i v) {
     return _mm256_permute4x64_epi64(_mm256_packus_epi16(lo, hi), _MM_SHUFFLE(3, 1, 2, 0));
 }
 
-/* ---------------------------------------------------------------------- */
-/* Pyramid reduction rows (rfilter = 0 Simple, 1 Bilinear, 2 Cubic)       */
-
+// rfilter 0=simple 1=bilinear 2=cubic
 void mcd_avx512_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
                               uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp) {
     const uint32_t y0 = pel512_minu(2u * y, src_h - 1u);
@@ -357,8 +351,7 @@ void mcd_avx512_reduce_row_u16(const uint16_t* src, uint32_t sstride, uint32_t s
     }
 }
 
-/* ---------------------------------------------------------------------- */
-/* Sub-pel refinement (sharp=0 Bilinear, 1 Bicubic, 2 Wiener)             */
+// sharp 0=bilinear 1=bicubic 2=wiener
 
 void mcd_avx512_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
                               uint32_t dstride, uint32_t maxval, int32_t mode) {
@@ -802,9 +795,6 @@ void mcd_avx512_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t t
     }
 }
 
-/* ---------------------------------------------------------------------- */
-/* Quarter-pel generation (pel=4)                                         */
-
 void mcd_avx512_pel_quarters_u8(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th) {
     const uint32_t last = tw - 1u;
     for (uint32_t y = 0; y < th; ++y) {
@@ -995,7 +985,6 @@ void mcd_avx512_pel_quarters_u16(uint16_t* const p[16], uint32_t stride, uint32_
     }
 }
 
-/* Legacy Wiener half-pel wrappers */
 void mcd_avx512_halfpel_h_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
                              uint32_t dstride, uint32_t maxval) {
     mcd_avx512_pel_refine_u8(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_H);

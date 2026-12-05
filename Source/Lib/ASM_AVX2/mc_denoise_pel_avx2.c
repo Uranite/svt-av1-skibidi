@@ -17,11 +17,7 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
-/*
- * mc_denoise_pel_avx2.c — AVX2 kernels for MVUtensils Super pyramid reduction
- * (rfilter=0/1/2), sub-pel refinement (sharp=0/1/2), and quarter-pel (pel=4).
- * Bit-identical to the scalar reference in mc_denoise_pel.c.
- */
+// bit-identical to scalar reference in mc_denoise_pel.c
 
 #include <immintrin.h>
 #include <string.h>
@@ -43,9 +39,7 @@ static inline __m128i pack_epi32_to_epu16_avx2(__m256i v) {
     return _mm256_castsi256_si128(pk);
 }
 
-/* ---------------------------------------------------------------------- */
-/* Pyramid reduction rows (rfilter = 0 Simple, 1 Bilinear, 2 Cubic)       */
-
+// rfilter 0=simple 1=bilinear 2=cubic
 void mcd_avx2_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
                             uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp) {
     const uint32_t y0 = pel_minu(2u * y, src_h - 1u);
@@ -109,8 +103,8 @@ void mcd_avx2_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w
         }
         dst[0] = (uint8_t)(((uint32_t)tmp[0] + tmp[1] + 1u) >> 1);
         uint32_t      x   = 1u;
-        const __m256i wlo = _mm256_set1_epi16(0x0301); /* 1*even + 3*odd */
-        const __m256i whi = _mm256_set1_epi16(0x0103); /* 3*even + 1*odd */
+        const __m256i wlo = _mm256_set1_epi16(0x0301); // 1*even + 3*odd
+        const __m256i whi = _mm256_set1_epi16(0x0103); // 3*even + 1*odd
         const __m256i c4  = _mm256_set1_epi16(4);
         for (; x + 16u < w2; x += 16u) {
             const __m256i v0 = _mm256_maddubs_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(tmp + 2u * x - 1u)), wlo);
@@ -130,7 +124,7 @@ void mcd_avx2_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w
         return;
     }
 
-    /* rfilter >= 2: Cubic (1, 5, 10, 10, 5, 1) / 32 */
+    // rfilter>=2: cubic (1,5,10,10,5,1)/32
     if (y == 0 || y + 1u >= h2) {
         uint32_t x = 0;
         for (; x + 32u <= src_w; x += 32u) {
@@ -174,9 +168,9 @@ void mcd_avx2_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w
     }
     dst[0] = (uint8_t)(((uint32_t)tmp[0] + tmp[1] + 1u) >> 1);
     uint32_t      x   = 1u;
-    const __m256i w0  = _mm256_set1_epi16(0x0501); /* 1*t[-2] + 5*t[-1] */
-    const __m256i w1  = _mm256_set1_epi16(0x0A0A); /* 10*t[0] + 10*t[1] */
-    const __m256i w2v = _mm256_set1_epi16(0x0105); /* 5*t[2]  + 1*t[3]  */
+    const __m256i w0  = _mm256_set1_epi16(0x0501); // 1*t[-2] + 5*t[-1]
+    const __m256i w1  = _mm256_set1_epi16(0x0A0A); // 10*t[0] + 10*t[1]
+    const __m256i w2v = _mm256_set1_epi16(0x0105); // 5*t[2]  + 1*t[3]
     const __m256i c16 = _mm256_set1_epi16(16);
     for (; x + 16u < w2; x += 16u) {
         const __m256i v0 = _mm256_maddubs_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(tmp + 2u * x - 2u)), w0);
@@ -287,7 +281,6 @@ void mcd_avx2_reduce_row_u16(const uint16_t* src, uint32_t sstride, uint32_t src
         return;
     }
 
-    /* rfilter >= 2: Cubic */
     if (y == 0 || y + 1u >= h2) {
         uint32_t x = 0;
         for (; x + 16u <= src_w; x += 16u) {
@@ -361,8 +354,7 @@ void mcd_avx2_reduce_row_u16(const uint16_t* src, uint32_t sstride, uint32_t src
     }
 }
 
-/* ---------------------------------------------------------------------- */
-/* Sub-pel refinement (sharp=0 Bilinear, 1 Bicubic, 2 Wiener)             */
+// sharp 0=bilinear 1=bicubic 2=wiener
 
 void mcd_avx2_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
                             uint32_t dstride, uint32_t maxval, int32_t mode) {
@@ -806,9 +798,6 @@ void mcd_avx2_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t tw,
     }
 }
 
-/* ---------------------------------------------------------------------- */
-/* Quarter-pel generation (pel=4)                                         */
-
 void mcd_avx2_pel_quarters_u8(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th) {
     const uint32_t last = tw - 1u;
     for (uint32_t y = 0; y < th; ++y) {
@@ -999,7 +988,6 @@ void mcd_avx2_pel_quarters_u16(uint16_t* const p[16], uint32_t stride, uint32_t 
     }
 }
 
-/* Legacy Wiener half-pel wrappers */
 void mcd_avx2_halfpel_h_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
                            uint32_t dstride, uint32_t maxval) {
     mcd_avx2_pel_refine_u8(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_H);

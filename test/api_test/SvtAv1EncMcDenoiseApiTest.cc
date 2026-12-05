@@ -9,9 +9,6 @@
  * Media Patent License 1.0 was not distributed with this source code in the
  * PATENTS file, you can obtain it at
  * https://www.aomedia.org/license/patent-license.
- *
- * Regression coverage for deterministic motion-compensated denoising across
- * the ordered and no-hold Picture Analysis paths.
  */
 
 #include <cstdint>
@@ -149,9 +146,7 @@ bool encode_mc_denoise(const McDenoiseParam& prm,
             break;
         }
         if (prm.pred_structure != LOW_DELAY) {
-            // get_packet blocks unconditionally in low-delay mode, even when
-            // pic_send_done is false. For other structures this safely drains
-            // available output without waiting.
+            // low-delay get_packet blocks even when pic_send_done false; others drain safely
             drain_available();
         }
     }
@@ -163,8 +158,7 @@ bool encode_mc_denoise(const McDenoiseParam& prm,
     if (svt_av1_enc_send_picture(enc, &eos_hdr) != EB_ErrorNone) {
         input_ok = false;
     }
-    // By now EOS has been submitted; blocking packet reads are safe for all
-    // prediction structures and drain the final packets before teardown.
+    // after EOS, blocking reads safe for all prediction structures
     while (!eos && output_ok && input_ok) {
         EbBufferHeaderType* pkt = nullptr;
         if (svt_av1_enc_get_packet(enc, &pkt, true) != EB_ErrorNone || !pkt) {

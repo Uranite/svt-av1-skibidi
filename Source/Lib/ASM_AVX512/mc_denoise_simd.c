@@ -4,31 +4,10 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-/*
- * mc_denoise_simd.c - AVX-512 kernels for the motion-compensated denoiser.
- *
- * This translation unit is compiled with -mavx512f,bw,dq,vl / /arch:AVX512 by the build system (see
- * Source/Lib/ASM_AVX512/CMakeLists.txt), so the instructions are available
- * unconditionally here. The scalar implementations in mc_denoise_*.c stay the
- * default compile path and the correctness oracle; dispatching happens in
- * common_dsp_rtcd.c.
- *
- * Exactness contract:
- *   - Integer kernels (SAD, SATD, half-pel filters, degrain helpers) are
- *     BIT-IDENTICAL to the scalar versions: lane-wise integer operations
- *     only, accumulation order changes are associative-safe.
- *   - Float kernel (dfttest) is BIT-IDENTICAL to the scalar version: pure
- *     lane-wise IEEE-754 operations (mul/add/sub/div/compare/sqrt-free),
- *     NO fused multiply-adds and NO reassociation, so every element takes
- *     exactly the scalar operation sequence. (The library is compiled for
- *     generic x86-64 without FMA, so the scalar reference has no contractions
- *     to match — verified by disassembly.)
- *
- * Testing hook: environment variable MCD_NO_SIMD (any value) forces every
- * dispatch to the scalar path (see svt_mcd_simd_disabled).
- */
+// compiled -mavx512f,bw,dq,vl / /arch:AVX512 (Source/Lib/ASM_AVX512/CMakeLists.txt); scalar mc_denoise_*.c is the oracle, dispatch in common_dsp_rtcd.c
+// integer kernels bit-identical to scalar (lane-wise int, order-independent); dfttest float lane-wise IEEE, no FMA/reassociation
+// MCD_NO_SIMD forces every dispatch to scalar
 
-/* AVX-512 kernels: compiled with -mavx512f/... / /arch:AVX512 by the build system. */
 #include <immintrin.h>
 // for the CRT secure-API macros on Windows
 #if defined(_WIN32) && !defined(_CRT_SECURE_NO_WARNINGS)
@@ -56,8 +35,7 @@ static inline __m512i mcd_merge_out512(__m512 sv, __m512 fv, __m512 m, __m512 vh
     return _mm512_min_epi32(iv, vpmaxi);
 }
 
-/* Luma-mask row: dst[x] = mask of luma pixel (x, ly), for x in [0, yl->w).
- * Same per-element op sequence as the scalar mcd_merge_mask. */
+// same per-element op sequence as scalar mcd_merge_mask
 static void mcd_merge_mask_row512(const McdPlane* yl, uint32_t ly, float* dst, float kK) {
     const __m512 vK  = _mm512_set1_ps(kK);
     const __m512 v16 = _mm512_set1_ps(16.0f);
@@ -81,11 +59,7 @@ static void mcd_merge_mask_row512(const McdPlane* yl, uint32_t ly, float* dst, f
     }
 }
 
-/* One plane, 16 lanes per chunk. For the luma plane (is_luma) the mask is
- * the pixel's own luma mask; chroma (4:2:0 only) gathers precomputed luma
- * mask rows kept in `mrows` (2 * yl->w floats; rows min(2y(+1), h-1),
- * values = the same luma mask formula), keeping the scalar box tap order
- * ((m00 + m01) + m10) + m11. */
+// chroma 4:2:0 only; mrows = 2*yl->w floats, rows min(2y(+1),h-1); box tap order ((m00+m01)+m10)+m11
 void mcd_merge_plane512(const McdPlane* s, const McdPlane* f, McdPlane* o, const McdPlane* yl, int is_luma,
                         float* mrows, float inv_pmax, uint32_t pmax) {
     const float    kK     = 255.0f * inv_pmax;
@@ -104,8 +78,7 @@ void mcd_merge_plane512(const McdPlane* s, const McdPlane* f, McdPlane* o, const
         uint8_t*       orow  = (uint8_t*)o->data + (size_t)y * o->stride * (s->highbd ? 2 : 1);
         const float *  mrow0 = NULL, *mrow1 = NULL;
         if (!is_luma) {
-            /* each chroma row reads its own pair of luma rows (clamped at
-             * the bottom edge), matching the scalar box mask */
+            // chroma row reads its own luma row pair (bottom-clamped), matching scalar box mask
             const uint32_t r0 = (2 * y < lhm1) ? 2 * y : lhm1;
             const uint32_t r1 = (2 * y + 1 < lhm1) ? 2 * y + 1 : lhm1;
             mcd_merge_mask_row512(yl, r0, mrows, kK);
@@ -128,8 +101,7 @@ void mcd_merge_plane512(const McdPlane* s, const McdPlane* f, McdPlane* o, const
                 }
                 m = mcd_merge_mask512(yv, vK, v16, v59, v1, v0);
             } else {
-                /* box mask over the 2x2 luma footprint, tap order
-                 * ((m00 + m01) + m10) + m11, per-lane clamped indices */
+                // box mask over 2x2 luma footprint, tap order ((m00+m01)+m10)+m11, per-lane clamped indices
                 const __m512i twox = _mm512_add_epi32(
                     _mm512_set1_epi32((int)(2 * x)),
                     _mm512_setr_epi32(0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30));
@@ -165,7 +137,7 @@ void mcd_merge_plane512(const McdPlane* s, const McdPlane* f, McdPlane* o, const
             }
         }
         for (; x < s->w; x++) {
-            /* chroma reaching here is always 4:2:0 (dispatcher gate) */
+            // chroma here always 4:2:0 (dispatcher gate)
             const float m = is_luma ? mcd_merge_mask(yl, x, y, kK) : mcd_merge_box(yl, x, y, 1u, 1u, kK);
             mcd_merge_pix(s, f, o, x, y, m, pmax);
         }
@@ -176,8 +148,6 @@ void mcd_merge_plane512(const McdPlane* s, const McdPlane* f, McdPlane* o, const
 
 
 #if EN_AVX512_SUPPORT
-/* Mask-merge RTCD kernel: validates the call and drives the per-plane
- * vector merge. Returns MCD_ERR_PARAM without writing when unsupported. */
 int mcd_avx512_mask_merge(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
                           uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth) {
     if (n_planes != 1 && n_planes != 3) {

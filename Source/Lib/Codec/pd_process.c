@@ -5504,12 +5504,7 @@ EbErrorType svt_aom_picture_decision_kernel_iter(void* context) {
 #if CONFIG_ENABLE_FILM_GRAIN
         if (scs->static_config.film_grain_denoise_strength == -1 && !scs->static_config.fgs_table &&
             !pcs->has_film_grain_event) {
-            /* mc-denoise + automatic film grain: estimate from the pre-denoise
-             * snapshot (original pixels) while the coded picture stays denoised.
-             * The motion-compensated denoiser replaces the film grain denoise
-             * pass, so neither the Wiener pass nor the picture-analysis refresh
-             * runs in that case. */
-            const bool           mcd_fgs = pcs->mcd_fgs_pic != NULL;
+            const bool           mcd_fgs = pcs->mcd_fgs_pic != NULL; // auto FGS: estimate grain from pre-denoise snapshot
             EbPictureBufferDesc* source  = mcd_fgs ? pcs->mcd_fgs_pic : pcs->enhanced_pic;
             if (!ctx->film_grain_analysis) {
                 ctx->film_grain_analysis = svt_aom_fga_create(source->width, source->height, source->bit_depth);
@@ -5536,11 +5531,7 @@ EbErrorType svt_aom_picture_decision_kernel_iter(void* context) {
             }
             svt_aom_fga_apply_multiplier(&pcs->frm_hdr.film_grain_params, scs->static_config.fgs_multiplier);
         }
-        /* The snapshot is consumed (the analysis keeps its own copy of the
-         * previous frame, and the next frame's snapshot is released only when
-         * that frame becomes the queue head). Release it unconditionally so
-         * event/table frames do not leak theirs. */
-        if (pcs->mcd_fgs_pic) {
+        if (pcs->mcd_fgs_pic) { // consumed; release so event/table frames don't leak
             EB_DELETE(pcs->mcd_fgs_pic);
             pcs->mcd_fgs_pic = NULL;
         }

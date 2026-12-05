@@ -4,94 +4,13 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-/*
- * mc_denoise.c — encoder glue for the motion-compensated temporal denoiser.
- *
- * Bridges the mc_denoise.* algorithm modules (see mc_denoise.h) into the SVT
- * Picture Analysis stage. One SvtMcdState per encoder instance lives on the
- * shared EncodeContext (created in svt_av1_enc_init when --mc-denoise is on,
- * released by encode_context_dctor).
- *
- * Per-picture flow (called from the PA kernel before its regular body):
- *   1. Copy the arrived picture's visible planes into a ring slot (keyed by
- *      picture_number). The pcs goes on a small holding queue; its input
- *      buffers stay alive because the pcs wrapper is not released early.
- *   2. While the queue head has tr later frames settled (or at end of
- *      stream), pop the head and denoise it.
- *   3. The released pcs values are returned to the PA kernel, which runs its
- *      normal body (padding, statistics, ...) on them.
- *
- * Concurrency: the state mutex guards ONLY the cheap bookkeeping (ring
- * ownership, holding queue, watermark, end-of-stream flush, in-flight
- * count, build-job queue). The heavy work (prefilter, motion analysis,
- * degrain, write-back) runs OUTSIDE the mutex, so Picture Analysis threads
- * denoise different frames in parallel; popping a picture from the holding
- * queue grants the popping thread exclusive ownership of that picture's
- * denoise + write-back.
- *
- * Eager cache builds: a frame's neighbour caches (prefiltered search planes
- * + pyramid, degrain pelset, ME pelset) are pure functions of its copied
- * pixels, so each arrival posts its buffer to a small pool of helper
- * threads that builds all three caches while the current head's ME/degrain
- * runs, instead of every build serializing in front of whichever later
- * denoise needs the frame as a neighbour. The helpers call the SAME
- * idempotent, build_mutex-serialized builders the lazy path uses, so a
- * cache is built exactly once whichever thread gets there first, a denoise
- * that reaches a still-building cache simply waits on that buffer's
- * build_mutex (strictly cheaper than building it itself), and outputs are
- * bit-identical by construction. Releases keep keying on the pixel-copy
- * watermark; the helpers only change WHEN a build happens, never WHAT.
- *
- * DETERMINISM: the denoise result of a frame must depend only on the input,
- * never on thread timing. Two rules provide this:
- *   - Arrivals are ORDERED: a picture waits (with the mutex released) until
- *     the release watermark has reached its predecessor, so slots are filled
- *     and settled in picture order exactly as a serial arrival loop would.
- *     This also applies in no-hold modes: each picture is denoised
- *     immediately, so its available past neighbours must not depend on which
- *     PA worker wins the arrival race.
- *     The wait is empty in the common case and only absorbs genuine
- *     reordering between PA threads; the copies it orders cost well under a
- *     millisecond at 1080p, against tens of milliseconds of denoise.
- *   - Heads are released strictly by the watermark (head + tr <= watermark),
- *     which guarantees every temporal neighbour is settled — and, because
- *     arrival is ordered, still resident in its slot — when the head pops.
- *     The queue therefore never exceeds tr + 1 entries in normal operation.
- *
- * Buffer lifetime: every ring slot owns a reference-counted McdBufs object
- * (pixel copies + caches). A denoising pass takes references (under the
- * mutex) on its center buffer and every neighbour buffer before releasing
- * the mutex, so a later arrival that would recycle one of their slots
- * installs a FRESH buffer object instead; the displaced object dies with its
- * last reference. Recycling pixel data under a live reader is never done.
- * Teardown safety: the state keeps a count of in-flight denoises;
- * svt_mcd_state_destroy waits on a semaphore until every in-flight pass has
- * finished. (The encoder teardown joins the PA threads before
- * encode_context_dctor runs, so the wait is purely defensive.)
- *
- * Buffer management rules (learned from the module self-tests):
- *   - Prefiltered search planes live in padded buffers (>= 64 samples on
- *     every side, edge-replicated margins, data pointer at the visible
- *     origin); ME reads up to 32 samples outside the visible area.
- *   - The luma-mask merge runs in place over the dfttest output (the padded
- *     set becomes the search planes); original pixels are never overwritten
- *     before degrain (pel caches compensate reference blocks from
- *     originals).
- *   - 10-bit pictures are stored split by SVT (8-bit MSB planes + packed
- *     2-bit LSB bitplanes); they are packed to native uint16 on the way in
- *     (svt_aom_compressed_pack_sb) and unpacked on the way out
- *     (svt_unpack_and_2bcompress).
- *
- * Known limitations:
- *   - Overlay pictures (enable-overlays) do not carry their own input pixels
- *     through the PA kernel, so they are not denoised; they pass through
- *     this stage untouched (their alt-ref pairs are denoised as usual).
- *   - In low-delay / all-intra prediction structures the holding queue is
- *     disabled (those modes never deliver an end-of-stream marker to the PA
- *     stage, so pictures must not be delayed): every picture is denoised on
- *     arrival, using whatever neighbour frames are already copied (the
- *     previous ones).
- */
+// mc-denoise encoder glue; bridges mc_denoise.* into the PA stage
+// concurrency: s->mutex guards bookkeeping only; prefilter/ME/degrain/write-back run outside it
+// determinism: arrivals ordered on the watermark; heads release only when head + tr <= watermark
+// refs: denoise takes refs on center + neighbours under s->mutex; a recycling arrival installs a fresh McdBufs rather than reuse a live reader's
+// eager builds: helper pool runs the same build_mutex-serialized builders as the lazy path, so each cache is built once, bit-identical
+// search planes padded >=64/side, edge-replicated, data at visible origin; luma-mask merge in place over dfttest output; 10-bit split packed in / unpacked out at the edges
+// overlays pass through undenoised; low-delay/all-intra disables the hold queue
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
@@ -116,31 +35,17 @@
 #include "svt_threads.h"
 #include "common_dsp_rtcd.h"
 
-/* Forced-scalar test hook: when the MCD_NO_SIMD environment variable is set,
- * common_dsp_rtcd.c selects the scalar C implementations for every mc-denoise
- * SIMD pointer (see svt_aom_setup_common_rtcd_internal). */
+// forced-scalar test hook: MCD_NO_SIMD makes common_dsp_rtcd.c select scalar mc-denoise SIMD
 int svt_mcd_simd_disabled(void) {
     return getenv("MCD_NO_SIMD") != NULL;
 }
 
-/* Margin of the module-owned SEARCH planes (prefiltered fplanes and their
- * pyramid). ME clamps every candidate read to +-32 samples outside the
- * visible area, and the pyramid only reads the visible core of its source,
- * so 40 samples are enough; the plane CONTENT does not depend on the margin
- * width, which makes the trim bit-exact. The degrain pel sets get
- * 32 + blksize/2 for the same reason (see mcd_bufs_build_pel). */
-#define MCD_PAD_SEARCH 40
-/* Grid alignment of module plane strides, in samples. */
-#define MCD_STRIDE_ALIGN 16
+#define MCD_PAD_SEARCH 40 // ME clamps reads to +/-32 outside visible; plane content margin-independent (trim bit-exact)
+#define MCD_STRIDE_ALIGN 16 // plane stride grid alignment, samples
 
-/* Poll cadence / bounds for the (rarely taken) ordered-arrival and
- * end-of-stream waits. The caps only matter when a picture never arrives
- * (encoder teardown); the bounds keep such a degenerate case from hanging. */
 #define MCD_WAIT_US 200
 
-/* Keep the ordered-arrival polls short without depending on POSIX usleep,
- * which is not available in the Windows build. Windows sleep granularity is
- * typically 1 ms; that is acceptable because these waits are rare. */
+// no POSIX usleep on Windows
 static void mcd_wait_short(void) {
 #ifdef _WIN32
     Sleep(1);
@@ -150,44 +55,27 @@ static void mcd_wait_short(void) {
 #endif
 }
 
-/* Number of eager cache-build helper threads. Measured at 1080p (Ryzen
- * 8840HS, 8 physical cores) against the HEAD lazy baseline (~3.95 fps at
- * tr=1): 1 helper ~4.13 fps, 2 helpers ~4.18 fps, 3 helpers ~4.13 fps; at
- * tr=3 ~2.52 (1 helper) vs ~2.56 (2 helpers) fps. Two threads were picked:
- * consistently (if marginally) ahead of one at both tr=1 and tr=3 — the
- * second thread covers arrival bursts (stream start, scene changes, higher
- * tr) where up to ring_len builds can queue behind the one the current
- * head is waiting on — while a third bought nothing at tr=1 (once the
- * fresh neighbour's build overlaps the backward-neighbour ME, build
- * capacity stops being the bottleneck; the denoise threads saturate
- * first). */
 #define MCD_BUILD_THREADS 2
 
 typedef struct McdBufs {
     uint64_t picture_number;
-    bool     valid; /* pixels copied for picture_number      */
-    bool     denoised; /* had its (one) denoise turn; it can only
-                                     serve as a neighbour afterwards       */
-    McdFrame frame; /* planes[] point into pix_buf           */
-    void*    pix_buf[3]; /* module copies of the original planes;
-                                     returned to the state's pix pool once
-                                     the picture itself has been denoised
-                                     (it is never read again afterwards)  */
-    size_t   pix_bytes[3]; /* 0 when pix_buf[p] is not owned        */
-    void*    fplane_buf[3]; /* padded prefiltered search planes      */
-    void*    dft_buf[3]; /* dfttest scratch (freed after merge)   */
-    void*    out_buf[3]; /* degrain destination planes            */
-    EbHandle build_mutex; /* serializes lazy per-buffer cache builds */
-    int32_t  refs; /* guarded by SvtMcdState.mutex          */
-    /* eager-build job queue link (intrusive FIFO; every field guarded by
-     * SvtMcdState.mutex). A queued/being-built buffer carries one extra
-     * reference, so it can never be recycled or freed under the helpers. */
+    bool     valid;
+    bool     denoised; // one denoise turn done; only a neighbour afterwards
+    McdFrame frame; // planes[] alias pix_buf
+    void*    pix_buf[3]; // copies returned to state pix pool after denoise; never read again
+    size_t   pix_bytes[3]; // 0 when pix_buf[p] not owned
+    void*    fplane_buf[3]; // padded prefiltered search planes
+    void*    dft_buf[3]; // dfttest scratch, freed after merge
+    void*    out_buf[3];
+    EbHandle build_mutex; // serializes per-buffer cache builds
+    int32_t  refs; // guarded by SvtMcdState.mutex
+    // intrusive eager-build FIFO link, guarded by SvtMcdState.mutex; a queued/building buffer holds one extra ref
     struct McdBufs* build_next;
-    bool            build_queued; /* on the queue or mid-build by a helper */
+    bool            build_queued;
 } McdBufs;
 
 typedef struct McdSlot {
-    McdBufs* buf; /* the slot holds one owning reference   */
+    McdBufs* buf; // slot holds one owning reference
 } McdSlot;
 
 typedef struct McdHold {
@@ -196,10 +84,7 @@ typedef struct McdHold {
     uint64_t                        picture_number;
 } McdHold;
 
-/* One popped (owned) denoise job: the hold-queue head plus references on the
- * buffers it will read (center + temporal neighbours), all taken under the
- * state mutex before the heavy work starts. scratch: ME predictor-field
- * scratch taken from the state's pool for the duration of the denoise. */
+// popped (owned) denoise job: refs on center/neighbours, taken under s->mutex
 typedef struct McdPopped {
     EbObjectWrapper*                wrapper;
     struct PictureParentControlSet* pcs;
@@ -211,11 +96,7 @@ typedef struct McdPopped {
     McdMeScratch*                   me_scratch;
 } McdPopped;
 
-/* Pooled ME scratch: analyzed frames need grow-to-fit predictor fields
- * (~0.5 MB at 1080p blk16); a small freelist removes the per-frame churn.
- * Take/put under the state mutex; entries are owned by exactly one denoise
- * at a time. */
-#define MCD_ME_POOL_MAX 16
+#define MCD_ME_POOL_MAX 16 // removes per-frame ME scratch churn; take/put under state mutex, one owner at a time
 
 typedef struct SvtMcdState {
     EbHandle          mutex;
@@ -225,52 +106,39 @@ typedef struct SvtMcdState {
     uint32_t          pad_search_v;
     uint32_t          pad_comp_h;
     uint32_t          pad_comp_v;
-    uint32_t          ring_len; /* 2*tr + 1                            */
+    uint32_t          ring_len;
     McdSlot*  ring;
-    McdHold   hold[SVT_MCD_MAX_RELEASED]; /* sorted by picture_number           */
+    McdHold   hold[SVT_MCD_MAX_RELEASED];
     uint32_t  hold_count;
-    uint64_t  newest; /* newest picture_number copied        */
+    uint64_t  newest;
     bool      newest_valid;
-    /* Release watermark: the largest N such that every picture 0..N has been
-     * through the arrival hook (copied, or settled without a copy). Arrivals
-     * are ordered on it (see DETERMINISM above) and heads are released once
-     * head + tr <= watermark. */
+    // largest N with every picture 0..N through the arrival hook; heads release once head + tr <= it
     uint64_t watermark;
     bool     watermark_valid;
-    /* settled-set window over (watermark, watermark + 64]: a picture that
-     * settles out of order records its bit here instead of being LOST (the
-     * old single-step settle froze the watermark forever after any
-     * out-of-order settle, which backed up the hold queue until the
-     * capacity guard force-released heads with arbitrary missing
-     * neighbours). */
+    // window over (watermark, watermark+64]: out-of-order settles record a bit here instead of freezing the watermark
     uint64_t   settled_bits;
-    uint32_t   in_flight; /* denoises running outside the mutex  */
-    uint32_t   in_copy; /* pixel copies running outside the
-                                           mutex (defensive teardown wait)    */
-    EbHandle    done_semaphore; /* posted once per finished denoise    */
-    McdDftCtx*  dft_ctx; /* shared legacy dfttest tables        */
+    uint32_t   in_flight; // denoises running outside the mutex
+    uint32_t   in_copy; // pixel copies outside the mutex; defensive teardown wait
+    EbHandle    done_semaphore; // posted once per finished denoise
+    McdDftCtx*  dft_ctx; // shared legacy dfttest tables, read-only
     McdDftCtx*  pre_dft_ctx[MCD_MAX_BRANCH_FILTERS];
     McdDftCtx*  search_dft_ctx[MCD_MAX_BRANCH_FILTERS];
     McdDftCtx*  comp_dft_ctx[MCD_MAX_BRANCH_FILTERS];
     McdTbilCtx* pre_tbil_ctx[MCD_MAX_BRANCH_FILTERS];
     McdTbilCtx* search_tbil_ctx[MCD_MAX_BRANCH_FILTERS];
     McdTbilCtx* comp_tbil_ctx[MCD_MAX_BRANCH_FILTERS];
-    /* scratch pools (all guarded by mutex) */
+    // scratch pools, guarded by mutex
     McdMeScratch* me_pool[MCD_ME_POOL_MAX];
     uint32_t      me_pool_n;
-    void*         pix_pool[3]; /* one recycled copy buffer per plane  */
-    size_t        pix_pool_bytes[3]; /* 0 when the slot is empty            */
-    /* eager cache-build helper pool (guarded by mutex where noted) */
-    McdBufs* build_head; /* FIFO front                          */
-    McdBufs* build_tail; /* FIFO back                           */
-    EbHandle build_semaphore; /* one token per queued job            */
+    void*         pix_pool[3]; // one recycled copy buffer per plane
+    size_t        pix_pool_bytes[3]; // 0 when empty
+    McdBufs* build_head;
+    McdBufs* build_tail;
+    EbHandle build_semaphore; // one token per queued job
     EbHandle build_threads[MCD_BUILD_THREADS];
-    uint32_t build_threads_n; /* threads actually running            */
-    bool     build_shutdown; /* destroy asked helpers to exit       */
+    uint32_t build_threads_n;
+    bool     build_shutdown;
 } SvtMcdState;
-
-/* ------------------------------------------------------------------ */
-/* small helpers                                                       */
 
 static void* mcd_alloc_zeroed(size_t bytes) {
     void* p = NULL;
@@ -282,17 +150,11 @@ static uint32_t mcd_align_stride(uint32_t samples) {
     return (samples + (MCD_STRIDE_ALIGN - 1)) & ~(MCD_STRIDE_ALIGN - 1);
 }
 
-/* Allocate a padded plane: margin of `hpad` left/right and `vpad` top/bottom,
- * data at the visible origin. Returns MCD_SUCCESS or MCD_ERR_NOMEM. */
 static int mcd_alloc_padded_plane(uint32_t w, uint32_t h, bool highbd, McdPlane* pl, void** base, uint32_t hpad,
                                   uint32_t vpad) {
     const uint32_t stride = mcd_align_stride(w + 2u * hpad);
     const size_t   esz    = highbd ? sizeof(uint16_t) : sizeof(uint8_t);
-    /* uninitialized malloc is safe: every byte that is ever read is written
-     * first — the visible core is filled by the copy/prefilter pass, the
-     * replicated margin by mcd_replicate_margins; the stride-alignment slack
-     * columns past w + 2*hpad are never read by any module (all reads are
-     * clamped to the core +/- the replicated margin) */
+    // uninitialized ok: core filled by copy/prefilter, margins by mcd_replicate_margins; stride slack never read
     uint8_t* buf = NULL;
     EB_MALLOC_NO_CHECK(buf, (size_t)stride * (h + 2u * vpad) * esz);
     if (!buf) {
@@ -311,8 +173,6 @@ static void mcd_free_padded(void** buf) {
     EB_FREE(*buf);
 }
 
-/* Edge-replicate the margin of a padded plane (first left/right margins on the
- * visible rows, then whole padded rows for top/bottom). */
 static void mcd_replicate_margins(const McdPlane* pl, uint32_t hpad, uint32_t vpad) {
     const uint32_t stride = pl->stride;
     const size_t   esz    = pl->highbd ? sizeof(uint16_t) : sizeof(uint8_t);
@@ -336,15 +196,12 @@ static void mcd_replicate_margins(const McdPlane* pl, uint32_t hpad, uint32_t vp
     const size_t   rowb      = (size_t)(pl->w + 2u * hpad) * esz;
     const uint8_t* firstrow  = vis - (size_t)hpad * esz;
     const uint8_t* lastrow   = vis + (size_t)(pl->h - 1) * stride * esz - (size_t)hpad * esz;
-    uint8_t*       lastrow_w = (uint8_t*)lastrow; /* mutable alias for the dest */
+    uint8_t*       lastrow_w = (uint8_t*)lastrow;
     for (uint32_t y = 0; y < vpad; ++y) {
         memcpy(base + (size_t)y * stride * esz, firstrow, rowb);
         memcpy(lastrow_w + (size_t)(y + 1) * stride * esz, lastrow, rowb);
     }
 }
-
-/* ------------------------------------------------------------------ */
-/* reference-counted buffer objects                                    */
 
 static void mcd_bufs_free_caches(McdBufs* b) {
     if (b->frame.pyr_valid) {
@@ -370,16 +227,9 @@ static void mcd_bufs_free_caches(McdBufs* b) {
     b->frame.prefiltered = false;
 }
 
-/* Reset a buffer whose only reference is the owning slot's, so it can be
- * refilled for a new picture. Must only be called when b->refs == 1. */
+// precondition: b->refs == 1 (owning slot only), so it can be refilled
 static void mcd_bufs_reset(McdBufs* b) {
-    /* clear `denoised` under build_mutex BEFORE freeing anything: the flag is
-     * read (under build_mutex, inside mcd_bufs_maybe_recycle_pix) by later
-     * centres' neighbour loops to decide whether this buffer's pixel copies
-     * are dead. A stale `true` from the buffer's PREVIOUS occupant would pool
-     * or free the pixel copies of the CURRENT picture while its own denoise
-     * turn is still reading them (observed as SIGSEGV in degrain_init_row and
-     * as silently wrong pixels). */
+    // clear denoised under build_mutex first: a stale true would recycle copies a live denoise still reads
     svt_block_on_mutex(b->build_mutex);
     b->denoised = false;
     svt_release_mutex(b->build_mutex);
@@ -391,7 +241,6 @@ static void mcd_bufs_reset(McdBufs* b) {
     b->valid = false;
 }
 
-/* Free a buffer whose reference count reached zero. */
 static void mcd_bufs_destroy(McdBufs* b) {
     mcd_bufs_reset(b);
     if (b->build_mutex) {
@@ -400,7 +249,7 @@ static void mcd_bufs_destroy(McdBufs* b) {
     EB_FREE(b);
 }
 
-/* Drop one reference (state mutex held); free on the last one. */
+// state mutex held; frees on last ref
 static void mcd_bufs_unref(SvtMcdState* s, McdBufs* b) {
     (void)s;
     if (b && --b->refs == 0) {
@@ -408,10 +257,6 @@ static void mcd_bufs_unref(SvtMcdState* s, McdBufs* b) {
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* scratch pools (state mutex held by every caller)                    */
-
-/* Take an ME scratch from the pool (or create one). */
 static McdMeScratch* mcd_me_pool_take(SvtMcdState* s) {
     if (s->me_pool_n > 0) {
         return s->me_pool[--s->me_pool_n];
@@ -423,7 +268,6 @@ static McdMeScratch* mcd_me_pool_take(SvtMcdState* s) {
     return sc;
 }
 
-/* Return an ME scratch to the pool (surplus is destroyed). */
 static void mcd_me_pool_put(SvtMcdState* s, McdMeScratch* sc) {
     if (!sc) {
         return;
@@ -435,8 +279,7 @@ static void mcd_me_pool_put(SvtMcdState* s, McdMeScratch* sc) {
     }
 }
 
-/* Take a recycled copy buffer of exactly `bytes` for plane p (NULL = caller
- * must malloc; the caller records the ownership in b->pix_bytes). */
+// NULL => caller mallocs; caller records ownership in pix_bytes
 static void* mcd_pix_pool_take(SvtMcdState* s, uint32_t p, size_t bytes) {
     if (s->pix_pool[p] && s->pix_pool_bytes[p] == bytes) {
         void* buf            = s->pix_pool[p];
@@ -447,9 +290,7 @@ static void* mcd_pix_pool_take(SvtMcdState* s, uint32_t p, size_t bytes) {
     return NULL;
 }
 
-/* Return a copy buffer to the pool; keep the largest buffer seen for the
- * plane role, free everything else (geometry is constant per stream, so the
- * steady state is one exact-size hit per plane per frame). */
+// keeps the largest buffer per plane role; geometry is constant, so steady state is one exact-size hit
 static void mcd_pix_pool_put(SvtMcdState* s, uint32_t p, void* buf, size_t bytes) {
     if (!buf) {
         return;
@@ -463,17 +304,8 @@ static void mcd_pix_pool_put(SvtMcdState* s, uint32_t p, void* buf, size_t bytes
     }
 }
 
-/* Return a buffer's original pixel copies to the state pool once they are
- * provably dead: the picture had its denoise turn (it can only be a
- * neighbour afterwards, and neighbours are read only through their caches)
- * AND every cache a future neighbour pass needs (search planes + pyramid +
- * both pelsets) is already built — early-stream frames have their caches
- * completed later, by the next centre's neighbour loop, so the buffers stay
- * alive until then.
- * Locking: state mutex held; the buffer's build_mutex is taken for the
- * cache-validity flags (they are written under it). The only other nesting
- * of these mutexes is this same s->mutex -> build_mutex order, so no
- * inversion can arise. */
+// recycle copies once provably dead: denoise done (only a neighbour now, read via caches) and all caches built
+// locking: s->mutex held; takes build_mutex for validity flags; only nesting is s->mutex -> build_mutex
 static void mcd_bufs_maybe_recycle_pix(SvtMcdState* s, McdBufs* b) {
     const McdFrame* fr = &b->frame;
     svt_block_on_mutex(b->build_mutex);
@@ -484,15 +316,10 @@ static void mcd_bufs_maybe_recycle_pix(SvtMcdState* s, McdBufs* b) {
             b->pix_buf[p]   = NULL;
             b->pix_bytes[p] = 0;
         }
-        /* frame.planes[].data now dangle by design; nothing dereferences
-         * them (the valid flags short-circuit every builder, degrain reads
-         * only CENTRE planes, ME reads pyramids/pelsets) */
+        // planes[].data dangle by design; valid flags short-circuit dereferences
     }
     svt_release_mutex(b->build_mutex);
 }
-
-/* ------------------------------------------------------------------ */
-/* picture geometry / copy                                             */
 
 typedef struct McdGeom {
     uint32_t w[3], h[3];
@@ -516,13 +343,9 @@ static void mcd_geom_from_pic(McdGeom* g, const EbPictureBufferDesc* pic) {
     g->h[2]       = g->h[1];
 }
 
-/* Copy the visible planes of the SVT picture buffer into the buffer object's
- * compact module planes. Any caches from a previous picture are dropped.
- * Runs OUTSIDE the state mutex (item: the 10-bit pack is expensive); pool
- * buffers are pre-taken under the mutex before the call. */
+// runs outside the state mutex; pool buffers pre-taken under it (10-bit pack costly)
 static int mcd_bufs_copy_pixels(SvtMcdState* s, McdBufs* b, const EbPictureBufferDesc* pic) {
-    /* invalidate first: on a mid-copy failure (OOM) the buffer must not keep
-     * a stale picture_number over dangling plane pointers */
+    // invalidate first: mid-copy OOM must not leave stale picture_number over dangling planes
     (void)s;
     b->valid = false;
     McdGeom g;
@@ -545,16 +368,12 @@ static int mcd_bufs_copy_pixels(SvtMcdState* s, McdBufs* b, const EbPictureBuffe
         const size_t   esz   = g.highbd ? sizeof(uint16_t) : sizeof(uint8_t);
         const size_t   bytes = (size_t)w * h * esz;
 
-        /* keep an already-owned buffer of the right size (steady state);
-         * otherwise the pool was pre-taken under the mutex, else malloc */
         if (!b->pix_buf[p] || b->pix_bytes[p] != bytes) {
             EB_FREE(b->pix_buf[p]);
             EB_MALLOC_NO_CHECK(b->pix_buf[p], bytes);
             b->pix_bytes[p] = b->pix_buf[p] ? bytes : 0;
         }
-        /* uninitialized memory is fine: the compact planes are fully
-         * overwritten below (row memcpy for 8-bit, full-plane
-         * svt_aom_compressed_pack_sb for 10-bit) before any read */
+        // uninitialized ok: plane fully overwritten below before any read
         if (!b->pix_buf[p]) {
             return MCD_ERR_NOMEM;
         }
@@ -586,7 +405,6 @@ static int mcd_bufs_copy_pixels(SvtMcdState* s, McdBufs* b, const EbPictureBuffe
     return MCD_SUCCESS;
 }
 
-/* Write the denoised compact planes back into the SVT picture buffer. */
 static void mcd_write_back(McdBufs* b, EbPictureBufferDesc* pic) {
     for (uint32_t p = 0; p < b->frame.num_planes; ++p) {
         const McdPlane* pl = &b->frame.planes[p];
@@ -610,17 +428,7 @@ static void mcd_write_back(McdBufs* b, EbPictureBufferDesc* pic) {
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* per-buffer cache builders                                           */
-/*                                                                    */
-/* All builders serialize on the buffer's build_mutex, so concurrent   */
-/* denoising passes sharing a reference frame build each cache once.   */
-/* The mutex is never held across the heavy module calls that merely   */
-/* READ the caches (motion analysis, degrain), and never nested, so    */
-/* no lock ordering can arise. NOTE: the cache-validity flags are      */
-/* written under build_mutex and must only be read while holding it   */
-/* (or after having held it on the same thread), so there is           */
-/* deliberately no unlocked fast path in these builders.               */
+// builders serialize on build_mutex, so a shared ref frame builds each cache once; validity flags are read/written under it
 
 static void mcd_copy_plane_core(const McdPlane* src, McdPlane* dst) {
     const size_t   esz = src->highbd ? sizeof(uint16_t) : sizeof(uint8_t);
@@ -631,8 +439,7 @@ static void mcd_copy_plane_core(const McdPlane* src, McdPlane* dst) {
     }
 }
 
-/* Execute a single spatial filter spec from src_planes[] into dst_planes[].
- * src_planes and dst_planes must not alias. */
+// src_planes and dst_planes must not alias
 static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSpec* spec,
                                   const McdDftCtx* cached_dft, const McdTbilCtx* cached_tbil,
                                   const McdPlane* src_planes, McdPlane* dst_planes, uint32_t n_planes, uint32_t x_ss,
@@ -709,8 +516,7 @@ static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSp
     return MCD_SUCCESS;
 }
 
-/* Apply a spatial filter branch (0..MCD_MAX_BRANCH_FILTERS) from src_planes[]
- * into dst_planes[] (dst_planes may alias src_planes). */
+// dst_planes may alias src_planes
 static int mcd_run_spatial_branch(const SvtMcdState* s, const McdFilterBranch* branch, McdDftCtx* const* dft_ctxs,
                                   McdTbilCtx* const* tbil_ctxs, const McdPlane* src_planes, McdPlane* dst_planes,
                                   uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth) {
@@ -727,7 +533,6 @@ static int mcd_run_spatial_branch(const SvtMcdState* s, const McdFilterBranch* b
     McdPlane tmp_pl[2][3];
     int      rc = MCD_SUCCESS;
 
-    /* Allocate one or two compact scratch sets when chaining or running in-place */
     const bool     in_place  = (src_planes == dst_planes);
     const uint32_t need_tmps = (branch->count > 1 || in_place) ? (branch->count > 1 ? 2u : 1u) : 0u;
     for (uint32_t t = 0; t < need_tmps; ++t) {
@@ -781,8 +586,7 @@ cleanup:
     return rc;
 }
 
-/* Apply the optional pre= spatial branch in place on b->frame.planes.
- * Caller MUST hold b->build_mutex. */
+// caller MUST hold b->build_mutex
 static int mcd_bufs_build_pre_locked(const SvtMcdState* s, McdBufs* b) {
     McdFrame* fr = &b->frame;
     if (fr->pre_done) {
@@ -814,9 +618,6 @@ static int mcd_bufs_build_pre(const SvtMcdState* s, McdBufs* b) {
     return rc;
 }
 
-/* Build the padded search planes (search= spatial branch when configured,
- * edge-replicated copies of pre-processed planes otherwise) and the search
- * pyramid over them. */
 static int mcd_bufs_build_search(SvtMcdState* s, McdBufs* b) {
     McdFrame* fr = &b->frame;
     int       rc = MCD_SUCCESS;
@@ -830,7 +631,7 @@ static int mcd_bufs_build_search(SvtMcdState* s, McdBufs* b) {
         goto unlock;
     }
     if (!fr->prefiltered) {
-        /* a previous failed attempt may have left partially built buffers */
+        // prior failed attempt may have left partial buffers
         mcd_bufs_free_caches(b);
         for (uint32_t p = 0; p < fr->num_planes; ++p) {
             rc = mcd_alloc_padded_plane(fr->planes[p].w,
@@ -883,8 +684,6 @@ unlock:
     return rc;
 }
 
-/* Half-pel phase planes over the (optionally comp=-filtered) pixels, used by
- * degrain to compensate reference blocks. */
 static int mcd_bufs_build_pel(SvtMcdState* s, McdBufs* b) {
     int rc = MCD_SUCCESS;
     svt_block_on_mutex(b->build_mutex);
@@ -949,12 +748,7 @@ static int mcd_bufs_build_pel(SvtMcdState* s, McdBufs* b) {
     return rc;
 }
 
-/* Half-pel phase planes over the PREFILTERED luma, shared by every
- * analyze/recalculate pass that uses this buffer as its reference (the
- * motion module would otherwise rebuild an identical pelset per call — up to
- * 2 * tr times per frame). Built at the analyze grid's margin; the
- * recalculate pass clamps its fetches to its own (smaller) expected margin,
- * which is bit-identical to a local build. */
+// built at the analyze-grid margin; recalculate clamps to its smaller margin, bit-identical to a local build
 static int mcd_bufs_build_me_pel(SvtMcdState* s, McdBufs* b) {
     int rc = MCD_SUCCESS;
     svt_block_on_mutex(b->build_mutex);
@@ -979,46 +773,16 @@ static int mcd_bufs_build_me_pel(SvtMcdState* s, McdBufs* b) {
     return rc;
 }
 
-/* ------------------------------------------------------------------ */
-/* eager cache-build helper pool                                       */
-/*                                                                    */
-/* Each arrival whose pixel copy succeeded posts its buffer to a FIFO  */
-/* of "fully build" jobs (search planes + pyramid, degrain pelset, ME  */
-/* pelset); MCD_BUILD_THREADS helpers drain it, overlapping the build  */
-/* cost with the denoise/ME of the current head. The helpers run the   */
-/* SAME builders as the lazy denoise path, so a cache is still built   */
-/* exactly once (the per-buffer build_mutex serializes both paths) and */
-/* a failed build leaves the validity flags false, which the lazy path */
-/* retries at first use — identical outcomes either way.               */
-/*                                                                    */
-/* Locking: queue state is guarded by the state mutex; the builds      */
-/* themselves run with NO state mutex held (the builders only take the */
-/* buffer's build_mutex — never both at once, so the existing          */
-/* s->mutex -> build_mutex nesting stays the only one). Waking uses a  */
-/* counting semaphore (one token per job) instead of a condition       */
-/* variable: the codebase's CondVar waits on a private mutex and can   */
-/* not be paired with the state mutex, which would force a check-then- */
-/* wait window; a token-per-job semaphore has no such window and       */
-/* mirrors the done_semaphore idiom already used for teardown.         */
-/*                                                                    */
-/* Lifetime: a queued buffer carries one extra reference taken at post */
-/* time, so it stays alive (and keeps its pixels) until its job        */
-/* completes even if its ring slot is meanwhile displaced; the slot    */
-/* recycle path (refs == 1) therefore never fires under a pending      */
-/* job. The queue is implicitly bounded: a buffer is queued at most    */
-/* once between job completions (build_queued flag) and live buffer    */
-/* objects are bounded by the ring size plus references held by        */
-/* in-flight passes.                                                   */
-
-/* Queue a buffer for a full cache build (state mutex held). Takes one
- * reference on the buffer; the completing helper drops it. */
+// posts the buffer to the eager helper FIFO; helpers run the same builders as the lazy path
+// locking: queue state under s->mutex, builds without it; one token per job
+// lifetime: a queued buffer holds one extra ref until its job completes; at most once per completion
+// s->mutex held; takes a ref the completing helper drops
 static void mcd_build_post(SvtMcdState* s, McdBufs* b) {
     if (s->build_threads_n == 0) {
-        return; /* helpers failed to spawn: no queue, no semaphore (see
-                 * svt_mcd_state_create); builds fall back to the lazy path */
+        return;
     }
     if (b->build_queued) {
-        return; /* one job per buffer between completions */
+        return; // one job per buffer between completions
     }
     b->build_queued = true;
     b->build_next   = NULL;
@@ -1028,17 +792,11 @@ static void mcd_build_post(SvtMcdState* s, McdBufs* b) {
         s->build_head = b;
     }
     s->build_tail = b;
-    ++b->refs; /* job's owning reference */
+    ++b->refs; // job ref
     svt_post_semaphore(s->build_semaphore);
 }
 
-/* Helper main loop: block for a token, drain one job, repeat. Tokens are
- * posted one per queued job; the shutdown sequence posts one extra token
- * per live thread, so a helper that finds an EMPTY queue has consumed a
- * shutdown poke and exits (this also means every queued job is drained
- * before the helpers die — builds that a remaining denoise might wait on
- * are never lost, and on the normal teardown path every denoise has
- * already finished before shutdown is even signalled). */
+// one token per queued job; shutdown posts one extra token per live thread so an empty queue means poke
 static THREAD_FUNC_RETURN mcd_build_thread(void* arg) {
     SvtMcdState* s = (SvtMcdState*)arg;
     for (;;) {
@@ -1047,7 +805,7 @@ static THREAD_FUNC_RETURN mcd_build_thread(void* arg) {
         McdBufs* b = s->build_head;
         if (!b) {
             svt_release_mutex(s->mutex);
-            break; /* empty queue: shutdown poke */
+            break; // empty queue => shutdown poke
         }
         s->build_head = b->build_next;
         if (!s->build_head) {
@@ -1056,8 +814,7 @@ static THREAD_FUNC_RETURN mcd_build_thread(void* arg) {
         b->build_next = NULL;
         svt_release_mutex(s->mutex);
 
-        /* the heavy part, outside the state mutex; failures leave the
-         * cache flags false and are retried by the lazy path at use */
+        // heavy part, outside state mutex; failure leaves flags false, lazy retry
         int rc = mcd_bufs_build_pre(s, b);
         if (rc == MCD_SUCCESS) {
             rc = mcd_bufs_build_search(s, b);
@@ -1071,30 +828,26 @@ static THREAD_FUNC_RETURN mcd_build_thread(void* arg) {
 
         svt_block_on_mutex(s->mutex);
         b->build_queued = false;
-        mcd_bufs_unref(s, b); /* drop the job's reference (may free b) */
+        mcd_bufs_unref(s, b);
         svt_release_mutex(s->mutex);
     }
     return 0;
 }
 
-/* Signal the helpers to exit (they drain the queue first), join them and
- * release whatever the queue still holds. Mutex NOT held on entry; used
- * by state destroy and by the partial-failure path of state create. */
+// mutex NOT held on entry; drains the queue, joins helpers, releases leftovers
 static void mcd_build_stop(SvtMcdState* s) {
     svt_block_on_mutex(s->mutex);
     s->build_shutdown = true;
     svt_release_mutex(s->mutex);
-    /* one poke per live thread: every job token is backed by a queued
-     * buffer, so a helper can only see an empty queue on a poke */
+    // one poke per live thread
     for (uint32_t i = 0; i < s->build_threads_n; ++i) {
         svt_post_semaphore(s->build_semaphore);
     }
     for (uint32_t i = 0; i < s->build_threads_n; ++i) {
-        EB_DESTROY_THREAD(s->build_threads[i]); /* joins */
+        EB_DESTROY_THREAD(s->build_threads[i]);
     }
     s->build_threads_n = 0;
-    /* defensive: the helpers drain before exiting, so this is a no-op
-     * unless a future edit breaks that invariant — never leak the refs */
+    // defensive: helpers normally drained it; never leak refs
     svt_block_on_mutex(s->mutex);
     while (s->build_head) {
         McdBufs* b      = s->build_head;
@@ -1109,15 +862,7 @@ static void mcd_build_stop(SvtMcdState* s) {
     s->build_semaphore = NULL;
 }
 
-/* ------------------------------------------------------------------ */
-/* denoise one center frame                                            */
-
-/* Denoise the popped job and write the result back into the pcs buffers.
- * Runs OUTSIDE the state mutex; the popped buffers are kept alive by the
- * references taken at pop time. Returns MCD_SUCCESS when the picture was
- * denoised (write-back done), MCD_ERR_PARAM when there was nothing to
- * denoise, another MCD code on module failure (the picture is then left
- * untouched). */
+// runs outside s->mutex (pop refs keep buffers alive); MCD_ERR_PARAM = nothing to denoise, other MCD = picture untouched
 static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
     McdBufs*  center = pop->center;
     McdFrame* fr     = &center->frame;
@@ -1135,7 +880,7 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
     int32_t            ref_deltas[2 * MCD_MAX_TR];
     uint32_t           n_refs = 0;
 
-    /* backward neighbours (in the past) first, then forward neighbours */
+    // past neighbours first, then future (module-expected order)
     for (uint32_t i = 0; i < pop->n_neigh; ++i) {
         McdBufs* neigh = pop->neigh[i];
         rc             = mcd_bufs_build_search(s, neigh);
@@ -1148,14 +893,7 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
         if (rc) {
             goto fail;
         }
-        /* Recycle the neighbour's original pixels if they are provably
-         * dead: mcd_bufs_maybe_recycle_pix re-validates every condition
-         * (denoise turn + all caches built) under the buffer's build_mutex,
-         * which is the authoritative check -- a bare peek at ->denoised
-         * here would be a formal C11 data race on a flag written under the
-         * state mutex. Taking s->mutex is safe: this thread holds no
-         * build_mutex, and no path ever holds s->mutex while acquiring a
-         * build_mutex except this same ordered nesting. */
+        // recycle dead neighbour pixels; revalidated under build_mutex to avoid a C11 race
         svt_block_on_mutex(s->mutex);
         mcd_bufs_maybe_recycle_pix(s, neigh);
         svt_release_mutex(s->mutex);
@@ -1167,8 +905,7 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
                 fr, &neigh->frame, &s->pipe.recalc[r], &s->pipe.degrain, pop->me_scratch, res);
         }
         if (rc == MCD_ERR_PARAM) {
-            /* geometry mismatch (e.g. dynamic resolution change): skip
-             * this neighbour and keep aggregating against the others */
+            // geometry mismatch (dynamic res change): skip this neighbour, keep going
             svt_mcd_me_result_free(&res);
             continue;
         }
@@ -1184,19 +921,15 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
     }
 
     if (n_refs == 0) {
-        /* nothing to aggregate against: leave the source untouched */
-        return MCD_ERR_PARAM;
+        return MCD_ERR_PARAM; // no neighbours
     }
 
-    /* degrain into compact module planes */
     {
         McdPlane dst[3];
         for (uint32_t p = 0; p < fr->num_planes; ++p) {
             const size_t esz = fr->planes[p].highbd ? sizeof(uint16_t) : sizeof(uint8_t);
             if (!center->out_buf[p]) {
-                /* uninitialized malloc: on success svt_mcd_degrain_frame writes
-                 * every sample of the plane before mcd_write_back reads it;
-                 * on failure the buffer is never read (no write-back) */
+                // uninitialized ok: degrain writes every sample before write-back, else never read
                 EB_MALLOC_NO_CHECK(center->out_buf[p], (size_t)fr->planes[p].w * fr->planes[p].h * esz);
             }
             if (!center->out_buf[p]) {
@@ -1222,9 +955,6 @@ fail:
     }
     return rc;
 }
-
-/* ------------------------------------------------------------------ */
-/* state lifecycle                                                     */
 
 EbErrorType svt_mcd_state_create(void** state_ptr, const EbSvtAv1EncConfiguration* cfg) {
     SvtMcdState* s = NULL;
@@ -1307,9 +1037,7 @@ EbErrorType svt_mcd_state_create(void** state_ptr, const EbSvtAv1EncConfiguratio
         return EB_ErrorInsufficientResources;
     }
 
-    /* One dfttest constant-table context per encoder instance: identical for
-     * every frame and plane of the same sigma, shared read-only by all PA
-     * threads. Also pre-build any TBilateral lookup tables once per encoder. */
+    // one dfttest ctx per encoder instance (same sigma), shared read-only by PA threads
     EbErrorType rc = svt_mcd_dfttest_ctx_create(s->cfg.sigma_pct, &s->dft_ctx) == MCD_SUCCESS
         ? EB_ErrorNone
         : EB_ErrorInsufficientResources;
@@ -1365,22 +1093,14 @@ EbErrorType svt_mcd_state_create(void** state_ptr, const EbSvtAv1EncConfiguratio
         return rc;
     }
 
-    /* Eager cache-build helpers, created last (they read s->dft_ctx and the
-     * rest of the state). A helper that fails to spawn degrades gracefully:
-     * mcd_build_stop winds the pool down and the lazy path keeps the encoder
-     * correct, just without the overlap. */
+    // helper spawn failure degrades to the lazy path; mcd_build_stop winds down
     s->build_semaphore = svt_create_semaphore(0, 0x7FFFFFFF);
     EB_NO_THROW_ADD_MEM(s->build_semaphore, 1, EB_SEMAPHORE);
     if (s->build_semaphore) {
         for (uint32_t i = 0; i < MCD_BUILD_THREADS; ++i) {
             char name[16];
             svt_format_thread_name(name, sizeof(name), "mcd_build", i);
-            /* Raw create + EB_NO_THROW_ADD_MEM rather than
-             * EB_CREATE_THREAD_NAMED: that macro uses EB_ADD_MEM, whose
-             * EB_CHECK_MEM returns EB_ErrorInsufficientResources, but a helper
-             * that fails to spawn must degrade to the lazy path instead of
-             * failing state creation. Same create+add sequence as
-             * kernel_dispatch.c:60-64. */
+            // raw create + EB_NO_THROW_ADD_MEM (not EB_CREATE_THREAD_NAMED, which fails state creation); matches kernel_dispatch.c:60-64
             s->build_threads[i] = svt_create_thread(mcd_build_thread, s, name);
             EB_NO_THROW_ADD_MEM(s->build_threads[i], 1, EB_THREAD);
             if (!s->build_threads[i]) {
@@ -1402,36 +1122,23 @@ void svt_mcd_state_destroy(void** state_ptr) {
     if (!s) {
         return;
     }
-    /* Wait for every in-flight denoise to finish before tearing the buffers
-     * down. (The encoder teardown joins the PA threads before releasing the
-     * EncodeContext, so this loop never spins in practice; it keeps the state
-     * self-contained against future teardown reorders.) Every denoising pass
-     * posts the semaphore exactly once when it finishes. */
+    // wait out in-flight denoises (normally already joined); each posts once
     svt_block_on_mutex(s->mutex);
     while (s->in_flight > 0) {
         svt_release_mutex(s->mutex);
-        /* each finished denoise posts once and has already decremented
-         * in_flight before posting; the token alone is the wakeup --
-         * decrementing again here would let destroy race live denoises */
+        // token is the wakeup; do not decrement again (would race live denoises)
         svt_block_on_semaphore(s->done_semaphore);
         svt_block_on_mutex(s->mutex);
     }
     while (s->in_copy > 0) {
-        /* purely defensive (PA threads are joined before destroy); a copy
-         * never posts the semaphore, so poll briefly instead */
+        // defensive; a copy never posts, so poll briefly
         svt_release_mutex(s->mutex);
         mcd_wait_short();
         svt_block_on_mutex(s->mutex);
     }
     svt_release_mutex(s->mutex);
 
-    /* Stop the build helpers once no denoise is in flight: an in-flight
-     * denoise may still be waiting on a build a helper is running, so the
-     * helpers must outlive it; conversely a helper never waits on a
-     * denoise, so this cannot deadlock. Helpers drain every queued job
-     * before exiting (no build a future denoise could wait on is lost —
-     * and on this path no denoise is coming anyway), then the queue's
-     * leftover references (if any) are released before the buffers go. */
+    // stop helpers only with no denoise in flight: a denoise may wait on a running build; a helper never waits on a denoise
     mcd_build_stop(s);
 
     for (uint32_t i = 0; i < s->ring_len; ++i) {
@@ -1463,15 +1170,7 @@ void svt_mcd_state_destroy(void** state_ptr) {
     *state_ptr = NULL;
 }
 
-/* ------------------------------------------------------------------ */
-/* pop / denoise / finish plumbing                                     */
-
-/* Resolve the denoise job for picture_number: reference the center buffer
- * (when its slot still holds this picture) and every settled temporal
- * neighbour, in the same past-then-future order the modules expect. Under
- * ordered arrivals the slots are guaranteed to hold every neighbour; the
- * number check keeps a degenerate out-of-order arrival from resolving
- * against the wrong picture. State mutex held. */
+// s->mutex held; refs center + settled neighbours in past-then-future order
 static void mcd_pop_resolve(SvtMcdState* s, McdPopped* pop) {
     pop->center  = NULL;
     pop->n_neigh = 0;
@@ -1486,7 +1185,7 @@ static void mcd_pop_resolve(SvtMcdState* s, McdPopped* pop) {
         for (uint32_t d = 1; d <= s->cfg.tr; ++d) {
             const int64_t neigh_num = (int64_t)pop->picture_number + (pass == 0 ? -(int64_t)d : (int64_t)d);
             if (neigh_num < 0) {
-                continue; /* start of stream: just fewer refs */
+                continue; // start of stream: fewer refs
             }
             McdBufs* cand = s->ring[(uint64_t)neigh_num % s->ring_len].buf;
             if (cand && cand->valid && cand->picture_number == (uint64_t)neigh_num && cand != pop->center) {
@@ -1501,7 +1200,6 @@ static void mcd_pop_resolve(SvtMcdState* s, McdPopped* pop) {
     ++s->in_flight;
 }
 
-/* Insert into the holding queue keeping it sorted by picture_number. */
 static void mcd_hold_push(SvtMcdState* s, EbObjectWrapper* wrapper, struct PictureParentControlSet* pcs,
                           uint64_t picture_number) {
     uint32_t pos = s->hold_count;
@@ -1515,12 +1213,10 @@ static void mcd_hold_push(SvtMcdState* s, EbObjectWrapper* wrapper, struct Pictu
     ++s->hold_count;
 }
 
-/* Pop the holding-queue head, denoise it (outside the mutex) and emit it. */
 static void mcd_release_head(SvtMcdState* s, EbObjectWrapper** out_wrappers, struct PictureParentControlSet** out_pcs,
                              uint32_t* n_out);
 
-/* Release held heads whose temporal neighbours have all settled. Never
- * emits more than the caller's output array can hold (see svt_mcd_pa_arrival). */
+// never emits past the caller's output array
 static void mcd_release_ready_heads(SvtMcdState* s, EbObjectWrapper** out_wrappers,
                                     struct PictureParentControlSet** out_pcs, uint32_t* n_out) {
     while (s->hold_count > 0 && *n_out < SVT_MCD_MAX_EMITTED && s->watermark_valid &&
@@ -1529,8 +1225,7 @@ static void mcd_release_ready_heads(SvtMcdState* s, EbObjectWrapper** out_wrappe
     }
 }
 
-/* Pop the holding-queue head into pop and take its references. State mutex
- * held; queue must be non-empty. */
+// state mutex held; queue must be non-empty
 static void mcd_hold_pop(SvtMcdState* s, McdPopped* pop) {
     McdHold* head       = &s->hold[0];
     pop->wrapper        = head->wrapper;
@@ -1541,9 +1236,7 @@ static void mcd_hold_pop(SvtMcdState* s, McdPopped* pop) {
     mcd_pop_resolve(s, pop);
 }
 
-/* Run the denoise of a popped job outside the state mutex and finish it
- * under the mutex (release in-flight bookkeeping, drop references, emit the
- * pcs to the caller's output arrays). */
+// runs the denoise outside the state mutex, then finishes under it
 static void mcd_release_popped(SvtMcdState* s, McdPopped* pop, EbObjectWrapper** out_wrappers,
                                struct PictureParentControlSet** out_pcs, uint32_t* n_out) {
     svt_release_mutex(s->mutex);
@@ -1551,9 +1244,7 @@ static void mcd_release_popped(SvtMcdState* s, McdPopped* pop, EbObjectWrapper**
     int denoised = 0;
     if (pop->center && pop->pcs && pop->pcs->enhanced_pic) {
         const int rc = mcd_denoise_center(s, pop);
-        /* ERR_PARAM = nothing to denoise (start of stream) / geometry
-         * mismatch: the picture passes through undenoised and is never
-         * retried, so its pixel copies are recyclable on the same terms */
+        // ERR_PARAM = undenoised pass-through (never retried), so recyclable too
         denoised = (rc == MCD_SUCCESS || rc == MCD_ERR_PARAM);
         if (rc != MCD_SUCCESS && rc != MCD_ERR_PARAM) {
             SVT_ERROR("MC denoiser: failed to denoise picture %" PRIu64 " (rc=%d), passing it through undenoised\n",
@@ -1566,10 +1257,8 @@ static void mcd_release_popped(SvtMcdState* s, McdPopped* pop, EbObjectWrapper**
 
     mcd_me_pool_put(s, pop->me_scratch);
     if (pop->center) {
-        /* ERR_PARAM = "nothing to denoise / geometry mismatch": the picture
-         * passes through undenoised and is never retried, so its pixel
-         * copies become recyclable on the same terms (once its caches are
-         * complete). Real failures keep everything owned by the buffer. */
+        // ERR_PARAM pass-through (never retried) makes pixel copies recyclable;
+        // real failures keep ownership
         pop->center->denoised = denoised;
         mcd_bufs_maybe_recycle_pix(s, pop->center);
     }
@@ -1587,7 +1276,6 @@ static void mcd_release_popped(SvtMcdState* s, McdPopped* pop, EbObjectWrapper**
     }
 }
 
-/* Pop the holding-queue head, denoise it (outside the mutex) and emit it. */
 static void mcd_release_head(SvtMcdState* s, EbObjectWrapper** out_wrappers, struct PictureParentControlSet** out_pcs,
                              uint32_t* n_out) {
     McdPopped pop;
@@ -1595,15 +1283,9 @@ static void mcd_release_head(SvtMcdState* s, EbObjectWrapper** out_wrappers, str
     mcd_release_popped(s, &pop, out_wrappers, out_pcs, n_out);
 }
 
-/* End-of-stream flush: pure drain of the holding queue (no waiting). The
- * only trigger is the arrival of the pcs carrying end_of_sequence_flag,
- * which is FIFO-ordered after every real picture, so by the time this runs
- * every temporal neighbour that will ever exist has settled -- any missing
- * ones are legitimately absent tail neighbours and the neighbour sets match
- * a serial arrival exactly. */
+// drain on the EOS-flagged pcs only; FIFO-ordered after every real picture, so tail neighbours match a serial arrival
 static void mcd_eos_flush(SvtMcdState* s, EbObjectWrapper** out_wrappers, struct PictureParentControlSet** out_pcs,
                           uint32_t* n_out) {
-    /* Pure drain; see the header comment above. */
     uint32_t quota = SVT_MCD_MAX_EMITTED - *n_out;
     while (s->hold_count > 0 && quota > 0) {
         mcd_release_head(s, out_wrappers, out_pcs, n_out);
@@ -1611,16 +1293,13 @@ static void mcd_eos_flush(SvtMcdState* s, EbObjectWrapper** out_wrappers, struct
     }
 }
 
-/* Settle a picture number that went through the hook without a successful
- * copy. Arrivals are ordered, so this can only advance the watermark by the
- * one step (or start it at 0); anything else keeps the watermark unchanged
- * and the ordered-arrival wait of later pictures absorbs the gap. */
+// settle a number that passed the hook without a copy; ordered arrivals advance the watermark, out-of-order record a bit
 static void mcd_settle_ordered(SvtMcdState* s, uint64_t picture_number) {
     if (!s->watermark_valid) {
         if (picture_number == 0) {
             s->watermark       = 0;
             s->watermark_valid = true;
-            /* drain anything that settled before picture 0 completed */
+            // drain settles recorded before picture 0
             while (s->settled_bits & 1) {
                 ++s->watermark;
                 s->settled_bits >>= 1;
@@ -1631,13 +1310,12 @@ static void mcd_settle_ordered(SvtMcdState* s, uint64_t picture_number) {
         return;
     }
     if (picture_number <= s->watermark) {
-        return; /* already covered (duplicate/overlay settle) */
+        return; // already covered (duplicate/overlay)
     }
     const uint64_t off = picture_number - (s->watermark + 1);
     if (off < 64) {
         s->settled_bits |= 1ull << off;
     }
-    /* advance across every consecutively settled picture */
     while (s->settled_bits & 1) {
         ++s->watermark;
         s->settled_bits >>= 1;
@@ -1648,61 +1326,35 @@ uint32_t svt_mcd_pa_arrival(void* state, struct PictureParentControlSet* pcs, Eb
                             EbObjectWrapper** out_wrappers, struct PictureParentControlSet** out_pcs) {
     SvtMcdState*        s   = (SvtMcdState*)state;
     SequenceControlSet* scs = pcs->scs;
-    /* EncodeContext* unused since the terminating-flag belt removal */
     uint32_t n_out = 0;
 
     svt_block_on_mutex(s->mutex);
 
-    /* End of stream: the pcs carrying end_of_sequence_flag (the last real
-     * picture with overlays off, the flagged overlay pcs with overlays on)
-     * is FIFO-ordered after every real picture, so flushing on ITS arrival
-     * is deterministic. There is deliberately no terminating-flag fallback
-     * trigger: that flag is set while real pictures may still be in flight,
-     * and a fallback flush from it races their arrivals (this exact race
-     * shipped nondeterministic output and encoder deadlocks before it was
-     * removed). A stream in which no flagged pcs ever reaches this stage
-     * would hang rather than silently corrupt. */
+    // flush on the EOS-flagged pcs only; the terminating-flag fallback raced in-flight pictures (nondeterministic output / deadlocks)
     const bool eos = pcs->end_of_sequence_flag;
-    /* Low-delay / all-intra: never hold pictures (see file header comment),
-     * but still order arrivals so their neighbour sets are deterministic. */
+    // low-delay/all-intra: never hold, but still order arrivals
     const bool no_hold = (scs->static_config.pred_structure == LOW_DELAY) || scs->allintra;
 
     if (!pcs->is_overlay) {
-        /* Ordered arrival: fill the ring slots in picture order so the
-         * release decisions (and therefore every neighbour set) are
-         * independent of PA thread timing. Normally the predecessor is
-         * already settled and this loop does not spin at all; it only
-         * absorbs genuine reordering between PA threads. In no-hold mode it
-         * fixes which earlier frames are available to the immediate denoise.
-         * Wait WITHOUT a poll cap: RC posts pictures through the same FIFO in
-         * order, so the predecessor is always en route and the earliest
-         * unprocessed picture never waits — no deadlock, just ordered
-         * progress. */
+        // ordered arrival: fill in picture order so releases are PA-timing-independent; predecessor is always en route, so no deadlock
         while (s->watermark_valid ? s->watermark + 1 < pcs->picture_number : pcs->picture_number != 0) {
             svt_release_mutex(s->mutex);
             mcd_wait_short();
             svt_block_on_mutex(s->mutex);
         }
-        /* copy the pixels into the ring slot for this picture number */
         McdSlot* sl = &s->ring[pcs->picture_number % s->ring_len];
-        /* Acquire the slot's buffer object: reuse it when nothing but the
-         * slot itself holds it, otherwise install a fresh one and let the
-         * old one die with its last reader (never recycle data under a live
-         * denoiser). */
+        // reuse the slot buffer iff only the slot holds it; else install fresh (never recycle under a reader)
         McdBufs* b = sl->buf;
         if (b && b->refs == 1) {
             mcd_bufs_reset(b);
         } else {
             if (b) {
                 mcd_bufs_unref(s, b);
-                sl->buf = NULL; /* owning ref dropped: do not leave the slot
-                                   pointing at a buffer the last reader may
-                                   free while the alloc below can fail */
+                sl->buf = NULL; // owning ref dropped; don't leave it dangling if alloc fails
             }
             b = (McdBufs*)mcd_alloc_zeroed(sizeof(*b));
             if (!b) {
-                /* out of memory: settle and pass the picture through
-                 * undenoised rather than dropping it */
+                // OOM: pass the picture through undenoised rather than drop it
                 while (!no_hold && s->hold_count >= SVT_MCD_MAX_RELEASED && n_out < SVT_MCD_MAX_EMITTED) {
                     mcd_release_head(s, out_wrappers, out_pcs, &n_out);
                 }
@@ -1725,9 +1377,8 @@ uint32_t svt_mcd_pa_arrival(void* state, struct PictureParentControlSet* pcs, Eb
             b->build_mutex = svt_create_mutex();
             EB_NO_THROW_ADD_MEM(b->build_mutex, 1, EB_MUTEX);
             if (!b->build_mutex) {
-                /* The state mutex is still held. Do not publish a buffer
-                 * whose lazy cache-build lock could not be created. */
-                EB_FREE(b); /* fresh zeroed allocation owns no subordinate data */
+                // state mutex still held; don't publish a buffer with no build lock
+                EB_FREE(b); // fresh zeroed alloc owns no subordinate data
                 while (!no_hold && s->hold_count >= SVT_MCD_MAX_RELEASED && n_out < SVT_MCD_MAX_EMITTED) {
                     mcd_release_head(s, out_wrappers, out_pcs, &n_out);
                 }
@@ -1748,12 +1399,7 @@ uint32_t svt_mcd_pa_arrival(void* state, struct PictureParentControlSet* pcs, Eb
             }
             sl->buf = b;
         }
-        /* Pre-take the recycled copy buffers for this geometry (cheap,
-         * under the mutex), then run the copy OUTSIDE the mutex: slot
-         * exclusivity is guaranteed by the ordered arrival (no other
-         * picture can touch this slot while ours is unsettled) and
-         * pop_resolve skips invalid buffers, so nothing can observe the
-         * half-copied state or mutate it concurrently. */
+        // pre-take pool buffers under s->mutex; copy runs outside it (ordered arrival gives slot exclusivity)
         {
             McdGeom      g;
             const size_t esz = pcs->enhanced_pic->bit_depth > 8 ? sizeof(uint16_t) : sizeof(uint8_t);
@@ -1761,17 +1407,14 @@ uint32_t svt_mcd_pa_arrival(void* state, struct PictureParentControlSet* pcs, Eb
             const uint32_t np = g.has_chroma ? 3 : 1;
             for (uint32_t p = 0; p < np; ++p) {
                 if (b->pix_buf[p] && b->pix_bytes[p] == (size_t)g.w[p] * g.h[p] * esz) {
-                    continue; /* already owned from the reset path */
+                    continue; // already owned (reset path)
                 }
                 EB_FREE(b->pix_buf[p]);
                 b->pix_buf[p]   = mcd_pix_pool_take(s, p, (size_t)g.w[p] * g.h[p] * esz);
                 b->pix_bytes[p] = b->pix_buf[p] ? (size_t)g.w[p] * g.h[p] * esz : 0;
             }
         }
-        /* In hold mode, the ordered-arrival gate keeps later pictures out of
-         * the ring while this copy runs, so it can happen outside the mutex.
-         * Keep the existing no-hold copy-under-mutex path: the copy is a
-         * short memcpy, and this keeps its slot reservation and copy atomic. */
+        // hold mode copies outside s->mutex; no-hold keeps the copy under it
         int copy_rc;
         if (no_hold) {
             copy_rc = mcd_bufs_copy_pixels(s, b, pcs->enhanced_pic);
@@ -1790,26 +1433,15 @@ uint32_t svt_mcd_pa_arrival(void* state, struct PictureParentControlSet* pcs, Eb
                 s->newest       = pcs->picture_number;
                 s->newest_valid = true;
             }
-            /* settle this picture: arrivals are ordered, so the watermark
-             * simply steps onto it */
+            // ordered arrivals: watermark steps onto it
             mcd_settle_ordered(s, pcs->picture_number);
 
-            /* Eager cache build: the pixels are final and the frame will
-             * later be read as a neighbour strictly through its caches, so
-             * hand the buffer to the helper pool now — the build overlaps
-             * the current head's ME/degrain instead of serializing in
-             * front of a future ME pass. The posted job carries an extra
-             * reference, so the slot cannot recycle the buffer under the
-             * helpers. In no-hold mode the arriving picture is denoised
-             * inline on this very thread below (its search planes are
-             * built right away); queueing it would only risk making that
-             * denoise wait on a helper, so it is skipped there. */
+            // pixels are final, so overlap the eager build with the current head
             if (!no_hold) {
                 mcd_build_post(s, b);
             }
 
             if (no_hold) {
-                /* denoise immediately with whatever neighbours exist */
                 McdPopped pop;
                 pop.wrapper        = pcs_wrapper;
                 pop.pcs            = pcs;
@@ -1817,17 +1449,12 @@ uint32_t svt_mcd_pa_arrival(void* state, struct PictureParentControlSet* pcs, Eb
                 mcd_pop_resolve(s, &pop);
                 mcd_release_popped(s, &pop, out_wrappers, out_pcs, &n_out);
             } else {
-                /* capacity guard: ordered arrivals hold at most tr + 1
-                 * pictures, far below the output capacity; release the head
-                 * early in case that assumption is ever violated (never
-                 * emits past the caller's output capacity) */
+                // capacity guard: ordered arrivals hold <= tr+1
                 while (s->hold_count >= SVT_MCD_MAX_RELEASED && n_out < SVT_MCD_MAX_EMITTED) {
                     mcd_release_head(s, out_wrappers, out_pcs, &n_out);
                 }
                 if (s->hold_count <= SVT_MCD_MAX_RELEASED - 1) {
                     mcd_hold_push(s, pcs_wrapper, pcs, pcs->picture_number);
-                    /* release the head once all its temporal neighbours
-                     * settled */
                     mcd_release_ready_heads(s, out_wrappers, out_pcs, &n_out);
                 } else {
                     out_wrappers[n_out] = pcs_wrapper;
@@ -1836,8 +1463,7 @@ uint32_t svt_mcd_pa_arrival(void* state, struct PictureParentControlSet* pcs, Eb
                 }
             }
         } else {
-            /* could not copy (out of memory): pass the picture through
-             * undenoised rather than dropping it */
+            // copy failed (OOM): pass through undenoised
             out_wrappers[n_out] = pcs_wrapper;
             out_pcs[n_out]      = pcs;
             ++n_out;
@@ -1845,22 +1471,8 @@ uint32_t svt_mcd_pa_arrival(void* state, struct PictureParentControlSet* pcs, Eb
             mcd_release_ready_heads(s, out_wrappers, out_pcs, &n_out);
         }
     } else {
-        /* overlay pictures are not denoised (they do not carry the input
-         * pixels at this stage); forward them untouched. They never occupy
-         * a ring slot, but they DO settle their picture number: later
-         * arrivals must not wait for an overlay in their ordered-arrival
-         * check, and the overlay's number is never a valid neighbour (its
-         * slot stays empty), exactly like the original design.
-         *
-         * The overlay SHARES its base real picture's number, and the real
-         * twin is FIFO-ordered ahead of us. Wait for the twin to settle the
-         * shared number before settling/flushing here: without this gate an
-         * overlay arrival (in particular the EOS-flagged overlay that RC
-         * stamps at end of stream when overlays are on) could settle and
-         * flush while the real twin's pixel copy is still running outside
-         * the state mutex -- popping heads with a mid-copy neighbour
-         * (divergent output) or draining the flush before the twin is held
-         * (stranding it in the hold queue forever: encoder deadlock). */
+        // overlays carry no input pixels: forward untouched, no slot, but settle their number
+        // wait for the FIFO-ahead twin to settle first, else an EOS overlay can flush while the twin's copy runs
         while (s->watermark_valid ? s->watermark < pcs->picture_number : pcs->picture_number != 0) {
             svt_release_mutex(s->mutex);
             mcd_wait_short();
@@ -1874,7 +1486,6 @@ uint32_t svt_mcd_pa_arrival(void* state, struct PictureParentControlSet* pcs, Eb
     }
 
     if (eos && s->hold_count > 0) {
-        /* flush (part of) the holding queue; see mcd_eos_flush */
         mcd_eos_flush(s, out_wrappers, out_pcs, &n_out);
     }
 
