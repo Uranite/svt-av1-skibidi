@@ -135,7 +135,7 @@ Sets the film grain random seed(s) used for grain synthesis. Multiple seeds are 
 
 - `--film-grain -1`
 
-Enables automatic film grain analysis: the encoder estimates the grain strength from the source and applies film grain synthesis automatically. `0` disables film grain, and `1` to `50` set a manual denoising strength. Use it with `--fgs-seed -1` to reduce repeating grain patterns across frames.
+Enables automatic film grain analysis: the encoder estimates the grain strength from the source and applies film grain synthesis automatically. `0` disables film grain, and `1` to `50` set a manual denoising strength. Use it with `--fgs-seed -1` to reduce repeating grain patterns across frames. Also supports still images / `--avif 1` (single-frame spatial analysis in YUV420 and YUV444, defaulting to full color range, with optional `--film-grain-denoise`, `--fgs-multiplier`, and `--fgs-seed`).
 
 - `--fgs-multiplier` *0 to 2*
 

@@ -93,6 +93,29 @@ void svt_aom_noise_tx_filter_c(int32_t block_size, float* block_ptr, const float
     }
 }
 
+void svt_aom_noise_tx_filter_psd(int32_t block_size, float* block_ptr, const float* psd_2d) {
+    const float   k_beta               = 1.1f;
+    const float   k_beta_m1_div_k_beta = (k_beta - 1.0f) / k_beta;
+    const float   k_eps                = 1e-6f;
+    float*        tx_block             = block_ptr;
+    const int32_t n                    = block_size * block_size;
+    for (int32_t i = 0; i < n; ++i) {
+        const float psd = psd_2d[i];
+        if (psd > 0.0f) {
+            const float p = tx_block[0] * tx_block[0] + tx_block[1] * tx_block[1];
+            if (p > k_beta * psd && p > k_eps) {
+                const float val = (p - psd) / AOMMAX(p, k_eps);
+                tx_block[0] *= val;
+                tx_block[1] *= val;
+            } else {
+                tx_block[0] *= k_beta_m1_div_k_beta;
+                tx_block[1] *= k_beta_m1_div_k_beta;
+            }
+        }
+        tx_block += 2;
+    }
+}
+
 void svt_aom_noise_tx_inverse(struct aom_noise_tx_t* noise_tx, float* data) {
     const int32_t n = noise_tx->block_size * noise_tx->block_size;
     noise_tx->ifft(noise_tx->tx_block, noise_tx->temp, data);

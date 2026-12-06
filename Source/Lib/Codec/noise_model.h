@@ -255,8 +255,9 @@ void    svt_aom_noise_model_free(AomNoiseModel* model);
 
 AomNoiseStatus svt_aom_noise_model_update_residual(AomNoiseModel* model, const uint8_t* const data[3],
                                                    const int16_t* const residual[3], int32_t w, int32_t h,
-                                                   const int32_t stride[3], const uint8_t* flat_blocks,
-                                                   int32_t block_size, double residual_scale, double history_weight);
+                                                   const int32_t stride[3], const int32_t chroma_sub_log2[2],
+                                                   const uint8_t* flat_blocks, int32_t block_size,
+                                                   double residual_scale, double history_weight);
 
 /*\brief Save the "latest" estimate into the "combined" estimate.
      *
@@ -293,6 +294,12 @@ int32_t svt_aom_noise_model_get_grain_parameters(AomNoiseModel* const noise_mode
 int32_t svt_aom_wiener_denoise_2d(const uint8_t* const data[3], uint8_t* denoised[3], int32_t w, int32_t h,
                                   int32_t stride[3], int32_t chroma_sub_log2[2], float noise_psd[3], int32_t block_size,
                                   int32_t bit_depth, int32_t use_highbd);
+
+/*!\brief Perform a Wiener filter denoising in 2D using per-frequency 2D noise PSDs. */
+int32_t svt_aom_wiener_denoise_2d_psd(const uint8_t* const data[3], uint8_t* denoised[3], int32_t w, int32_t h,
+                                      int32_t stride[3], int32_t chroma_sub_log2[2],
+                                      const float* const noise_psd_2d[3], int32_t block_size, int32_t bit_depth,
+                                      int32_t use_highbd);
 
 struct AomDenoiseAndModel;
 

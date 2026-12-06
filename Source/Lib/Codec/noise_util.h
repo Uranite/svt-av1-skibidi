@@ -46,6 +46,11 @@ void svt_aom_noise_tx_forward(struct aom_noise_tx_t* aom_noise_tx, const float* 
 // aom_noise_tx_add_energy.
 void svt_aom_noise_tx_filter_c(int32_t block_size, float* block_ptr, const float psd);
 
+// Filters aom_noise_tx's internal data using a per-frequency 2D noise power
+// spectral density array of size block_size * block_size. Bins with psd <= 0
+// are left unmodified.
+void svt_aom_noise_tx_filter_psd(int32_t block_size, float* block_ptr, const float* psd_2d);
+
 // Performs an inverse transform using the internal transform data.
 // For compatibility with existing SIMD implementations, "data" must be 32-byte
 // aligned.

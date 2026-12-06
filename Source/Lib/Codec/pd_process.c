@@ -3501,6 +3501,7 @@ static void av1_generate_rps_info(PictureParentControlSet* pcs, EncodeContext* e
     }
 }
 
+bool             svt_aom_is_input_luma_dominant(const EbPictureBufferDesc* input_pic);
 /***************************************************************************************************
 // Refresh picture analysis after input preprocessing
 ***************************************************************************************************/
@@ -3514,8 +3515,8 @@ static void refresh_picture_analysis(PictureParentControlSet* pcs) {
     pa_ref_obj_             = (EbPaReferenceObject*)pcs->pa_ref_pic_wrapper->object_ptr;
     input_padded_pic        = (EbPictureBufferDesc*)pa_ref_obj_->input_padded_pic;
 
-    // Pad pictures to multiple min cu size
-    svt_aom_pad_picture_to_multiple_of_min_blk_size_dimensions(scs, input_pic);
+    // Re-pad edge multiples and outer borders after in-place preprocessing
+    svt_aom_pad_input_pictures(scs, input_pic);
 
     // Pre processing operations performed on the input picture
     svt_aom_picture_pre_processing_operations(pcs, scs);
@@ -3543,14 +3544,21 @@ static void refresh_picture_analysis(PictureParentControlSet* pcs) {
 
     // Pad input picture to complete border SBs
     svt_aom_pad_picture_to_multiple_of_sb_dimensions(input_padded_pic);
-    // 1/4 & 1/16 input picture downsampling through filtering
-    svt_aom_downsample_filtering_input_picture(pcs,
-                                               input_padded_pic,
-                                               (EbPictureBufferDesc*)pa_ref_obj_->quarter_downsampled_picture_ptr,
-                                               (EbPictureBufferDesc*)pa_ref_obj_->sixteenth_downsampled_picture_ptr);
+    // 1/4 & 1/16 input picture downsampling through filtering (allocated only when !allintra)
+    if (!scs->allintra) {
+        svt_aom_downsample_filtering_input_picture(pcs,
+                                                   input_padded_pic,
+                                                   (EbPictureBufferDesc*)pa_ref_obj_->quarter_downsampled_picture_ptr,
+                                                   (EbPictureBufferDesc*)pa_ref_obj_->sixteenth_downsampled_picture_ptr);
+    }
 
     // Gathering statistics of input picture, including Variance Calculation, Histogram Bins
     svt_aom_gathering_picture_statistics(scs, pcs, input_padded_pic, pa_ref_obj_->sixteenth_downsampled_picture_ptr);
+    pa_ref_obj_->avg_luma = pcs->avg_luma;
+    pcs->sc_aa_detected   = false;
+    if (scs->static_config.level_of_parallelism != 1 && scs->detect_luma_dominant_input) {
+        pcs->is_luma_dominant_input = svt_aom_is_input_luma_dominant(pcs->chroma_downsampled_pic);
+    }
 }
 
 void perform_simple_picture_analysis_for_overlay(PictureParentControlSet* pcs) {
@@ -4530,7 +4538,6 @@ static void copy_tf_params(SequenceControlSet* scs, PictureParentControlSet* pcs
 
 void svt_aom_is_screen_content(PictureParentControlSet* pcs);
 void svt_aom_is_screen_content_antialiasing_aware(PictureParentControlSet* pcs);
-bool svt_aom_is_input_luma_dominant(const EbPictureBufferDesc* input_pic);
 
 /*
 * Update the list0 count try and the list1 count try based on the Enc-Mode, whether BASE or not, whether SC or not
@@ -5504,32 +5511,58 @@ EbErrorType svt_aom_picture_decision_kernel_iter(void* context) {
 #if CONFIG_ENABLE_FILM_GRAIN
         if (scs->static_config.film_grain_denoise_strength == -1 && !scs->static_config.fgs_table &&
             !pcs->has_film_grain_event) {
-            const bool           mcd_fgs = pcs->mcd_fgs_pic != NULL; // auto FGS: estimate grain from pre-denoise snapshot
-            EbPictureBufferDesc* source  = mcd_fgs ? pcs->mcd_fgs_pic : pcs->enhanced_pic;
-            if (!ctx->film_grain_analysis) {
-                ctx->film_grain_analysis = svt_aom_fga_create(source->width, source->height, source->bit_depth);
+            const bool           mcd_fgs  = pcs->mcd_fgs_pic != NULL; // auto FGS: estimate grain from pre-denoise snapshot
+            EbPictureBufferDesc* source   = mcd_fgs ? pcs->mcd_fgs_pic : pcs->enhanced_pic;
+            const uint32_t       active_w = source->width > scs->pad_right ? source->width - scs->pad_right : 0;
+            const uint32_t       active_h = source->height > scs->pad_bottom ? source->height - scs->pad_bottom : 0;
+            const uint32_t       min_dim  = scs->static_config.avif ? 16u : 32u;
+            if (active_w < min_dim || active_h < min_dim) {
+                const uint16_t seed                  = pcs->frm_hdr.film_grain_params.random_seed;
+                memset(&pcs->frm_hdr.film_grain_params, 0, sizeof(pcs->frm_hdr.film_grain_params));
+                pcs->frm_hdr.film_grain_params.random_seed = seed;
+                pcs->frm_hdr.film_grain_params.bit_depth   = source->bit_depth;
+            } else {
+                const EbColorRange effective_range = scs->static_config.color_range_provided
+                    ? scs->static_config.color_range
+                    : (scs->static_config.avif ? EB_CR_FULL_RANGE : EB_CR_STUDIO_RANGE);
+                const SvtFgaConfig fga_cfg         = {
+                    .width         = (int)source->width,
+                    .height        = (int)source->height,
+                    .active_width  = (int)active_w,
+                    .active_height = (int)active_h,
+                    .bit_depth     = (int)source->bit_depth,
+                    .color_format  = source->color_format,
+                    .color_range   = effective_range,
+                    .still_picture = scs->static_config.avif,
+                };
+                if (!svt_aom_fga_matches(ctx->film_grain_analysis, &fga_cfg)) {
+                    svt_aom_fga_free(ctx->film_grain_analysis);
+                    ctx->film_grain_analysis = svt_aom_fga_create_ex(&fga_cfg);
+                }
+                PictureParentControlSet* next     = (!scs->static_config.avif && scs->scd_delay) ? pcs->pd_window[2]
+                                                                                                  : NULL;
+                EbPictureBufferDesc*     next_pic = NULL;
+                if (next) {
+                    next_pic = next->mcd_fgs_pic ? next->mcd_fgs_pic : next->enhanced_pic;
+                }
+                if (!ctx->film_grain_analysis ||
+                    !svt_aom_fga_run(ctx->film_grain_analysis,
+                                     source,
+                                     next_pic,
+                                     pcs->scene_change_flag,
+                                     mcd_fgs ? 0 : scs->static_config.film_grain_denoise_apply,
+                                     &pcs->frm_hdr.film_grain_params)) {
+                    SVT_ERROR("Automatic film grain analysis failed\n");
+                    CHECK_REPORT_ERROR_NC(enc_ctx->app_callback_ptr, EB_ErrorUndefined);
+                    svt_release_object(in_results_wrapper_ptr);
+                    return EB_ErrorUndefined;
+                }
+                if (scs->static_config.film_grain_denoise_apply && !mcd_fgs &&
+                    pcs->frm_hdr.film_grain_params.apply_grain) {
+                    refresh_picture_analysis(pcs);
+                }
+                svt_aom_fga_apply_multiplier(&pcs->frm_hdr.film_grain_params, scs->static_config.fgs_multiplier);
             }
-            PictureParentControlSet* next     = scs->scd_delay ? pcs->pd_window[2] : NULL;
-            EbPictureBufferDesc*     next_pic = NULL;
-            if (next) {
-                next_pic = next->mcd_fgs_pic ? next->mcd_fgs_pic : next->enhanced_pic;
-            }
-            if (!ctx->film_grain_analysis ||
-                !svt_aom_fga_run(ctx->film_grain_analysis,
-                                 source,
-                                 next_pic,
-                                 pcs->scene_change_flag,
-                                 mcd_fgs ? 0 : scs->static_config.film_grain_denoise_apply,
-                                 &pcs->frm_hdr.film_grain_params)) {
-                SVT_ERROR("Automatic film grain analysis failed\n");
-                CHECK_REPORT_ERROR_NC(enc_ctx->app_callback_ptr, EB_ErrorUndefined);
-                svt_release_object(in_results_wrapper_ptr);
-                return EB_ErrorUndefined;
-            }
-            if (scs->static_config.film_grain_denoise_apply && !mcd_fgs) {
-                refresh_picture_analysis(pcs);
-            }
-            svt_aom_fga_apply_multiplier(&pcs->frm_hdr.film_grain_params, scs->static_config.fgs_multiplier);
         }
         if (pcs->mcd_fgs_pic) { // consumed; release so event/table frames don't leak
             EB_DELETE(pcs->mcd_fgs_pic);

@@ -7,10 +7,12 @@
  * PATENTS.md for details.
  */
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
-#include <algorithm>
+#include <random>
 #include <vector>
 
 #include "app_film_grain.h"
@@ -409,5 +411,206 @@ INSTANTIATE_TEST_SUITE_P(TemporalGrain, FilmGrainBitstreamTest,
                                            GrainParam{10, false, false},
                                            GrainParam{10, true, false},
                                            GrainParam{10, true, true}));
+
+struct AvifAutoGrainParam {
+    uint32_t width;
+    uint32_t height;
+    uint8_t bit_depth;
+    EbColorFormat color_format;
+    bool denoise;
+    bool noisy;
+    float multiplier;
+};
+
+void encode_avif_auto_grain(const AvifAutoGrainParam& prm, Packets* packets) {
+    EbComponentType* enc = nullptr;
+    EbSvtAv1EncConfiguration cfg{};
+    ASSERT_EQ(EB_ErrorNone, svt_av1_enc_init_handle(&enc, &cfg));
+    cfg.avif = true;
+    cfg.source_width = prm.width;
+    cfg.source_height = prm.height;
+    cfg.encoder_bit_depth = prm.bit_depth;
+    cfg.encoder_color_format = prm.color_format;
+    cfg.profile = (prm.color_format == EB_YUV444) ? HIGH_PROFILE : MAIN_PROFILE;
+    cfg.enc_mode = 8;
+    cfg.level_of_parallelism = 1;
+    cfg.qp = 26;
+    cfg.film_grain_denoise_strength = -1;
+    cfg.film_grain_denoise_apply = prm.denoise ? 1 : 0;
+    cfg.fgs_multiplier = prm.multiplier;
+    ASSERT_EQ(EB_ErrorNone, svt_av1_enc_set_parameter(enc, &cfg));
+    ASSERT_EQ(EB_ErrorNone, svt_av1_enc_init(enc));
+
+    const uint32_t ss_x = (prm.color_format == EB_YUV444) ? 0 : 1;
+    const uint32_t ss_y = (prm.color_format == EB_YUV444) ? 0 : 1;
+    const uint32_t cw = (prm.width + ss_x) >> ss_x;
+    const uint32_t ch = (prm.height + ss_y) >> ss_y;
+    const uint32_t bps = (prm.bit_depth > 8) ? 2 : 1;
+    const int scale = (prm.bit_depth > 8) ? 4 : 1;
+    const int max_val = (1 << prm.bit_depth) - 1;
+
+    std::vector<uint8_t> y_buf(prm.width * prm.height * bps);
+    std::vector<uint8_t> u_buf(cw * ch * bps);
+    std::vector<uint8_t> v_buf(cw * ch * bps);
+    std::mt19937 rng(2026);
+    std::normal_distribution<double> noise(0.0, 5.0);
+
+    auto fill_plane = [&](uint8_t* dst, uint32_t w, uint32_t h, bool is_luma) {
+        for (uint32_t y = 0; y < h; ++y) {
+            for (uint32_t x = 0; x < w; ++x) {
+                const double base = is_luma ? (4.0 + (247.0 * x) / std::max(1u, w)) : 128.0;
+                const double n = prm.noisy ? (is_luma ? noise(rng) : noise(rng) * 0.5) : 0.0;
+                const int sample = std::max(0, std::min(max_val, (int)std::round((base + n) * scale)));
+                if (bps == 2) {
+                    reinterpret_cast<uint16_t*>(dst)[y * w + x] = static_cast<uint16_t>(sample);
+                } else {
+                    dst[y * w + x] = static_cast<uint8_t>(sample);
+                }
+            }
+        }
+    };
+    fill_plane(y_buf.data(), prm.width, prm.height, true);
+    fill_plane(u_buf.data(), cw, ch, false);
+    fill_plane(v_buf.data(), cw, ch, false);
+
+    EbSvtIOFormat io{};
+    io.luma = y_buf.data();
+    io.cb = u_buf.data();
+    io.cr = v_buf.data();
+    io.y_stride = prm.width;
+    io.cb_stride = cw;
+    io.cr_stride = cw;
+
+    EbBufferHeaderType in{};
+    in.size = sizeof(in);
+    in.p_buffer = reinterpret_cast<uint8_t*>(&io);
+    in.n_filled_len = static_cast<uint32_t>(y_buf.size() + u_buf.size() + v_buf.size());
+    in.pts = 0;
+    in.pic_type = EB_AV1_INVALID_PICTURE;
+    ASSERT_EQ(EB_ErrorNone, svt_av1_enc_send_picture(enc, &in));
+
+    EbBufferHeaderType eos_in{};
+    eos_in.size = sizeof(eos_in);
+    eos_in.flags = EB_BUFFERFLAG_EOS;
+    eos_in.pic_type = EB_AV1_INVALID_PICTURE;
+    ASSERT_EQ(EB_ErrorNone, svt_av1_enc_send_picture(enc, &eos_in));
+
+    bool eos = false;
+    while (!eos) {
+        EbBufferHeaderType* out = nullptr;
+        const EbErrorType ret = svt_av1_enc_get_packet(enc, &out, 1);
+        if (ret == EB_ErrorNone) {
+            eos = (out->flags & EB_BUFFERFLAG_EOS) != 0;
+            if (out->n_filled_len) {
+                packets->emplace_back(out->p_buffer, out->p_buffer + out->n_filled_len);
+            }
+            svt_av1_enc_release_out_buffer(&out);
+        }
+    }
+    EXPECT_EQ(EB_ErrorNone, svt_av1_enc_deinit(enc));
+    EXPECT_EQ(EB_ErrorNone, svt_av1_enc_deinit_handle(enc));
+}
+
+void decode_avif_noise(const Packets& packets, uint64_t* energy_out,
+                       int* min_luma_out, int* max_luma_out) {
+    aom_codec_ctx_t decoders[2]{};
+    for (int i = 0; i < 2; ++i) {
+        ASSERT_EQ(AOM_CODEC_OK, aom_codec_dec_init(&decoders[i], aom_codec_av1_dx(), nullptr, 0));
+        ASSERT_EQ(AOM_CODEC_OK, aom_codec_control(&decoders[i], AV1D_SET_SKIP_FILM_GRAIN, i));
+    }
+    uint64_t sum = 0;
+    int min_y = 65535, max_y = 0;
+    unsigned decoded_frames = 0;
+    for (const auto& packet : packets) {
+        for (auto& decoder : decoders) {
+            ASSERT_EQ(AOM_CODEC_OK, aom_codec_decode(&decoder, packet.data(), packet.size(), nullptr))
+                << aom_codec_error_detail(&decoder);
+        }
+        aom_codec_iter_t iters[2]{};
+        aom_image_t* image;
+        while ((image = aom_codec_get_frame(&decoders[0], &iters[0]))) {
+            aom_image_t* clean = aom_codec_get_frame(&decoders[1], &iters[1]);
+            ASSERT_NE(nullptr, clean);
+            ++decoded_frames;
+            for (int plane = 0; plane < 3; ++plane) {
+                const unsigned sx = plane ? image->x_chroma_shift : 0;
+                const unsigned sy = plane ? image->y_chroma_shift : 0;
+                const unsigned width = (image->d_w + sx) >> sx;
+                const unsigned height = (image->d_h + sy) >> sy;
+                for (unsigned y = 0; y < height; ++y) {
+                    const uint8_t* row = image->planes[plane] + y * image->stride[plane];
+                    const uint8_t* clean_row = clean->planes[plane] + y * clean->stride[plane];
+                    for (unsigned x = 0; x < width; ++x) {
+                        const int v = (image->fmt & AOM_IMG_FMT_HIGHBITDEPTH)
+                            ? reinterpret_cast<const uint16_t*>(row)[x]
+                            : row[x];
+                        const int vc = (image->fmt & AOM_IMG_FMT_HIGHBITDEPTH)
+                            ? reinterpret_cast<const uint16_t*>(clean_row)[x]
+                            : clean_row[x];
+                        const int diff = v - vc;
+                        sum += static_cast<uint64_t>(diff * diff);
+                        if (plane == 0) {
+                            min_y = std::min(min_y, v);
+                            max_y = std::max(max_y, v);
+                        }
+                    }
+                }
+            }
+        }
+        EXPECT_EQ(nullptr, aom_codec_get_frame(&decoders[1], &iters[1]));
+    }
+    for (auto& decoder : decoders) {
+        EXPECT_EQ(AOM_CODEC_OK, aom_codec_destroy(&decoder));
+    }
+    ASSERT_EQ(1u, decoded_frames);
+    *energy_out = sum;
+    if (min_luma_out) *min_luma_out = min_y;
+    if (max_luma_out) *max_luma_out = max_y;
+}
+
+class AvifAutoFilmGrainTest : public ::testing::TestWithParam<AvifAutoGrainParam> {};
+
+TEST_P(AvifAutoFilmGrainTest, EncodesAndDecodesStillImage) {
+    const AvifAutoGrainParam prm = GetParam();
+    Packets packets;
+    ASSERT_NO_FATAL_FAILURE(encode_avif_auto_grain(prm, &packets));
+    ASSERT_FALSE(packets.empty());
+
+    svt_av1_e2e_tools::SequenceHeaderParser parser;
+    RefDecoder::StreamInfo info{};
+    for (const auto& pkt : packets) {
+        parser.input_obu_data(pkt.data(), static_cast<uint32_t>(pkt.size()), &info);
+    }
+    EXPECT_TRUE(info.still_pic);
+
+    uint64_t energy = 0;
+    int min_y = 0, max_y = 0;
+    ASSERT_NO_FATAL_FAILURE(decode_avif_noise(packets, &energy, &min_y, &max_y));
+    const bool expect_grain = prm.noisy && prm.multiplier > 0.0f && prm.width >= 16 && prm.height >= 16;
+    if (expect_grain) {
+        EXPECT_EQ(1, info.film_grain_params_present);
+        EXPECT_GT(energy, 0u);
+        const int scale = prm.bit_depth > 8 ? 4 : 1;
+        // Full-range AVIF must not clip to studio [16, 235].
+        EXPECT_LT(min_y, 15 * scale);
+        EXPECT_GT(max_y, 236 * scale);
+    } else {
+        EXPECT_EQ(0u, energy);
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    AvifStillAutoGrain, AvifAutoFilmGrainTest,
+    ::testing::Values(
+        AvifAutoGrainParam{192, 128, 8, EB_YUV420, false, true, 1.0f},
+        AvifAutoGrainParam{192, 128, 8, EB_YUV420, true, true, 1.0f},
+        AvifAutoGrainParam{192, 128, 10, EB_YUV420, true, true, 1.0f},
+        AvifAutoGrainParam{192, 128, 8, EB_YUV444, true, true, 1.0f},
+        AvifAutoGrainParam{192, 128, 10, EB_YUV444, true, true, 1.0f},
+        AvifAutoGrainParam{131, 97, 8, EB_YUV420, true, true, 1.0f},
+        AvifAutoGrainParam{131, 97, 10, EB_YUV444, true, true, 1.0f},
+        AvifAutoGrainParam{192, 128, 8, EB_YUV420, false, false, 1.0f},
+        AvifAutoGrainParam{192, 128, 8, EB_YUV420, false, true, 0.0f},
+        AvifAutoGrainParam{12, 12, 8, EB_YUV420, true, true, 1.0f}));
 #endif
 }  // namespace

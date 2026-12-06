@@ -1256,16 +1256,17 @@ static AomNoiseStatus noise_model_update(AomNoiseModel* model, const uint8_t* co
 
 AomNoiseStatus svt_aom_noise_model_update_residual(AomNoiseModel* model, const uint8_t* const data[3],
                                                    const int16_t* const residual[3], int32_t w, int32_t h,
-                                                   const int32_t stride[3], const uint8_t* flat_blocks,
-                                                   int32_t block_size, double residual_scale, double history_weight) {
-    int32_t chroma_sub_log2[2] = {1, 1};
+                                                   const int32_t stride[3], const int32_t chroma_sub_log2[2],
+                                                   const uint8_t* flat_blocks, int32_t block_size,
+                                                   double residual_scale, double history_weight) {
+    int32_t sub[2] = {chroma_sub_log2 ? chroma_sub_log2[0] : 1, chroma_sub_log2 ? chroma_sub_log2[1] : 1};
     return noise_model_update_internal(model,
                                        data,
                                        data,
                                        w,
                                        h,
                                        stride,
-                                       chroma_sub_log2,
+                                       sub,
                                        flat_blocks,
                                        block_size,
                                        residual,
@@ -2103,23 +2104,25 @@ static const float* get_half_cos_window(int32_t block_size) {
                                              int32_t   chroma_sub_h,                                                    \
                                              int32_t   block_size,                                                      \
                                              float     block_normalization) {                                           \
-        for (int32_t y = 0; y < (h >> chroma_sub_h); ++y) {                                                             \
-            for (int32_t x = 0; x < (w >> chroma_sub_w); ++x) {                                                         \
+        const int32_t cw = (w + chroma_sub_w) >> chroma_sub_w;                                                          \
+        const int32_t ch = (h + chroma_sub_h) >> chroma_sub_h;                                                          \
+        for (int32_t y = 0; y < ch; ++y) {                                                                              \
+            for (int32_t x = 0; x < cw; ++x) {                                                                          \
                 const int32_t result_idx = (y + (block_size >> chroma_sub_h)) * result_stride + x +                     \
                     (block_size >> chroma_sub_w);                                                                       \
                 INT_TYPE    new_val      = (INT_TYPE)AOMMIN(AOMMAX(result[result_idx] * block_normalization + 0.5f, 0), \
                                                             block_normalization);                                       \
                 const float err          = -(((float)new_val) / block_normalization - result[result_idx]);              \
                 denoised[y * stride + x] = new_val;                                                                     \
-                if (x + 1 < (w >> chroma_sub_w)) {                                                                      \
+                if (x + 1 < cw) {                                                                                       \
                     result[result_idx + 1] += err * 7.0f / 16.0f;                                                       \
                 }                                                                                                       \
-                if (y + 1 < (h >> chroma_sub_h)) {                                                                      \
+                if (y + 1 < ch) {                                                                                       \
                     if (x > 0) {                                                                                        \
                         result[result_idx + result_stride - 1] += err * 3.0f / 16.0f;                                   \
                     }                                                                                                   \
                     result[result_idx + result_stride] += err * 5.0f / 16.0f;                                           \
-                    if (x + 1 < (w >> chroma_sub_w)) {                                                                  \
+                    if (x + 1 < cw) {                                                                                   \
                         result[result_idx + result_stride + 1] += err * 1.0f / 16.0f;                                   \
                     }                                                                                                   \
                 }                                                                                                       \
@@ -2140,9 +2143,10 @@ void svt_av1_apply_window_function_to_plane_c(int32_t y_size, int32_t x_size, fl
     }
 }
 
-int32_t svt_aom_wiener_denoise_2d(const uint8_t* const data[3], uint8_t* denoised[3], int32_t w, int32_t h,
-                                  int32_t stride[3], int32_t chroma_sub[2], float noise_psd[3], int32_t block_size,
-                                  int32_t bit_depth, int32_t use_highbd) {
+static int32_t wiener_denoise_2d_internal(const uint8_t* const data[3], uint8_t* denoised[3], int32_t w, int32_t h,
+                                          int32_t stride[3], int32_t chroma_sub[2], const float noise_psd[3],
+                                          const float* const noise_psd_2d[3], int32_t block_size, int32_t bit_depth,
+                                          int32_t use_highbd) {
     const float *window_full = NULL, *window_chroma = NULL;
     float*       plane = NULL;
     DECLARE_ALIGNED(32, float, *block);
@@ -2192,6 +2196,8 @@ int32_t svt_aom_wiener_denoise_2d(const uint8_t* const data[3], uint8_t* denoise
         AomFlatBlockFinder*    block_finder    = &block_finder_full;
         const int32_t          chroma_sub_h    = c > 0 ? chroma_sub[1] : 0;
         const int32_t          chroma_sub_w    = c > 0 ? chroma_sub[0] : 0;
+        const int32_t          plane_w         = (w + chroma_sub_w) >> chroma_sub_w;
+        const int32_t          plane_h         = (h + chroma_sub_h) >> chroma_sub_h;
         struct aom_noise_tx_t* tx              = (c > 0 && chroma_sub[0] > 0) ? tx_chroma : tx_full;
         if (!data[c] || !denoised[c]) {
             continue;
@@ -2210,8 +2216,8 @@ int32_t svt_aom_wiener_denoise_2d(const uint8_t* const data[3], uint8_t* denoise
                         const int32_t pixels_per_block = (block_size >> chroma_sub_w) * (block_size >> chroma_sub_h);
                         svt_aom_flat_block_finder_extract_block(block_finder,
                                                                 data[c],
-                                                                w >> chroma_sub_w,
-                                                                h >> chroma_sub_h,
+                                                                plane_w,
+                                                                plane_h,
                                                                 stride[c],
                                                                 bx * (block_size >> chroma_sub_w) + offsx,
                                                                 by * (block_size >> chroma_sub_h) + offsy,
@@ -2219,7 +2225,11 @@ int32_t svt_aom_wiener_denoise_2d(const uint8_t* const data[3], uint8_t* denoise
                                                                 block_d);
                         svt_av1_pointwise_multiply(window_function, plane, block, plane_d, block_d, pixels_per_block);
                         svt_aom_noise_tx_forward(tx, block);
-                        svt_aom_noise_tx_filter(tx->block_size, tx->tx_block, noise_psd[c]);
+                        if (noise_psd_2d && noise_psd_2d[c]) {
+                            svt_aom_noise_tx_filter_psd(tx->block_size, tx->tx_block, noise_psd_2d[c]);
+                        } else if (noise_psd) {
+                            svt_aom_noise_tx_filter(tx->block_size, tx->tx_block, noise_psd[c]);
+                        }
                         svt_aom_noise_tx_inverse(tx, block);
 
                         // Apply window function to the plane approximation (we will apply
@@ -2273,6 +2283,20 @@ int32_t svt_aom_wiener_denoise_2d(const uint8_t* const data[3], uint8_t* denoise
         svt_aom_noise_tx_free(tx_chroma);
     }
     return init_success;
+}
+
+int32_t svt_aom_wiener_denoise_2d(const uint8_t* const data[3], uint8_t* denoised[3], int32_t w, int32_t h,
+                                  int32_t stride[3], int32_t chroma_sub[2], float noise_psd[3], int32_t block_size,
+                                  int32_t bit_depth, int32_t use_highbd) {
+    return wiener_denoise_2d_internal(
+        data, denoised, w, h, stride, chroma_sub, noise_psd, NULL, block_size, bit_depth, use_highbd);
+}
+
+int32_t svt_aom_wiener_denoise_2d_psd(const uint8_t* const data[3], uint8_t* denoised[3], int32_t w, int32_t h,
+                                      int32_t stride[3], int32_t chroma_sub[2], const float* const noise_psd_2d[3],
+                                      int32_t block_size, int32_t bit_depth, int32_t use_highbd) {
+    return wiener_denoise_2d_internal(
+        data, denoised, w, h, stride, chroma_sub, NULL, noise_psd_2d, block_size, bit_depth, use_highbd);
 }
 
 static void denoise_and_model_dctor(EbPtr p) {

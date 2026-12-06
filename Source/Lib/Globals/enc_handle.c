@@ -4252,6 +4252,21 @@ static void set_param_based_on_input(SequenceControlSet* scs) {
     }
 
 #if CONFIG_ENABLE_FILM_GRAIN
+    {
+        const uint32_t active_w    = scs->max_input_luma_width - scs->max_input_pad_right;
+        const uint32_t active_h    = scs->max_input_luma_height - scs->max_input_pad_bottom;
+        const uint32_t min_fga_dim = scs->static_config.avif ? 16u : 32u;
+        if (scs->static_config.film_grain_denoise_strength == -1 &&
+            (active_w < min_fga_dim || active_h < min_fga_dim)) {
+            SVT_WARN("Automatic film grain analysis requires at least %ux%u input; disabling film grain.\n",
+                     min_fga_dim,
+                     min_fga_dim);
+            scs->static_config.film_grain_denoise_strength = 0;
+            scs->seq_header.film_grain_params_present      = (uint8_t)(scs->static_config.fgs_table != NULL ||
+                                                                       scs->static_config.noise_strength > 0 ||
+                                                                       scs->static_config.photon_noise_iso > 0);
+        }
+    }
     // Film grain analysis needs a lookahead frame; disable it in low-delay (no future frames) to avoid a pipeline
     // deadlock.
     if (scs->static_config.film_grain_denoise_strength == -1 && !allintra) {
@@ -4440,7 +4455,7 @@ static void set_param_based_on_input(SequenceControlSet* scs) {
     }
     if (scs->static_config.noise_strength > 0) {
         // Check if film-grain-denoise is also enabled (should be disabled if fgs_table is present)
-        if (scs->static_config.film_grain_denoise_strength > 0) {
+        if (scs->static_config.film_grain_denoise_strength != 0) {
             SVT_WARN(
                 "Both film-grain-denoise and noise strength were specified; film-grain-denoise will be disabled.\n");
             scs->static_config.film_grain_denoise_strength = 0;

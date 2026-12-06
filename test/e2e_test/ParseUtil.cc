@@ -272,48 +272,48 @@ EbErrorType read_sequence_header_obu(Bitstrm *bs, SeqHeader *seq_header) {
                 read_decoder_model_info(bs, &seq_header->decoder_model_info);
         } else
             seq_header->decoder_model_info_present_flag = 0;
-    }
 
-    seq_header->initial_display_delay_present_flag =
-        svt_aom_dec_get_bits(bs, 1);
-    seq_header->operating_points_cnt_minus_1 =
-        svt_aom_dec_get_bits(bs, OP_POINTS_CNT_MINUS_1_BITS);
-    for (int i = 0; i <= seq_header->operating_points_cnt_minus_1; i++) {
-        seq_header->operating_point[i].op_idc =
-            svt_aom_dec_get_bits(bs, OP_POINTS_IDC_BITS);
-        seq_header->operating_point[i].seq_level_idx =
-            svt_aom_dec_get_bits(bs, LEVEL_BITS);
-        if (!is_valid_seq_level_idx(
-                seq_header->operating_point[i].seq_level_idx))
-            return EB_Corrupt_Frame;
-        if (seq_header->operating_point[i].seq_level_idx > 7) {
-            seq_header->operating_point[i].seq_tier =
-                svt_aom_dec_get_bits(bs, 1);
-        } else
-            seq_header->operating_point[i].seq_tier = 0;
+        seq_header->initial_display_delay_present_flag =
+            svt_aom_dec_get_bits(bs, 1);
+        seq_header->operating_points_cnt_minus_1 =
+            svt_aom_dec_get_bits(bs, OP_POINTS_CNT_MINUS_1_BITS);
+        for (int i = 0; i <= seq_header->operating_points_cnt_minus_1; i++) {
+            seq_header->operating_point[i].op_idc =
+                svt_aom_dec_get_bits(bs, OP_POINTS_IDC_BITS);
+            seq_header->operating_point[i].seq_level_idx =
+                svt_aom_dec_get_bits(bs, LEVEL_BITS);
+            if (!is_valid_seq_level_idx(
+                    seq_header->operating_point[i].seq_level_idx))
+                return EB_Corrupt_Frame;
+            if (seq_header->operating_point[i].seq_level_idx > 7) {
+                seq_header->operating_point[i].seq_tier =
+                    svt_aom_dec_get_bits(bs, 1);
+            } else
+                seq_header->operating_point[i].seq_tier = 0;
 
-        if (seq_header->decoder_model_info_present_flag) {
-            seq_header->operating_point[i].decoder_model_present_for_this_op =
-                svt_aom_dec_get_bits(bs, 1);
-            if (seq_header->operating_point[i]
-                    .decoder_model_present_for_this_op)
-                read_operating_params_info(
-                    bs,
-                    &seq_header->operating_point[i].operating_parameters_info,
-                    &seq_header->decoder_model_info,
-                    i);
-        } else
-            seq_header->operating_point[i].decoder_model_present_for_this_op =
-                0;
+            if (seq_header->decoder_model_info_present_flag) {
+                seq_header->operating_point[i].decoder_model_present_for_this_op =
+                    svt_aom_dec_get_bits(bs, 1);
+                if (seq_header->operating_point[i]
+                        .decoder_model_present_for_this_op)
+                    read_operating_params_info(
+                        bs,
+                        &seq_header->operating_point[i].operating_parameters_info,
+                        &seq_header->decoder_model_info,
+                        i);
+            } else
+                seq_header->operating_point[i].decoder_model_present_for_this_op =
+                    0;
 
-        if (seq_header->initial_display_delay_present_flag) {
-            seq_header->operating_point[i]
-                .initial_display_delay_present_for_this_op =
-                svt_aom_dec_get_bits(bs, 1);
-            if (seq_header->operating_point[i]
-                    .initial_display_delay_present_for_this_op)
-                seq_header->operating_point[i].initial_display_delay =
-                    svt_aom_dec_get_bits(bs, 4) + 1;
+            if (seq_header->initial_display_delay_present_flag) {
+                seq_header->operating_point[i]
+                    .initial_display_delay_present_for_this_op =
+                    svt_aom_dec_get_bits(bs, 1);
+                if (seq_header->operating_point[i]
+                        .initial_display_delay_present_for_this_op)
+                    seq_header->operating_point[i].initial_display_delay =
+                        svt_aom_dec_get_bits(bs, 4) + 1;
+            }
         }
     }
 
