@@ -14,6 +14,7 @@
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
 #include "mc_denoise_dfttest_ctx.h"
+#include "common_dsp_rtcd.h"
 
 #define MCD_NEON_DFT_EPS (1e-15f)
 #define MCD_NEON_DFT_LANES 4
@@ -183,7 +184,7 @@ static void mcd_dfttest_group_neon(const struct McdDftCtx* ctx, const float* pad
     }
 }
 
-void mcd_neon_dfttest_band(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph,
+void svt_mcd_simd_dfttest_band_neon(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph,
                             int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end, float* acc,
                             float* fft_buf) {
     if (ctx->sbsize != MCD_DFT_N) {
@@ -210,7 +211,7 @@ void mcd_neon_dfttest_band(const struct McdDftCtx* ctx, const float* pad, uint32
     }
 }
 
-int mcd_neon_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth) {
+int svt_mcd_simd_dfttest_plane_with_ctx_neon(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth) {
     if (!ctx || !src || !dst || !src->data || (bitdepth != 8 && bitdepth != 10 && bitdepth != 12) ||
         src->highbd != (bitdepth > 8)) {
         return MCD_ERR_PARAM;

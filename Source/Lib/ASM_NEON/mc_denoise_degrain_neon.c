@@ -13,8 +13,9 @@
 
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
+#include "common_dsp_rtcd.h"
 
-void mcd_neon_degrain_blk_u8(uint8_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
+void svt_mcd_simd_degrain_blk_u8_neon(uint8_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
                              const uint8_t* const* refs, const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc,
                              const uint16_t* wrefs, uint32_t bw, uint32_t bh) {
     const uint16x8_t v128  = vdupq_n_u16(128);
@@ -67,7 +68,7 @@ void mcd_neon_degrain_blk_u8(uint8_t* dst, int32_t dst_stride, const uint8_t* sr
     }
 }
 
-void mcd_neon_degrain_blk_u16(uint16_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
+void svt_mcd_simd_degrain_blk_u16_neon(uint16_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
                               const uint16_t* const* refs, const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc,
                               const uint16_t* wrefs, uint32_t bw, uint32_t bh) {
     const uint32x4_t v128  = vdupq_n_u32(128);
@@ -118,7 +119,7 @@ void mcd_neon_degrain_blk_u16(uint16_t* dst, int32_t dst_stride, const uint16_t*
     }
 }
 
-void mcd_neon_overlap_add_u8(uint16_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
+void svt_mcd_simd_overlap_add_u8_neon(uint16_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
                              const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh) {
     for (uint32_t y = 0; y < bh; ++y) {
         uint16_t*      drow = dst + (ptrdiff_t)y * dst_stride;
@@ -140,7 +141,7 @@ void mcd_neon_overlap_add_u8(uint16_t* dst, int32_t dst_stride, const uint8_t* s
     }
 }
 
-void mcd_neon_overlap_add_u16(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
+void svt_mcd_simd_overlap_add_u16_neon(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
                               const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh) {
     for (uint32_t y = 0; y < bh; ++y) {
         uint32_t*       drow = dst + (ptrdiff_t)y * dst_stride;
@@ -168,7 +169,7 @@ void mcd_neon_overlap_add_u16(uint32_t* dst, int32_t dst_stride, const uint16_t*
     }
 }
 
-void mcd_neon_to_pixels_u8(uint8_t* dst, const uint16_t* acc, const uint8_t* src, uint32_t w, uint32_t pmax,
+void svt_mcd_simd_to_pixels_u8_neon(uint8_t* dst, const uint16_t* acc, const uint8_t* src, uint32_t w, uint32_t pmax,
                            int32_t lim) {
     const uint16x8_t c16     = vdupq_n_u16(16);
     const uint16x8_t vpmax16 = vdupq_n_u16((uint16_t)pmax);
@@ -206,7 +207,7 @@ void mcd_neon_to_pixels_u8(uint8_t* dst, const uint16_t* acc, const uint8_t* src
     }
 }
 
-void mcd_neon_to_pixels_u16(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w, uint32_t pmax,
+void svt_mcd_simd_to_pixels_u16_neon(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w, uint32_t pmax,
                             int32_t lim) {
     const uint32x4_t c16    = vdupq_n_u32(16);
     const uint32x4_t vpmaxu = vdupq_n_u32(pmax);

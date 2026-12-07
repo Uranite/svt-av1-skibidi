@@ -35,11 +35,6 @@ extern "C" {
 // one plane; no aliasing
 int svt_mcd_cas_plane(const McdPlane* src, McdPlane* dst, float sharpness, uint32_t bitdepth);
 
-void svt_mcd_simd_cas_row_u8_c(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst,
-                               uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
-void svt_mcd_simd_cas_row_u16_c(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
-                                uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
-
 #ifdef __cplusplus
 }
 #endif

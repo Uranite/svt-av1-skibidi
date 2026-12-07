@@ -24,307 +24,6 @@
 #include "pack_unpack_c.h"
 #include "utility.h"
 #include "svt_threads.h"
-#if CONFIG_ENABLE_GPL_MVUTENSILS
-#include "mc_denoise_simd.h"
-#include "mc_denoise_cas.h"
-#include "mc_denoise_tbilateral.h"
-
-uint64_t mcd_avx2_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
-                               uint64_t bound);
-uint64_t mcd_avx2_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
-                                 uint64_t bound);
-uint64_t mcd_avx2_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
-                                uint64_t bound);
-uint64_t mcd_avx2_sad_u16u8(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
-                                uint64_t bound);
-uint64_t mcd_avx2_satd_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
-                            uint64_t bound);
-uint64_t mcd_avx2_satd_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
-                              uint64_t bound);
-uint64_t mcd_avx512_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
-                             uint64_t bound);
-uint64_t mcd_avx512_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
-                               uint64_t bound);
-uint64_t mcd_avx512_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
-                              uint64_t bound);
-uint64_t mcd_avx512_sad_u16u8(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
-                              uint64_t bound);
-void mcd_avx2_fetch_u8_row(const uint8_t* row, uint16_t* dst, uint32_t w);
-void mcd_avx512_fetch_u8_row(const uint8_t* row, uint16_t* dst, uint32_t w);
-void mcd_avx2_halfpel_h_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
-                               uint32_t dstride, uint32_t maxval);
-void mcd_avx2_halfpel_v_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
-                               uint32_t dstride, uint32_t maxval);
-void mcd_avx2_halfpel_h_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint16_t* dst,
-                            uint32_t dstride, uint32_t maxval);
-void mcd_avx2_halfpel_v_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint16_t* dst,
-                            uint32_t dstride, uint32_t maxval);
-void mcd_avx2_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
-                            uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp);
-void mcd_avx2_reduce_row_u16(const uint16_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
-                             uint32_t w2, uint32_t h2, int32_t rfilter, uint16_t* dst, uint16_t* tmp);
-void mcd_avx2_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
-                            uint32_t dstride, uint32_t maxval, int32_t mode);
-void mcd_avx2_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint16_t* dst,
-                             uint32_t dstride, uint32_t maxval, int32_t mode);
-void mcd_avx2_pel_quarters_u8(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
-void mcd_avx2_pel_quarters_u16(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
-void mcd_avx512_halfpel_h_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
-                             uint32_t dstride, uint32_t maxval);
-void mcd_avx512_halfpel_v_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
-                             uint32_t dstride, uint32_t maxval);
-void mcd_avx512_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
-                              uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp);
-void mcd_avx512_reduce_row_u16(const uint16_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
-                               uint32_t w2, uint32_t h2, int32_t rfilter, uint16_t* dst, uint16_t* tmp);
-void mcd_avx512_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
-                              uint32_t dstride, uint32_t maxval, int32_t mode);
-void mcd_avx512_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint16_t* dst,
-                               uint32_t dstride, uint32_t maxval, int32_t mode);
-void mcd_avx512_pel_quarters_u8(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
-void mcd_avx512_pel_quarters_u16(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
-void mcd_avx2_degrain_blk_u8(uint8_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
-                             const uint8_t* const* refs, const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc,
-                             const uint16_t* wrefs, uint32_t bw, uint32_t bh);
-void mcd_avx2_degrain_blk_u16(uint16_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
-                              const uint16_t* const* refs, const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc,
-                              const uint16_t* wrefs, uint32_t bw, uint32_t bh);
-void mcd_avx2_overlap_add_u8(uint16_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
-                             const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);
-void mcd_avx2_overlap_add_u16(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
-                              const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);
-void mcd_avx2_to_pixels_u8(uint8_t* dst, const uint16_t* acc, const uint8_t* src, uint32_t w, uint32_t pmax,
-                           int32_t lim);
-void mcd_avx2_to_pixels_u16(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w, uint32_t pmax,
-                            int32_t lim);
-void mcd_avx512_degrain_blk_u8(uint8_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
-                               const uint8_t* const* refs, const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc,
-                               const uint16_t* wrefs, uint32_t bw, uint32_t bh);
-void mcd_avx512_degrain_blk_u16(uint16_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
-                                const uint16_t* const* refs, const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc,
-                                const uint16_t* wrefs, uint32_t bw, uint32_t bh);
-void mcd_avx512_overlap_add_u8(uint16_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
-                               const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);
-void mcd_avx512_overlap_add_u16(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
-                                const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);
-void mcd_avx512_to_pixels_u8(uint8_t* dst, const uint16_t* acc, const uint8_t* src, uint32_t w, uint32_t pmax,
-                             int32_t lim);
-void mcd_avx512_to_pixels_u16(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w, uint32_t pmax,
-                              int32_t lim);
-uint64_t mcd_avx512_satd_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
-                                uint64_t bound);
-uint64_t mcd_avx512_satd_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
-                                  uint64_t bound);
-void mcd_avx512_halfpel_h_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
-                                uint16_t* dst, uint32_t dstride, uint32_t maxval);
-void mcd_avx512_halfpel_v_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
-                                uint16_t* dst, uint32_t dstride, uint32_t maxval);
-int mcd_avx512_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
-                                        uint32_t bitdepth);
-void mcd_avx2_dfttest_band(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph,
-                           int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end, float* acc,
-                           float* fft_buf);
-void mcd_avx512_dfttest_band(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph,
-                             int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end, float* acc,
-                             float* fft_buf);
-void mcd_avx2_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width,
-                         float sharp_weight, int32_t limit, int32_t peak);
-void mcd_avx2_cas_row_u16(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
-                          uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
-void mcd_avx512_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width,
-                           float sharp_weight, int32_t limit, int32_t peak);
-void mcd_avx512_cas_row_u16(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
-                            uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
-void mcd_avx2_tbil_mean_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
-                               uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
-                               bool d2);
-void mcd_avx2_tbil_mean_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
-                                uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
-                                bool d2);
-void mcd_avx2_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
-                               uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw,
-                               double cw_weight);
-void mcd_avx2_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
-                                uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw,
-                                double cw_weight);
-void mcd_avx512_tbil_mean_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
-                                 uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
-                                 bool d2);
-void mcd_avx512_tbil_mean_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
-                                  uint32_t width, int32_t diameter, const double* spatial_w,
-                                  const double* diff_w_center, bool d2);
-void mcd_avx512_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
-                                 uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw,
-                                 double cw_weight);
-void mcd_avx512_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
-                                  uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2,
-                                  bool cw, double cw_weight);
-void mcd_avx2_tbil_med_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
-                              uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
-                              bool d2, bool cw, double cw_weight, double* hist);
-void mcd_avx2_tbil_med_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
-                               uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
-                               bool d2, bool cw, double cw_weight, int32_t pixel_max, double* hist);
-void mcd_avx512_tbil_med_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
-                                uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
-                                bool d2, bool cw, double cw_weight, double* hist);
-void mcd_avx512_tbil_med_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
-                                 uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
-                                 bool d2, bool cw, double cw_weight, int32_t pixel_max, double* hist);
-
-#define MCD_DECL_FULL_TIER(tier)                                                                                      \
-    uint64_t mcd_##tier##_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w,            \
-                                   uint32_t h, uint64_t bound);                                                       \
-    uint64_t mcd_##tier##_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w,        \
-                                     uint32_t h, uint64_t bound);                                                     \
-    uint64_t mcd_##tier##_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w,          \
-                                    uint32_t h, uint64_t bound);                                                      \
-    uint64_t mcd_##tier##_sad_u16u8(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w,          \
-                                    uint32_t h, uint64_t bound);                                                      \
-    uint64_t mcd_##tier##_satd_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w,           \
-                                    uint32_t h, uint64_t bound);                                                      \
-    uint64_t mcd_##tier##_satd_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w,       \
-                                      uint32_t h, uint64_t bound);                                                    \
-    void mcd_##tier##_halfpel_h_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,        \
-                                   uint8_t* dst, uint32_t dstride, uint32_t maxval);                                  \
-    void mcd_##tier##_halfpel_v_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,        \
-                                   uint8_t* dst, uint32_t dstride, uint32_t maxval);                                  \
-    void mcd_##tier##_halfpel_h_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,      \
-                                    uint16_t* dst, uint32_t dstride, uint32_t maxval);                                \
-    void mcd_##tier##_halfpel_v_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,      \
-                                    uint16_t* dst, uint32_t dstride, uint32_t maxval);                                \
-    void mcd_##tier##_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y, \
-                                    uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp);           \
-    void mcd_##tier##_reduce_row_u16(const uint16_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h,           \
-                                     uint32_t y, uint32_t w2, uint32_t h2, int32_t rfilter, uint16_t* dst,            \
-                                     uint16_t* tmp);                                                                  \
-    void mcd_##tier##_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,     \
-                                    uint32_t dstride, uint32_t maxval, int32_t mode);                                 \
-    void mcd_##tier##_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint16_t* dst,  \
-                                     uint32_t dstride, uint32_t maxval, int32_t mode);                                \
-    void mcd_##tier##_pel_quarters_u8(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);               \
-    void mcd_##tier##_pel_quarters_u16(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);             \
-    void mcd_##tier##_fetch_u8_row(const uint8_t* row, uint16_t* dst, uint32_t w);                                    \
-    void mcd_##tier##_degrain_blk_u8(uint8_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,        \
-                                     const uint8_t* const* refs, const int32_t* ref_strides, uint32_t n_refs,         \
-                                     uint16_t wsrc, const uint16_t* wrefs, uint32_t bw, uint32_t bh);                 \
-    void mcd_##tier##_degrain_blk_u16(uint16_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,     \
-                                      const uint16_t* const* refs, const int32_t* ref_strides, uint32_t n_refs,       \
-                                      uint16_t wsrc, const uint16_t* wrefs, uint32_t bw, uint32_t bh);                \
-    void mcd_##tier##_overlap_add_u8(uint16_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,       \
-                                     const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);               \
-    void mcd_##tier##_overlap_add_u16(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,     \
-                                      const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);              \
-    void mcd_##tier##_to_pixels_u8(uint8_t* dst, const uint16_t* acc, const uint8_t* src, uint32_t w, uint32_t pmax,  \
-                                   int32_t lim);                                                                      \
-    void mcd_##tier##_to_pixels_u16(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w,              \
-                                    uint32_t pmax, int32_t lim);                                                      \
-    int  mcd_##tier##_mask_merge(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,       \
-                                 uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth, bool full_range, \
-                                 uint32_t chroma_loc);                                                                \
-    int  mcd_##tier##_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,        \
-                                             uint32_t bitdepth);                                                      \
-    void mcd_##tier##_dfttest_band(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw,          \
-                                   uint32_t ph, int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start,           \
-                                   uint32_t y_end, float* acc, float* fft_buf);                                       \
-    void mcd_##tier##_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst,        \
-                                 uint32_t width, float sharp_weight, int32_t limit, int32_t peak);                    \
-    void mcd_##tier##_cas_row_u16(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,   \
-                                  uint32_t width, float sharp_weight, int32_t limit, int32_t peak);                   \
-    void mcd_##tier##_tbil_mean_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride, \
-                                       uint32_t width, int32_t diameter, const double* spatial_w,                     \
-                                       const double* diff_w_center, bool d2);                                         \
-    void mcd_##tier##_tbil_mean_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst,              \
-                                        uint32_t stride, uint32_t width, int32_t diameter, const double* spatial_w,   \
-                                        const double* diff_w_center, bool d2);                                        \
-    void mcd_##tier##_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride, \
-                                       uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, \
-                                       bool cw, double cw_weight);                                                    \
-    void mcd_##tier##_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst,              \
-                                        uint32_t stride, uint32_t width, const double* spatial_w,                     \
-                                        const double* diff_w_center, bool d2, bool cw, double cw_weight);             \
-    void mcd_##tier##_tbil_med_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,  \
-                                      uint32_t width, int32_t diameter, const double* spatial_w,                      \
-                                      const double* diff_w_center, bool d2, bool cw, double cw_weight, double* hist); \
-    void mcd_##tier##_tbil_med_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst,               \
-                                       uint32_t stride, uint32_t width, int32_t diameter, const double* spatial_w,    \
-                                       const double* diff_w_center, bool d2, bool cw, double cw_weight,               \
-                                       int32_t pixel_max, double* hist);
-
-#ifdef ARCH_X86_64
-MCD_DECL_FULL_TIER(sse2)
-MCD_DECL_FULL_TIER(sse4_1)
-uint64_t mcd_ssse3_satd_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
-                             uint64_t bound);
-uint64_t mcd_ssse3_satd_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
-                               uint64_t bound);
-void     mcd_ssse3_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
-                                 uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp);
-void     mcd_ssse3_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
-                                 uint32_t dstride, uint32_t maxval, int32_t mode);
-void     mcd_ssse3_halfpel_h_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
-                                uint8_t* dst, uint32_t dstride, uint32_t maxval);
-void     mcd_ssse3_halfpel_v_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
-                                uint8_t* dst, uint32_t dstride, uint32_t maxval);
-#elif defined(ARCH_AARCH64)
-MCD_DECL_FULL_TIER(neon)
-MCD_DECL_FULL_TIER(sve)
-uint64_t mcd_neon_dotprod_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
-                                   uint64_t bound);
-void     mcd_neon_dotprod_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h,
-                                        uint32_t y, uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst,
-                                        uint8_t* tmp);
-void     mcd_neon_i8mm_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
-                                     uint32_t dstride, uint32_t maxval, int32_t mode);
-void     mcd_neon_i8mm_halfpel_h_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
-                                    uint8_t* dst, uint32_t dstride, uint32_t maxval);
-void     mcd_neon_i8mm_halfpel_v_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
-                                    uint8_t* dst, uint32_t dstride, uint32_t maxval);
-uint64_t mcd_sve2_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
-                             uint64_t bound);
-uint64_t mcd_sve2_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
-                            uint64_t bound);
-uint64_t mcd_sve2_sad_u16u8(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
-                            uint64_t bound);
-uint64_t mcd_sve2_satd_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
-                            uint64_t bound);
-uint64_t mcd_sve2_satd_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
-                              uint64_t bound);
-void     mcd_sve2_halfpel_h_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
-                               uint32_t dstride, uint32_t maxval);
-void     mcd_sve2_halfpel_v_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
-                               uint32_t dstride, uint32_t maxval);
-void     mcd_sve2_halfpel_h_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
-                                uint16_t* dst, uint32_t dstride, uint32_t maxval);
-void     mcd_sve2_halfpel_v_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
-                                uint16_t* dst, uint32_t dstride, uint32_t maxval);
-void     mcd_sve2_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
-                                uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp);
-void     mcd_sve2_reduce_row_u16(const uint16_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
-                                 uint32_t w2, uint32_t h2, int32_t rfilter, uint16_t* dst, uint16_t* tmp);
-void     mcd_sve2_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
-                                uint32_t dstride, uint32_t maxval, int32_t mode);
-void     mcd_sve2_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint16_t* dst,
-                                 uint32_t dstride, uint32_t maxval, int32_t mode);
-void     mcd_sve2_pel_quarters_u8(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
-void     mcd_sve2_pel_quarters_u16(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th);
-void     mcd_sve2_degrain_blk_u8(uint8_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
-                                 const uint8_t* const* refs, const int32_t* ref_strides, uint32_t n_refs,
-                                 uint16_t wsrc, const uint16_t* wrefs, uint32_t bw, uint32_t bh);
-void     mcd_sve2_degrain_blk_u16(uint16_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
-                                  const uint16_t* const* refs, const int32_t* ref_strides, uint32_t n_refs,
-                                  uint16_t wsrc, const uint16_t* wrefs, uint32_t bw, uint32_t bh);
-void     mcd_sve2_overlap_add_u8(uint16_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
-                                 const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);
-void     mcd_sve2_overlap_add_u16(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
-                                  const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);
-void     mcd_sve2_to_pixels_u8(uint8_t* dst, const uint16_t* acc, const uint8_t* src, uint32_t w, uint32_t pmax,
-                               int32_t lim);
-void     mcd_sve2_to_pixels_u16(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w, uint32_t pmax,
-                                int32_t lim);
-#endif
-#undef MCD_DECL_FULL_TIER
-#endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 #if defined ARCH_X86_64
 #define AOM_ARCH_X86_64 ARCH_X86_64
 #include "third_party/aom/aom_ports/x86.h"
@@ -685,8 +384,8 @@ EbCpuFlags svt_aom_get_cpu_flags_to_use() { return 0; }
 #define SET_FUNCTIONS(ptr, c, mmx, sse, sse2, sse3, ssse3, sse4_1, sse4_2, avx, avx2, avx512)  \
     do {                                                                                       \
         CHECK_PTR_IS_NOT_SET(ptr)                                                              \
-        SET_FUNCTION_C(ptr, c)                                                                 \
-        SET_FUNCTIONS_X86(ptr, mmx, sse, sse2, sse3, ssse3, sse4_1, sse4_2, avx, avx2, avx512) \
+    SET_FUNCTION_C(ptr, c)                                                                 \
+    SET_FUNCTIONS_X86(ptr, mmx, sse, sse2, sse3, ssse3, sse4_1, sse4_2, avx, avx2, avx512) \
         CHECK_PTR_IS_SET(ptr)                                                                  \
     } while (0)
 
@@ -697,7 +396,7 @@ EbCpuFlags svt_aom_get_cpu_flags_to_use() { return 0; }
 #define SET_FUNCTIONS_AVX2(ptr, c, mmx, sse, sse2, sse3, ssse3, sse4_1, sse4_2, avx, avx2, avx512) \
     do {                                                                                           \
         CHECK_PTR_IS_NOT_SET(ptr)                                                                  \
-        SET_FUNCTIONS_X86(ptr, mmx, sse, sse2, sse3, ssse3, sse4_1, sse4_2, avx, avx2, avx512)     \
+    SET_FUNCTIONS_X86(ptr, mmx, sse, sse2, sse3, ssse3, sse4_1, sse4_2, avx, avx2, avx512)     \
         CHECK_PTR_IS_SET(ptr)                                                                      \
     } while (0)
 #else
@@ -711,8 +410,8 @@ EbCpuFlags svt_aom_get_cpu_flags_to_use() { return 0; }
 #define SET_FUNCTIONS(ptr, c, neon, neon_dotprod, neon_i8mm, sve, sve2)      \
     do {                                                                     \
         CHECK_PTR_IS_NOT_SET(ptr)                                            \
-        SET_FUNCTION_C(ptr, c)                                               \
-        SET_FUNCTIONS_AARCH64(ptr, neon, neon_dotprod, neon_i8mm, sve, sve2) \
+    SET_FUNCTION_C(ptr, c)                                               \
+    SET_FUNCTIONS_AARCH64(ptr, neon, neon_dotprod, neon_i8mm, sve, sve2) \
         CHECK_PTR_IS_SET(ptr)                                                \
     } while (0)
 
@@ -723,7 +422,7 @@ EbCpuFlags svt_aom_get_cpu_flags_to_use() { return 0; }
 #define SET_FUNCTIONS_NEON(ptr, c, neon, neon_dotprod, neon_i8mm, sve, sve2) \
     do {                                                                     \
         CHECK_PTR_IS_NOT_SET(ptr)                                            \
-        SET_FUNCTIONS_AARCH64(ptr, neon, neon_dotprod, neon_i8mm, sve, sve2) \
+    SET_FUNCTIONS_AARCH64(ptr, neon, neon_dotprod, neon_i8mm, sve, sve2) \
         CHECK_PTR_IS_SET(ptr)                                                \
     } while (0)
 #else
@@ -735,7 +434,7 @@ EbCpuFlags svt_aom_get_cpu_flags_to_use() { return 0; }
 #define SET_ONLY_C(ptr, c)        \
     do {                          \
         CHECK_PTR_IS_NOT_SET(ptr) \
-        SET_FUNCTION_C(ptr, c)    \
+    SET_FUNCTION_C(ptr, c)    \
         CHECK_PTR_IS_SET(ptr)     \
     } while (0)
 
@@ -809,246 +508,205 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
 #endif
 
 #if CONFIG_ENABLE_GPL_MVUTENSILS
-    const bool mcd_no_simd = svt_mcd_simd_disabled() != 0;
-#if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
-    if (mcd_no_simd) {
-        SET_ONLY_C(svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c);
-        SET_ONLY_C(svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c);
-        SET_ONLY_C(svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c);
-        SET_ONLY_C(svt_mcd_simd_sad_u16u8, svt_mcd_simd_sad_u16u8_c);
-        SET_ONLY_C(svt_mcd_simd_satd_u8u8, svt_mcd_simd_satd_u8u8_c);
-        SET_ONLY_C(svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c);
-        SET_ONLY_C(svt_mcd_simd_halfpel_h_u8, svt_mcd_simd_halfpel_h_u8_c);
-        SET_ONLY_C(svt_mcd_simd_halfpel_v_u8, svt_mcd_simd_halfpel_v_u8_c);
-        SET_ONLY_C(svt_mcd_simd_halfpel_h_u16, svt_mcd_simd_halfpel_h_u16_c);
-        SET_ONLY_C(svt_mcd_simd_halfpel_v_u16, svt_mcd_simd_halfpel_v_u16_c);
-        SET_ONLY_C(svt_mcd_simd_reduce_row_u8, svt_mcd_simd_reduce_row_u8_c);
-        SET_ONLY_C(svt_mcd_simd_reduce_row_u16, svt_mcd_simd_reduce_row_u16_c);
-        SET_ONLY_C(svt_mcd_simd_pel_refine_u8, svt_mcd_simd_pel_refine_u8_c);
-        SET_ONLY_C(svt_mcd_simd_pel_refine_u16, svt_mcd_simd_pel_refine_u16_c);
-        SET_ONLY_C(svt_mcd_simd_pel_quarters_u8, svt_mcd_simd_pel_quarters_u8_c);
-        SET_ONLY_C(svt_mcd_simd_pel_quarters_u16, svt_mcd_simd_pel_quarters_u16_c);
-        SET_ONLY_C(svt_mcd_simd_fetch_u8_row, svt_mcd_simd_fetch_u8_row_c);
-        SET_ONLY_C(svt_mcd_simd_degrain_blk_u8, svt_mcd_simd_degrain_blk_u8_c);
-        SET_ONLY_C(svt_mcd_simd_degrain_blk_u16, svt_mcd_simd_degrain_blk_u16_c);
-        SET_ONLY_C(svt_mcd_simd_overlap_add_u8, svt_mcd_simd_overlap_add_u8_c);
-        SET_ONLY_C(svt_mcd_simd_overlap_add_u16, svt_mcd_simd_overlap_add_u16_c);
-        SET_ONLY_C(svt_mcd_simd_to_pixels_u8, svt_mcd_simd_to_pixels_u8_c);
-        SET_ONLY_C(svt_mcd_simd_to_pixels_u16, svt_mcd_simd_to_pixels_u16_c);
-        SET_ONLY_C(svt_mcd_simd_mask_merge, svt_mcd_simd_mask_merge_c);
-        SET_ONLY_C(svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c);
-        SET_ONLY_C(svt_mcd_simd_dfttest_band, svt_mcd_simd_dfttest_band_c);
-        SET_ONLY_C(svt_mcd_simd_cas_row_u8, svt_mcd_simd_cas_row_u8_c);
-        SET_ONLY_C(svt_mcd_simd_cas_row_u16, svt_mcd_simd_cas_row_u16_c);
-        SET_ONLY_C(svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c);
-        SET_ONLY_C(svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c);
-        SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c);
-        SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c);
-        SET_ONLY_C(svt_mcd_simd_tbil_med_row_u8, svt_mcd_simd_tbil_med_row_u8_c);
-        SET_ONLY_C(svt_mcd_simd_tbil_med_row_u16, svt_mcd_simd_tbil_med_row_u16_c);
-    } else {
 #if defined(ARCH_X86_64)
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c, mcd_sse2_sad_u8u8, mcd_sse4_1_sad_u8u8,
-            mcd_avx2_sad_u8u8, mcd_avx512_sad_u8u8);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c, mcd_sse2_sad_u16u16, mcd_sse4_1_sad_u16u16,
-            mcd_avx2_sad_u16u16, mcd_avx512_sad_u16u16);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c, mcd_sse2_sad_u8u16, mcd_sse4_1_sad_u8u16,
-            mcd_avx2_sad_u8u16, mcd_avx512_sad_u8u16);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_sad_u16u8, svt_mcd_simd_sad_u16u8_c, mcd_sse2_sad_u16u8, mcd_sse4_1_sad_u16u8,
-            mcd_avx2_sad_u16u8, mcd_avx512_sad_u16u8);
-        SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
-            svt_mcd_simd_satd_u8u8, svt_mcd_simd_satd_u8u8_c, mcd_sse2_satd_u8u8, mcd_ssse3_satd_u8u8,
-            mcd_sse4_1_satd_u8u8, mcd_avx2_satd_u8u8, mcd_avx512_satd_u8u8);
-        SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
-            svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c, mcd_sse2_satd_u16u16, mcd_ssse3_satd_u16u16,
-            mcd_sse4_1_satd_u16u16, mcd_avx2_satd_u16u16, mcd_avx512_satd_u16u16);
-        SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
-            svt_mcd_simd_halfpel_h_u8, svt_mcd_simd_halfpel_h_u8_c, mcd_sse2_halfpel_h_u8, mcd_ssse3_halfpel_h_u8,
-            mcd_sse4_1_halfpel_h_u8, mcd_avx2_halfpel_h_u8, mcd_avx512_halfpel_h_u8);
-        SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
-            svt_mcd_simd_halfpel_v_u8, svt_mcd_simd_halfpel_v_u8_c, mcd_sse2_halfpel_v_u8, mcd_ssse3_halfpel_v_u8,
-            mcd_sse4_1_halfpel_v_u8, mcd_avx2_halfpel_v_u8, mcd_avx512_halfpel_v_u8);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_halfpel_h_u16, svt_mcd_simd_halfpel_h_u16_c, mcd_sse2_halfpel_h_u16, mcd_sse4_1_halfpel_h_u16,
-            mcd_avx2_halfpel_h_u16, mcd_avx512_halfpel_h_u16);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_halfpel_v_u16, svt_mcd_simd_halfpel_v_u16_c, mcd_sse2_halfpel_v_u16, mcd_sse4_1_halfpel_v_u16,
-            mcd_avx2_halfpel_v_u16, mcd_avx512_halfpel_v_u16);
-        SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
-            svt_mcd_simd_reduce_row_u8, svt_mcd_simd_reduce_row_u8_c, mcd_sse2_reduce_row_u8, mcd_ssse3_reduce_row_u8,
-            mcd_sse4_1_reduce_row_u8, mcd_avx2_reduce_row_u8, mcd_avx512_reduce_row_u8);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_reduce_row_u16, svt_mcd_simd_reduce_row_u16_c, mcd_sse2_reduce_row_u16,
-            mcd_sse4_1_reduce_row_u16, mcd_avx2_reduce_row_u16, mcd_avx512_reduce_row_u16);
-        SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
-            svt_mcd_simd_pel_refine_u8, svt_mcd_simd_pel_refine_u8_c, mcd_sse2_pel_refine_u8, mcd_ssse3_pel_refine_u8,
-            mcd_sse4_1_pel_refine_u8, mcd_avx2_pel_refine_u8, mcd_avx512_pel_refine_u8);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_pel_refine_u16, svt_mcd_simd_pel_refine_u16_c, mcd_sse2_pel_refine_u16,
-            mcd_sse4_1_pel_refine_u16, mcd_avx2_pel_refine_u16, mcd_avx512_pel_refine_u16);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_pel_quarters_u8, svt_mcd_simd_pel_quarters_u8_c, mcd_sse2_pel_quarters_u8,
-            mcd_sse4_1_pel_quarters_u8, mcd_avx2_pel_quarters_u8, mcd_avx512_pel_quarters_u8);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_pel_quarters_u16, svt_mcd_simd_pel_quarters_u16_c, mcd_sse2_pel_quarters_u16,
-            mcd_sse4_1_pel_quarters_u16, mcd_avx2_pel_quarters_u16, mcd_avx512_pel_quarters_u16);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_fetch_u8_row, svt_mcd_simd_fetch_u8_row_c, mcd_sse2_fetch_u8_row, mcd_sse4_1_fetch_u8_row,
-            mcd_avx2_fetch_u8_row, mcd_avx512_fetch_u8_row);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_degrain_blk_u8, svt_mcd_simd_degrain_blk_u8_c, mcd_sse2_degrain_blk_u8,
-            mcd_sse4_1_degrain_blk_u8, mcd_avx2_degrain_blk_u8, mcd_avx512_degrain_blk_u8);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_degrain_blk_u16, svt_mcd_simd_degrain_blk_u16_c, mcd_sse2_degrain_blk_u16,
-            mcd_sse4_1_degrain_blk_u16, mcd_avx2_degrain_blk_u16, mcd_avx512_degrain_blk_u16);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_overlap_add_u8, svt_mcd_simd_overlap_add_u8_c, mcd_sse2_overlap_add_u8,
-            mcd_sse4_1_overlap_add_u8, mcd_avx2_overlap_add_u8, mcd_avx512_overlap_add_u8);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_overlap_add_u16, svt_mcd_simd_overlap_add_u16_c, mcd_sse2_overlap_add_u16,
-            mcd_sse4_1_overlap_add_u16, mcd_avx2_overlap_add_u16, mcd_avx512_overlap_add_u16);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_to_pixels_u8, svt_mcd_simd_to_pixels_u8_c, mcd_sse2_to_pixels_u8, mcd_sse4_1_to_pixels_u8,
-            mcd_avx2_to_pixels_u8, mcd_avx512_to_pixels_u8);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_to_pixels_u16, svt_mcd_simd_to_pixels_u16_c, mcd_sse2_to_pixels_u16, mcd_sse4_1_to_pixels_u16,
-            mcd_avx2_to_pixels_u16, mcd_avx512_to_pixels_u16);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_mask_merge, svt_mcd_simd_mask_merge_c, mcd_sse2_mask_merge, mcd_sse4_1_mask_merge,
-            mcd_avx2_mask_merge, mcd_avx512_mask_merge);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c,
-            mcd_sse2_dfttest_plane_with_ctx, mcd_sse4_1_dfttest_plane_with_ctx, svt_mcd_avx2_dfttest_plane_with_ctx,
-            mcd_avx512_dfttest_plane_with_ctx);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_dfttest_band, svt_mcd_simd_dfttest_band_c, mcd_sse2_dfttest_band, mcd_sse4_1_dfttest_band,
-            mcd_avx2_dfttest_band, mcd_avx512_dfttest_band);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_cas_row_u8, svt_mcd_simd_cas_row_u8_c, mcd_sse2_cas_row_u8, mcd_sse4_1_cas_row_u8,
-            mcd_avx2_cas_row_u8, mcd_avx512_cas_row_u8);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_cas_row_u16, svt_mcd_simd_cas_row_u16_c, mcd_sse2_cas_row_u16, mcd_sse4_1_cas_row_u16,
-            mcd_avx2_cas_row_u16, mcd_avx512_cas_row_u16);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c, mcd_sse2_tbil_mean_row_u8,
-            mcd_sse4_1_tbil_mean_row_u8, mcd_avx2_tbil_mean_row_u8, mcd_avx512_tbil_mean_row_u8);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c, mcd_sse2_tbil_mean_row_u16,
-            mcd_sse4_1_tbil_mean_row_u16, mcd_avx2_tbil_mean_row_u16, mcd_avx512_tbil_mean_row_u16);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c, mcd_sse2_tbil_med3_row_u8,
-            mcd_sse4_1_tbil_med3_row_u8, mcd_avx2_tbil_med3_row_u8, mcd_avx512_tbil_med3_row_u8);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c, mcd_sse2_tbil_med3_row_u16,
-            mcd_sse4_1_tbil_med3_row_u16, mcd_avx2_tbil_med3_row_u16, mcd_avx512_tbil_med3_row_u16);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_tbil_med_row_u8, svt_mcd_simd_tbil_med_row_u8_c, mcd_sse2_tbil_med_row_u8,
-            mcd_sse4_1_tbil_med_row_u8, mcd_avx2_tbil_med_row_u8, mcd_avx512_tbil_med_row_u8);
-        SET_SSE2_SSE41_AVX2_AVX512(
-            svt_mcd_simd_tbil_med_row_u16, svt_mcd_simd_tbil_med_row_u16_c, mcd_sse2_tbil_med_row_u16,
-            mcd_sse4_1_tbil_med_row_u16, mcd_avx2_tbil_med_row_u16, mcd_avx512_tbil_med_row_u16);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c, svt_mcd_simd_sad_u8u8_sse2, svt_mcd_simd_sad_u8u8_sse4_1,
+        svt_mcd_simd_sad_u8u8_avx2, svt_mcd_simd_sad_u8u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c, svt_mcd_simd_sad_u16u16_sse2, svt_mcd_simd_sad_u16u16_sse4_1,
+        svt_mcd_simd_sad_u16u16_avx2, svt_mcd_simd_sad_u16u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c, svt_mcd_simd_sad_u8u16_sse2, svt_mcd_simd_sad_u8u16_sse4_1,
+        svt_mcd_simd_sad_u8u16_avx2, svt_mcd_simd_sad_u8u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_sad_u16u8, svt_mcd_simd_sad_u16u8_c, svt_mcd_simd_sad_u16u8_sse2, svt_mcd_simd_sad_u16u8_sse4_1,
+        svt_mcd_simd_sad_u16u8_avx2, svt_mcd_simd_sad_u16u8_avx512);
+    SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
+        svt_mcd_simd_satd_u8u8, svt_mcd_simd_satd_u8u8_c, svt_mcd_simd_satd_u8u8_sse2, svt_mcd_simd_satd_u8u8_ssse3,
+        svt_mcd_simd_satd_u8u8_sse4_1, svt_mcd_simd_satd_u8u8_avx2, svt_mcd_simd_satd_u8u8_avx512);
+    SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
+        svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c, svt_mcd_simd_satd_u16u16_sse2, svt_mcd_simd_satd_u16u16_ssse3,
+        svt_mcd_simd_satd_u16u16_sse4_1, svt_mcd_simd_satd_u16u16_avx2, svt_mcd_simd_satd_u16u16_avx512);
+    SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
+        svt_mcd_simd_halfpel_h_u8, svt_mcd_simd_halfpel_h_u8_c, svt_mcd_simd_halfpel_h_u8_sse2, svt_mcd_simd_halfpel_h_u8_ssse3,
+        svt_mcd_simd_halfpel_h_u8_sse4_1, svt_mcd_simd_halfpel_h_u8_avx2, svt_mcd_simd_halfpel_h_u8_avx512);
+    SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
+        svt_mcd_simd_halfpel_v_u8, svt_mcd_simd_halfpel_v_u8_c, svt_mcd_simd_halfpel_v_u8_sse2, svt_mcd_simd_halfpel_v_u8_ssse3,
+        svt_mcd_simd_halfpel_v_u8_sse4_1, svt_mcd_simd_halfpel_v_u8_avx2, svt_mcd_simd_halfpel_v_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_halfpel_h_u16, svt_mcd_simd_halfpel_h_u16_c, svt_mcd_simd_halfpel_h_u16_sse2, svt_mcd_simd_halfpel_h_u16_sse4_1,
+        svt_mcd_simd_halfpel_h_u16_avx2, svt_mcd_simd_halfpel_h_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_halfpel_v_u16, svt_mcd_simd_halfpel_v_u16_c, svt_mcd_simd_halfpel_v_u16_sse2, svt_mcd_simd_halfpel_v_u16_sse4_1,
+        svt_mcd_simd_halfpel_v_u16_avx2, svt_mcd_simd_halfpel_v_u16_avx512);
+    SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
+        svt_mcd_simd_reduce_row_u8, svt_mcd_simd_reduce_row_u8_c, svt_mcd_simd_reduce_row_u8_sse2, svt_mcd_simd_reduce_row_u8_ssse3,
+        svt_mcd_simd_reduce_row_u8_sse4_1, svt_mcd_simd_reduce_row_u8_avx2, svt_mcd_simd_reduce_row_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_reduce_row_u16, svt_mcd_simd_reduce_row_u16_c, svt_mcd_simd_reduce_row_u16_sse2,
+        svt_mcd_simd_reduce_row_u16_sse4_1, svt_mcd_simd_reduce_row_u16_avx2, svt_mcd_simd_reduce_row_u16_avx512);
+    SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
+        svt_mcd_simd_pel_refine_u8, svt_mcd_simd_pel_refine_u8_c, svt_mcd_simd_pel_refine_u8_sse2, svt_mcd_simd_pel_refine_u8_ssse3,
+        svt_mcd_simd_pel_refine_u8_sse4_1, svt_mcd_simd_pel_refine_u8_avx2, svt_mcd_simd_pel_refine_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_pel_refine_u16, svt_mcd_simd_pel_refine_u16_c, svt_mcd_simd_pel_refine_u16_sse2,
+        svt_mcd_simd_pel_refine_u16_sse4_1, svt_mcd_simd_pel_refine_u16_avx2, svt_mcd_simd_pel_refine_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_pel_quarters_u8, svt_mcd_simd_pel_quarters_u8_c, svt_mcd_simd_pel_quarters_u8_sse2,
+        svt_mcd_simd_pel_quarters_u8_sse4_1, svt_mcd_simd_pel_quarters_u8_avx2, svt_mcd_simd_pel_quarters_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_pel_quarters_u16, svt_mcd_simd_pel_quarters_u16_c, svt_mcd_simd_pel_quarters_u16_sse2,
+        svt_mcd_simd_pel_quarters_u16_sse4_1, svt_mcd_simd_pel_quarters_u16_avx2, svt_mcd_simd_pel_quarters_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_fetch_u8_row, svt_mcd_simd_fetch_u8_row_c, svt_mcd_simd_fetch_u8_row_sse2, svt_mcd_simd_fetch_u8_row_sse4_1,
+        svt_mcd_simd_fetch_u8_row_avx2, svt_mcd_simd_fetch_u8_row_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_degrain_blk_u8, svt_mcd_simd_degrain_blk_u8_c, svt_mcd_simd_degrain_blk_u8_sse2,
+        svt_mcd_simd_degrain_blk_u8_sse4_1, svt_mcd_simd_degrain_blk_u8_avx2, svt_mcd_simd_degrain_blk_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_degrain_blk_u16, svt_mcd_simd_degrain_blk_u16_c, svt_mcd_simd_degrain_blk_u16_sse2,
+        svt_mcd_simd_degrain_blk_u16_sse4_1, svt_mcd_simd_degrain_blk_u16_avx2, svt_mcd_simd_degrain_blk_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_overlap_add_u8, svt_mcd_simd_overlap_add_u8_c, svt_mcd_simd_overlap_add_u8_sse2,
+        svt_mcd_simd_overlap_add_u8_sse4_1, svt_mcd_simd_overlap_add_u8_avx2, svt_mcd_simd_overlap_add_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_overlap_add_u16, svt_mcd_simd_overlap_add_u16_c, svt_mcd_simd_overlap_add_u16_sse2,
+        svt_mcd_simd_overlap_add_u16_sse4_1, svt_mcd_simd_overlap_add_u16_avx2, svt_mcd_simd_overlap_add_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_to_pixels_u8, svt_mcd_simd_to_pixels_u8_c, svt_mcd_simd_to_pixels_u8_sse2, svt_mcd_simd_to_pixels_u8_sse4_1,
+        svt_mcd_simd_to_pixels_u8_avx2, svt_mcd_simd_to_pixels_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_to_pixels_u16, svt_mcd_simd_to_pixels_u16_c, svt_mcd_simd_to_pixels_u16_sse2, svt_mcd_simd_to_pixels_u16_sse4_1,
+        svt_mcd_simd_to_pixels_u16_avx2, svt_mcd_simd_to_pixels_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_mask_merge, svt_mcd_simd_mask_merge_c, svt_mcd_simd_mask_merge_sse2, svt_mcd_simd_mask_merge_sse4_1,
+        svt_mcd_simd_mask_merge_avx2, svt_mcd_simd_mask_merge_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c,
+        svt_mcd_simd_dfttest_plane_with_ctx_sse2, svt_mcd_simd_dfttest_plane_with_ctx_sse4_1, svt_mcd_simd_dfttest_plane_with_ctx_avx2,
+        svt_mcd_simd_dfttest_plane_with_ctx_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_dfttest_band, svt_mcd_simd_dfttest_band_c, svt_mcd_simd_dfttest_band_sse2, svt_mcd_simd_dfttest_band_sse4_1,
+        svt_mcd_simd_dfttest_band_avx2, svt_mcd_simd_dfttest_band_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_cas_row_u8, svt_mcd_simd_cas_row_u8_c, svt_mcd_simd_cas_row_u8_sse2, svt_mcd_simd_cas_row_u8_sse4_1,
+        svt_mcd_simd_cas_row_u8_avx2, svt_mcd_simd_cas_row_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_cas_row_u16, svt_mcd_simd_cas_row_u16_c, svt_mcd_simd_cas_row_u16_sse2, svt_mcd_simd_cas_row_u16_sse4_1,
+        svt_mcd_simd_cas_row_u16_avx2, svt_mcd_simd_cas_row_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c, svt_mcd_simd_tbil_mean_row_u8_sse2,
+        svt_mcd_simd_tbil_mean_row_u8_sse4_1, svt_mcd_simd_tbil_mean_row_u8_avx2, svt_mcd_simd_tbil_mean_row_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c, svt_mcd_simd_tbil_mean_row_u16_sse2,
+        svt_mcd_simd_tbil_mean_row_u16_sse4_1, svt_mcd_simd_tbil_mean_row_u16_avx2, svt_mcd_simd_tbil_mean_row_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c, svt_mcd_simd_tbil_med3_row_u8_sse2,
+        svt_mcd_simd_tbil_med3_row_u8_sse4_1, svt_mcd_simd_tbil_med3_row_u8_avx2, svt_mcd_simd_tbil_med3_row_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c, svt_mcd_simd_tbil_med3_row_u16_sse2,
+        svt_mcd_simd_tbil_med3_row_u16_sse4_1, svt_mcd_simd_tbil_med3_row_u16_avx2, svt_mcd_simd_tbil_med3_row_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_tbil_med_row_u8, svt_mcd_simd_tbil_med_row_u8_c, svt_mcd_simd_tbil_med_row_u8_sse2,
+        svt_mcd_simd_tbil_med_row_u8_sse4_1, svt_mcd_simd_tbil_med_row_u8_avx2, svt_mcd_simd_tbil_med_row_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_tbil_med_row_u16, svt_mcd_simd_tbil_med_row_u16_c, svt_mcd_simd_tbil_med_row_u16_sse2,
+        svt_mcd_simd_tbil_med_row_u16_sse4_1, svt_mcd_simd_tbil_med_row_u16_avx2, svt_mcd_simd_tbil_med_row_u16_avx512);
 #elif defined(ARCH_AARCH64)
-        SET_NEON_DOTPROD_SVE(
-            svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c, mcd_neon_sad_u8u8, mcd_neon_dotprod_sad_u8u8,
-            mcd_sve_sad_u8u8);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c, mcd_neon_sad_u16u16, mcd_sve_sad_u16u16,
-            mcd_sve2_sad_u16u16);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c, mcd_neon_sad_u8u16, mcd_sve_sad_u8u16,
-            mcd_sve2_sad_u8u16);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_sad_u16u8, svt_mcd_simd_sad_u16u8_c, mcd_neon_sad_u16u8, mcd_sve_sad_u16u8,
-            mcd_sve2_sad_u16u8);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_satd_u8u8, svt_mcd_simd_satd_u8u8_c, mcd_neon_satd_u8u8, mcd_sve_satd_u8u8,
-            mcd_sve2_satd_u8u8);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c, mcd_neon_satd_u16u16, mcd_sve_satd_u16u16,
-            mcd_sve2_satd_u16u16);
-        SET_NEON_I8MM_SVE_SVE2(
-            svt_mcd_simd_halfpel_h_u8, svt_mcd_simd_halfpel_h_u8_c, mcd_neon_halfpel_h_u8, mcd_neon_i8mm_halfpel_h_u8,
-            mcd_sve_halfpel_h_u8, mcd_sve2_halfpel_h_u8);
-        SET_NEON_I8MM_SVE_SVE2(
-            svt_mcd_simd_halfpel_v_u8, svt_mcd_simd_halfpel_v_u8_c, mcd_neon_halfpel_v_u8, mcd_neon_i8mm_halfpel_v_u8,
-            mcd_sve_halfpel_v_u8, mcd_sve2_halfpel_v_u8);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_halfpel_h_u16, svt_mcd_simd_halfpel_h_u16_c, mcd_neon_halfpel_h_u16, mcd_sve_halfpel_h_u16,
-            mcd_sve2_halfpel_h_u16);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_halfpel_v_u16, svt_mcd_simd_halfpel_v_u16_c, mcd_neon_halfpel_v_u16, mcd_sve_halfpel_v_u16,
-            mcd_sve2_halfpel_v_u16);
-        SET_NEON_DOTPROD_SVE_SVE2(
-            svt_mcd_simd_reduce_row_u8, svt_mcd_simd_reduce_row_u8_c, mcd_neon_reduce_row_u8,
-            mcd_neon_dotprod_reduce_row_u8, mcd_sve_reduce_row_u8, mcd_sve2_reduce_row_u8);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_reduce_row_u16, svt_mcd_simd_reduce_row_u16_c, mcd_neon_reduce_row_u16,
-            mcd_sve_reduce_row_u16, mcd_sve2_reduce_row_u16);
-        SET_NEON_I8MM_SVE_SVE2(
-            svt_mcd_simd_pel_refine_u8, svt_mcd_simd_pel_refine_u8_c, mcd_neon_pel_refine_u8,
-            mcd_neon_i8mm_pel_refine_u8, mcd_sve_pel_refine_u8, mcd_sve2_pel_refine_u8);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_pel_refine_u16, svt_mcd_simd_pel_refine_u16_c, mcd_neon_pel_refine_u16,
-            mcd_sve_pel_refine_u16, mcd_sve2_pel_refine_u16);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_pel_quarters_u8, svt_mcd_simd_pel_quarters_u8_c, mcd_neon_pel_quarters_u8,
-            mcd_sve_pel_quarters_u8, mcd_sve2_pel_quarters_u8);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_pel_quarters_u16, svt_mcd_simd_pel_quarters_u16_c, mcd_neon_pel_quarters_u16,
-            mcd_sve_pel_quarters_u16, mcd_sve2_pel_quarters_u16);
-        SET_NEON_SVE(svt_mcd_simd_fetch_u8_row, svt_mcd_simd_fetch_u8_row_c, mcd_neon_fetch_u8_row,
-                     mcd_sve_fetch_u8_row);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_degrain_blk_u8, svt_mcd_simd_degrain_blk_u8_c, mcd_neon_degrain_blk_u8,
-            mcd_sve_degrain_blk_u8, mcd_sve2_degrain_blk_u8);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_degrain_blk_u16, svt_mcd_simd_degrain_blk_u16_c, mcd_neon_degrain_blk_u16,
-            mcd_sve_degrain_blk_u16, mcd_sve2_degrain_blk_u16);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_overlap_add_u8, svt_mcd_simd_overlap_add_u8_c, mcd_neon_overlap_add_u8,
-            mcd_sve_overlap_add_u8, mcd_sve2_overlap_add_u8);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_overlap_add_u16, svt_mcd_simd_overlap_add_u16_c, mcd_neon_overlap_add_u16,
-            mcd_sve_overlap_add_u16, mcd_sve2_overlap_add_u16);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_to_pixels_u8, svt_mcd_simd_to_pixels_u8_c, mcd_neon_to_pixels_u8, mcd_sve_to_pixels_u8,
-            mcd_sve2_to_pixels_u8);
-        SET_NEON_SVE_SVE2(
-            svt_mcd_simd_to_pixels_u16, svt_mcd_simd_to_pixels_u16_c, mcd_neon_to_pixels_u16, mcd_sve_to_pixels_u16,
-            mcd_sve2_to_pixels_u16);
-        SET_NEON_SVE(svt_mcd_simd_mask_merge, svt_mcd_simd_mask_merge_c, mcd_neon_mask_merge, mcd_sve_mask_merge);
-        SET_NEON_SVE(
-            svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c,
-            mcd_neon_dfttest_plane_with_ctx, mcd_sve_dfttest_plane_with_ctx);
-        SET_NEON_SVE(svt_mcd_simd_dfttest_band, svt_mcd_simd_dfttest_band_c, mcd_neon_dfttest_band, mcd_sve_dfttest_band);
-        SET_NEON_SVE(svt_mcd_simd_cas_row_u8, svt_mcd_simd_cas_row_u8_c, mcd_neon_cas_row_u8, mcd_sve_cas_row_u8);
-        SET_NEON_SVE(svt_mcd_simd_cas_row_u16, svt_mcd_simd_cas_row_u16_c, mcd_neon_cas_row_u16, mcd_sve_cas_row_u16);
-        SET_NEON_SVE(
-            svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c, mcd_neon_tbil_mean_row_u8,
-            mcd_sve_tbil_mean_row_u8);
-        SET_NEON_SVE(
-            svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c, mcd_neon_tbil_mean_row_u16,
-            mcd_sve_tbil_mean_row_u16);
-        SET_NEON_SVE(
-            svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c, mcd_neon_tbil_med3_row_u8,
-            mcd_sve_tbil_med3_row_u8);
-        SET_NEON_SVE(
-            svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c, mcd_neon_tbil_med3_row_u16,
-            mcd_sve_tbil_med3_row_u16);
-        SET_NEON_SVE(
-            svt_mcd_simd_tbil_med_row_u8, svt_mcd_simd_tbil_med_row_u8_c, mcd_neon_tbil_med_row_u8,
-            mcd_sve_tbil_med_row_u8);
-        SET_NEON_SVE(
-            svt_mcd_simd_tbil_med_row_u16, svt_mcd_simd_tbil_med_row_u16_c, mcd_neon_tbil_med_row_u16,
-            mcd_sve_tbil_med_row_u16);
-#endif
-    }
+    SET_NEON_DOTPROD_SVE(
+        svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c, svt_mcd_simd_sad_u8u8_neon, svt_mcd_simd_sad_u8u8_neon_dotprod,
+        svt_mcd_simd_sad_u8u8_sve);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c, svt_mcd_simd_sad_u16u16_neon, svt_mcd_simd_sad_u16u16_sve,
+        svt_mcd_simd_sad_u16u16_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c, svt_mcd_simd_sad_u8u16_neon, svt_mcd_simd_sad_u8u16_sve,
+        svt_mcd_simd_sad_u8u16_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_sad_u16u8, svt_mcd_simd_sad_u16u8_c, svt_mcd_simd_sad_u16u8_neon, svt_mcd_simd_sad_u16u8_sve,
+        svt_mcd_simd_sad_u16u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_satd_u8u8, svt_mcd_simd_satd_u8u8_c, svt_mcd_simd_satd_u8u8_neon, svt_mcd_simd_satd_u8u8_sve,
+        svt_mcd_simd_satd_u8u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c, svt_mcd_simd_satd_u16u16_neon, svt_mcd_simd_satd_u16u16_sve,
+        svt_mcd_simd_satd_u16u16_sve2);
+    SET_NEON_I8MM_SVE_SVE2(
+        svt_mcd_simd_halfpel_h_u8, svt_mcd_simd_halfpel_h_u8_c, svt_mcd_simd_halfpel_h_u8_neon, svt_mcd_simd_halfpel_h_u8_neon_i8mm,
+        svt_mcd_simd_halfpel_h_u8_sve, svt_mcd_simd_halfpel_h_u8_sve2);
+    SET_NEON_I8MM_SVE_SVE2(
+        svt_mcd_simd_halfpel_v_u8, svt_mcd_simd_halfpel_v_u8_c, svt_mcd_simd_halfpel_v_u8_neon, svt_mcd_simd_halfpel_v_u8_neon_i8mm,
+        svt_mcd_simd_halfpel_v_u8_sve, svt_mcd_simd_halfpel_v_u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_halfpel_h_u16, svt_mcd_simd_halfpel_h_u16_c, svt_mcd_simd_halfpel_h_u16_neon, svt_mcd_simd_halfpel_h_u16_sve,
+        svt_mcd_simd_halfpel_h_u16_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_halfpel_v_u16, svt_mcd_simd_halfpel_v_u16_c, svt_mcd_simd_halfpel_v_u16_neon, svt_mcd_simd_halfpel_v_u16_sve,
+        svt_mcd_simd_halfpel_v_u16_sve2);
+    SET_NEON_DOTPROD_SVE_SVE2(
+        svt_mcd_simd_reduce_row_u8, svt_mcd_simd_reduce_row_u8_c, svt_mcd_simd_reduce_row_u8_neon,
+        svt_mcd_simd_reduce_row_u8_neon_dotprod, svt_mcd_simd_reduce_row_u8_sve, svt_mcd_simd_reduce_row_u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_reduce_row_u16, svt_mcd_simd_reduce_row_u16_c, svt_mcd_simd_reduce_row_u16_neon,
+        svt_mcd_simd_reduce_row_u16_sve, svt_mcd_simd_reduce_row_u16_sve2);
+    SET_NEON_I8MM_SVE_SVE2(
+        svt_mcd_simd_pel_refine_u8, svt_mcd_simd_pel_refine_u8_c, svt_mcd_simd_pel_refine_u8_neon,
+        svt_mcd_simd_pel_refine_u8_neon_i8mm, svt_mcd_simd_pel_refine_u8_sve, svt_mcd_simd_pel_refine_u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_pel_refine_u16, svt_mcd_simd_pel_refine_u16_c, svt_mcd_simd_pel_refine_u16_neon,
+        svt_mcd_simd_pel_refine_u16_sve, svt_mcd_simd_pel_refine_u16_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_pel_quarters_u8, svt_mcd_simd_pel_quarters_u8_c, svt_mcd_simd_pel_quarters_u8_neon,
+        svt_mcd_simd_pel_quarters_u8_sve, svt_mcd_simd_pel_quarters_u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_pel_quarters_u16, svt_mcd_simd_pel_quarters_u16_c, svt_mcd_simd_pel_quarters_u16_neon,
+        svt_mcd_simd_pel_quarters_u16_sve, svt_mcd_simd_pel_quarters_u16_sve2);
+    SET_NEON_SVE(svt_mcd_simd_fetch_u8_row, svt_mcd_simd_fetch_u8_row_c, svt_mcd_simd_fetch_u8_row_neon,
+                     svt_mcd_simd_fetch_u8_row_sve);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_degrain_blk_u8, svt_mcd_simd_degrain_blk_u8_c, svt_mcd_simd_degrain_blk_u8_neon,
+        svt_mcd_simd_degrain_blk_u8_sve, svt_mcd_simd_degrain_blk_u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_degrain_blk_u16, svt_mcd_simd_degrain_blk_u16_c, svt_mcd_simd_degrain_blk_u16_neon,
+        svt_mcd_simd_degrain_blk_u16_sve, svt_mcd_simd_degrain_blk_u16_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_overlap_add_u8, svt_mcd_simd_overlap_add_u8_c, svt_mcd_simd_overlap_add_u8_neon,
+        svt_mcd_simd_overlap_add_u8_sve, svt_mcd_simd_overlap_add_u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_overlap_add_u16, svt_mcd_simd_overlap_add_u16_c, svt_mcd_simd_overlap_add_u16_neon,
+        svt_mcd_simd_overlap_add_u16_sve, svt_mcd_simd_overlap_add_u16_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_to_pixels_u8, svt_mcd_simd_to_pixels_u8_c, svt_mcd_simd_to_pixels_u8_neon, svt_mcd_simd_to_pixels_u8_sve,
+        svt_mcd_simd_to_pixels_u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_to_pixels_u16, svt_mcd_simd_to_pixels_u16_c, svt_mcd_simd_to_pixels_u16_neon, svt_mcd_simd_to_pixels_u16_sve,
+        svt_mcd_simd_to_pixels_u16_sve2);
+    SET_NEON_SVE(svt_mcd_simd_mask_merge, svt_mcd_simd_mask_merge_c, svt_mcd_simd_mask_merge_neon, svt_mcd_simd_mask_merge_sve);
+    SET_NEON_SVE(
+        svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c,
+        svt_mcd_simd_dfttest_plane_with_ctx_neon, svt_mcd_simd_dfttest_plane_with_ctx_sve);
+    SET_NEON_SVE(svt_mcd_simd_dfttest_band, svt_mcd_simd_dfttest_band_c, svt_mcd_simd_dfttest_band_neon, svt_mcd_simd_dfttest_band_sve);
+    SET_NEON_SVE(svt_mcd_simd_cas_row_u8, svt_mcd_simd_cas_row_u8_c, svt_mcd_simd_cas_row_u8_neon, svt_mcd_simd_cas_row_u8_sve);
+    SET_NEON_SVE(svt_mcd_simd_cas_row_u16, svt_mcd_simd_cas_row_u16_c, svt_mcd_simd_cas_row_u16_neon, svt_mcd_simd_cas_row_u16_sve);
+    SET_NEON_SVE(
+        svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c, svt_mcd_simd_tbil_mean_row_u8_neon,
+        svt_mcd_simd_tbil_mean_row_u8_sve);
+    SET_NEON_SVE(
+        svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c, svt_mcd_simd_tbil_mean_row_u16_neon,
+        svt_mcd_simd_tbil_mean_row_u16_sve);
+    SET_NEON_SVE(
+        svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c, svt_mcd_simd_tbil_med3_row_u8_neon,
+        svt_mcd_simd_tbil_med3_row_u8_sve);
+    SET_NEON_SVE(
+        svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c, svt_mcd_simd_tbil_med3_row_u16_neon,
+        svt_mcd_simd_tbil_med3_row_u16_sve);
+    SET_NEON_SVE(
+        svt_mcd_simd_tbil_med_row_u8, svt_mcd_simd_tbil_med_row_u8_c, svt_mcd_simd_tbil_med_row_u8_neon,
+        svt_mcd_simd_tbil_med_row_u8_sve);
+    SET_NEON_SVE(
+        svt_mcd_simd_tbil_med_row_u16, svt_mcd_simd_tbil_med_row_u16_c, svt_mcd_simd_tbil_med_row_u16_neon,
+        svt_mcd_simd_tbil_med_row_u16_sve);
 #else
-    (void)mcd_no_simd;
     SET_ONLY_C(svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c);
     SET_ONLY_C(svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c);
     SET_ONLY_C(svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c);
@@ -1153,9 +811,9 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
 
     // workaround for dav1d functions crashing valgrind's libVEX JIT compiler
     if (EB_UNLIKELY(RUNNING_ON_VALGRIND))
-        SET_SSSE3_AVX2(svt_av1_inv_txfm_add, svt_av1_inv_txfm_add_c, svt_av1_inv_txfm_add_ssse3, svt_av1_inv_txfm_add_avx2);
+    SET_SSSE3_AVX2(svt_av1_inv_txfm_add, svt_av1_inv_txfm_add_c, svt_av1_inv_txfm_add_ssse3, svt_av1_inv_txfm_add_avx2);
     else
-        SET_SSSE3_AVX2(svt_av1_inv_txfm_add, svt_av1_inv_txfm_add_c, svt_av1_inv_txfm_add_ssse3, svt_dav1d_inv_txfm_add_avx2);
+    SET_SSSE3_AVX2(svt_av1_inv_txfm_add, svt_av1_inv_txfm_add_c, svt_av1_inv_txfm_add_ssse3, svt_dav1d_inv_txfm_add_avx2);
 
     SET_SSE41_AVX2(svt_compressed_packmsb, svt_compressed_packmsb_c, svt_compressed_packmsb_sse4_1_intrin, svt_compressed_packmsb_avx2_intrin);
     SET_SSE41_AVX2(svt_cfl_luma_subsampling_420_lbd, svt_cfl_luma_subsampling_420_lbd_c, svt_cfl_luma_subsampling_420_lbd_sse4_1, svt_cfl_luma_subsampling_420_lbd_avx2);

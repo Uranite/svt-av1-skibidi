@@ -13,13 +13,14 @@
 
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
+#include "common_dsp_rtcd.h"
 
 #if HAVE_NEON_DOTPROD
 static inline uint32_t pel_minu(uint32_t a, uint32_t b) {
     return a < b ? a : b;
 }
 
-void mcd_neon_dotprod_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
+void svt_mcd_simd_reduce_row_u8_neon_dotprod(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
                                     uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp) {
     const uint32_t y0 = pel_minu(2u * y, src_h - 1u);
     const uint32_t y1 = pel_minu(2u * y + 1u, src_h - 1u);

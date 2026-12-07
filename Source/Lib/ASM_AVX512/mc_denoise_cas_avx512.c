@@ -23,12 +23,15 @@
  * SOFTWARE.
  */
 // -mavx512f,bw,dq,vl, -ffp-contract=off: float ops bit-match scalar C reference
+#include "definitions.h"
+
+#if EN_AVX512_SUPPORT
+
 #include <immintrin.h>
 #include <stdint.h>
 
 #include "mc_denoise_cas.h"
-
-#if EN_AVX512_SUPPORT
+#include "common_dsp_rtcd.h"
 
 static inline __m512 cas_sharpen_avx512(__m512i a, __m512i b, __m512i c, __m512i d, __m512i e, __m512i f, __m512i g,
                                         __m512i h, __m512i i, __m512 vsharp, __m512i vlimit) {
@@ -58,7 +61,7 @@ static inline __m512 cas_sharpen_avx512(__m512i a, __m512i b, __m512i c, __m512i
     return _mm512_div_ps(num, den);
 }
 
-void mcd_avx512_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width,
+void svt_mcd_simd_cas_row_u8_avx512(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width,
                            float sharp_weight, int32_t limit, int32_t peak) {
     const __m512  vsharp = _mm512_set1_ps(sharp_weight);
     const __m512  vhalf  = _mm512_set1_ps(0.5f);
@@ -91,7 +94,7 @@ void mcd_avx512_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8
     }
 }
 
-void mcd_avx512_cas_row_u16(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
+void svt_mcd_simd_cas_row_u16_avx512(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
                             uint32_t width, float sharp_weight, int32_t limit, int32_t peak) {
     const __m512  vsharp = _mm512_set1_ps(sharp_weight);
     const __m512  vhalf  = _mm512_set1_ps(0.5f);

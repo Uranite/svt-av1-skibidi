@@ -13,9 +13,10 @@
 
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
+#include "common_dsp_rtcd.h"
 
 #if HAVE_NEON_DOTPROD
-uint64_t mcd_neon_dotprod_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u8u8_neon_dotprod(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                                    uint64_t bound) {
     const uint8x16_t ones  = vdupq_n_u8(1);
     uint64x2_t       acc64 = vdupq_n_u64(0);

@@ -18,14 +18,17 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
 // double-precision 8-wide gather/accumulate for bit-exact parity with scalar reference
+#include "definitions.h"
+
+#if EN_AVX512_SUPPORT
+
 #include <immintrin.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #include "mc_denoise_tbilateral.h"
-
-#if EN_AVX512_SUPPORT
+#include "common_dsp_rtcd.h"
 
 #define TBIL_MINS_SIMD512 0.00000000000001
 #define TBIL_SIMD512_SYMM_MAX_DIAM 15
@@ -90,7 +93,7 @@ static inline __m256i load8_u16_i32(const uint16_t* p) {
     return _mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(const void*)p));
 }
 
-void mcd_avx512_tbil_mean_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_mean_row_u8_avx512(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                                  uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                                  bool d2) {
     const int32_t radius = diameter >> 1;
@@ -187,7 +190,7 @@ void mcd_avx512_tbil_mean_row_u8(const uint8_t* src_top, const uint8_t* src_cur,
     }
 }
 
-void mcd_avx512_tbil_mean_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_mean_row_u16_avx512(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                   uint32_t width, int32_t diameter, const double* spatial_w,
                                   const double* diff_w_center, bool d2) {
     const int32_t radius = diameter >> 1;
@@ -284,7 +287,7 @@ void mcd_avx512_tbil_mean_row_u16(const uint16_t* src_top, const uint16_t* src_c
     }
 }
 
-void mcd_avx512_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med3_row_u8_avx512(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                                  uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw,
                                  double cw_weight) {
     const uint8_t* r0 = src_top;
@@ -329,7 +332,7 @@ void mcd_avx512_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur,
     }
 }
 
-void mcd_avx512_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med3_row_u16_avx512(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                   uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2,
                                   bool cw, double cw_weight) {
     const uint16_t* r0 = src_top;
@@ -374,7 +377,7 @@ void mcd_avx512_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_c
     }
 }
 
-void mcd_avx512_tbil_med_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med_row_u8_avx512(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                                 uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                                 bool d2, bool cw, double cw_weight, double* hist) {
     if (diameter > TBIL_SIMD512_SYMM_MAX_DIAM) {
@@ -466,7 +469,7 @@ void mcd_avx512_tbil_med_row_u8(const uint8_t* src_top, const uint8_t* src_cur, 
     }
 }
 
-void mcd_avx512_tbil_med_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med_row_u16_avx512(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                  uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                                  bool d2, bool cw, double cw_weight, int32_t pixel_max, double* hist) {
     if (!hist || pixel_max > 4095 || diameter > TBIL_SIMD512_SYMM_MAX_DIAM) {

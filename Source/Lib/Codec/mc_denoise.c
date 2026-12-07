@@ -34,11 +34,6 @@
 #include "svt_threads.h"
 #include "common_dsp_rtcd.h"
 
-// forced-scalar test hook: MCD_NO_SIMD makes common_dsp_rtcd.c select scalar mc-denoise SIMD
-int svt_mcd_simd_disabled(void) {
-    return getenv("MCD_NO_SIMD") != NULL;
-}
-
 #define MCD_STRIDE_ALIGN 16 // plane stride grid alignment, samples
 #define MCD_FREE_BUFS_MAX 8
 #define MCD_BUF_POOL_MAX_BYTES (512ull * 1024ull * 1024ull)

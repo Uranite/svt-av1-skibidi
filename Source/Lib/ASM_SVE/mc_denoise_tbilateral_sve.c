@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "mc_denoise_tbilateral.h"
+#include "common_dsp_rtcd.h"
 
 #if HAVE_SVE
 #define TBIL_MINS_SVE 0.00000000000001
@@ -70,7 +71,7 @@ static inline int32_t tbil_wmed9_sve(const int32_t vals[9], const double wts[9],
     return taps[n - 1].val;
 }
 
-void mcd_sve_tbil_mean_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_mean_row_u8_sve(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                               uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                               bool d2) {
     const int32_t     radius = diameter >> 1;
@@ -154,7 +155,7 @@ void mcd_sve_tbil_mean_row_u8(const uint8_t* src_top, const uint8_t* src_cur, ui
     }
 }
 
-void mcd_sve_tbil_mean_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_mean_row_u16_sve(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                                bool d2) {
     const int32_t     radius = diameter >> 1;
@@ -239,7 +240,7 @@ void mcd_sve_tbil_mean_row_u16(const uint16_t* src_top, const uint16_t* src_cur,
     }
 }
 
-void mcd_sve_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med3_row_u8_sve(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                               uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw,
                               double cw_weight) {
     const uint32_t vl = (uint32_t)svcntd();
@@ -289,7 +290,7 @@ void mcd_sve_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur, ui
     }
 }
 
-void mcd_sve_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med3_row_u16_sve(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw,
                                double cw_weight) {
     const uint32_t vl = (uint32_t)svcntd();
@@ -339,7 +340,7 @@ void mcd_sve_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_cur,
     }
 }
 
-void mcd_sve_tbil_med_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med_row_u8_sve(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                              uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                              bool d2, bool cw, double cw_weight, double* hist) {
     const uint32_t vl = (uint32_t)svcntd();
@@ -431,7 +432,7 @@ void mcd_sve_tbil_med_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uin
     }
 }
 
-void mcd_sve_tbil_med_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med_row_u16_sve(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                               uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                               bool d2, bool cw, double cw_weight, int32_t pixel_max, double* hist) {
     const uint32_t vl = (uint32_t)svcntd();

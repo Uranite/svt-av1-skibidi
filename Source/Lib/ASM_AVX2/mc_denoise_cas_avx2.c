@@ -27,7 +27,8 @@
 #include <math.h>
 #include <stdint.h>
 
-#include "mc_denoise_cas.h"
+#include "mc_denoise_cas.h"
+#include "common_dsp_rtcd.h"
 
 static inline __m256 cas_sharpen_avx2(__m256i a, __m256i b, __m256i c, __m256i d, __m256i e, __m256i f, __m256i g,
                                       __m256i h, __m256i i, __m256 vsharp, __m256i vlimit) {
@@ -58,7 +59,7 @@ static inline __m256 cas_sharpen_avx2(__m256i a, __m256i b, __m256i c, __m256i d
     return _mm256_div_ps(num, den);
 }
 
-void mcd_avx2_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width,
+void svt_mcd_simd_cas_row_u8_avx2(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width,
                          float sharp_weight, int32_t limit, int32_t peak) {
     const __m256  vsharp = _mm256_set1_ps(sharp_weight);
     const __m256  vhalf  = _mm256_set1_ps(0.5f);
@@ -94,7 +95,7 @@ void mcd_avx2_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8_t
     }
 }
 
-void mcd_avx2_cas_row_u16(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
+void svt_mcd_simd_cas_row_u16_avx2(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
                           uint32_t width, float sharp_weight, int32_t limit, int32_t peak) {
     const __m256  vsharp = _mm256_set1_ps(sharp_weight);
     const __m256  vhalf  = _mm256_set1_ps(0.5f);

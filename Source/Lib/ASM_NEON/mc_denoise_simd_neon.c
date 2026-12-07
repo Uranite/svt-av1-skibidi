@@ -14,8 +14,9 @@
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
 #include "mc_denoise_dfttest_ctx.h"
+#include "common_dsp_rtcd.h"
 
-void mcd_neon_fetch_u8_row(const uint8_t* row, uint16_t* dst, uint32_t w) {
+void svt_mcd_simd_fetch_u8_row_neon(const uint8_t* row, uint16_t* dst, uint32_t w) {
     uint32_t x = 0;
     for (; x + 16u <= w; x += 16u) {
         const uint8x16_t v = vld1q_u8(row + x);
@@ -166,7 +167,7 @@ static void mcd_neon_merge_plane128(const McdPlane* s, const McdPlane* f, McdPla
     }
 }
 
-int mcd_neon_mask_merge(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
+int svt_mcd_simd_mask_merge_neon(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
                         uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth, bool full_range,
                         uint32_t chroma_loc) {
     if (n_planes != 1 && n_planes != 3) {

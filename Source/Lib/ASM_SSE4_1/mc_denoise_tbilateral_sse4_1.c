@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "mc_denoise_tbilateral.h"
+#include "common_dsp_rtcd.h"
 
 #define TBIL_MINS_SSE41 0.00000000000001
 #define TBIL_SSE41_SYMM_MAX_DIAM 15
@@ -73,7 +74,7 @@ static inline __m128d tbil_gather2_pd(const double* tbl, int32_t d0, int32_t d1)
     return _mm_set_pd(tbl[d1], tbl[d0]);
 }
 
-void mcd_sse4_1_tbil_mean_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_mean_row_u8_sse4_1(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                                  uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                                  bool d2) {
     const int32_t radius = diameter >> 1;
@@ -177,7 +178,7 @@ void mcd_sse4_1_tbil_mean_row_u8(const uint8_t* src_top, const uint8_t* src_cur,
     }
 }
 
-void mcd_sse4_1_tbil_mean_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_mean_row_u16_sse4_1(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                   uint32_t width, int32_t diameter, const double* spatial_w,
                                   const double* diff_w_center, bool d2) {
     const int32_t radius = diameter >> 1;
@@ -281,7 +282,7 @@ void mcd_sse4_1_tbil_mean_row_u16(const uint16_t* src_top, const uint16_t* src_c
     }
 }
 
-void mcd_sse4_1_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med3_row_u8_sse4_1(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                                  uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw,
                                  double cw_weight) {
     const uint8_t* r0 = src_top;
@@ -328,7 +329,7 @@ void mcd_sse4_1_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur,
     }
 }
 
-void mcd_sse4_1_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med3_row_u16_sse4_1(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                   uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2,
                                   bool cw, double cw_weight) {
     const uint16_t* r0 = src_top;
@@ -375,7 +376,7 @@ void mcd_sse4_1_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_c
     }
 }
 
-void mcd_sse4_1_tbil_med_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med_row_u8_sse4_1(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                                 uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                                 bool d2, bool cw, double cw_weight, double* hist) {
     if (diameter > TBIL_SSE41_SYMM_MAX_DIAM) {
@@ -464,7 +465,7 @@ void mcd_sse4_1_tbil_med_row_u8(const uint8_t* src_top, const uint8_t* src_cur, 
     }
 }
 
-void mcd_sse4_1_tbil_med_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med_row_u16_sse4_1(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                  uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                                  bool d2, bool cw, double cw_weight, int32_t pixel_max, double* hist) {
     if (!hist || pixel_max > 4095 || diameter > TBIL_SSE41_SYMM_MAX_DIAM) {

@@ -9,6 +9,7 @@
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
 #include "mc_denoise_dfttest_ctx.h"
+#include "common_dsp_rtcd.h"
 
 #if HAVE_SVE
 
@@ -18,7 +19,7 @@
 #endif
 #include <stdlib.h>
 
-void mcd_sve_fetch_u8_row(const uint8_t* row, uint16_t* dst, uint32_t w) {
+void svt_mcd_simd_fetch_u8_row_sve(const uint8_t* row, uint16_t* dst, uint32_t w) {
     const uint32_t vl16 = (uint32_t)svcnth();
     for (uint32_t x = 0; x < w; x += vl16) {
         const svbool_t pg = svwhilelt_b16(x, w);
@@ -171,7 +172,7 @@ static void mcd_sve_merge_plane(const McdPlane* s, const McdPlane* f, McdPlane* 
     }
 }
 
-int mcd_sve_mask_merge(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
+int svt_mcd_simd_mask_merge_sve(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
                        uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth, bool full_range,
                        uint32_t chroma_loc) {
     if (n_planes != 1 && n_planes != 3) {

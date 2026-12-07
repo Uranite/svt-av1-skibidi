@@ -10,6 +10,7 @@
 #include "definitions.h"
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
+#include "common_dsp_rtcd.h"
 
 #if HAVE_SVE
 
@@ -28,7 +29,7 @@ static inline svuint16_t sve_rhadd_u16(svbool_t pg, svuint16_t a, svuint16_t b) 
     return svsub_u16_x(pg, svorr_u16_x(pg, a, b), svlsr_n_u16_x(pg, sveor_u16_x(pg, a, b), 1));
 }
 
-void mcd_sve_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
+void svt_mcd_simd_reduce_row_u8_sve(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
                            uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp) {
     const uint32_t y0   = pel_minu_sve(2u * y, src_h - 1u);
     const uint32_t y1   = pel_minu_sve(2u * y + 1u, src_h - 1u);
@@ -186,7 +187,7 @@ void mcd_sve_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w,
     }
 }
 
-void mcd_sve_reduce_row_u16(const uint16_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
+void svt_mcd_simd_reduce_row_u16_sve(const uint16_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
                             uint32_t w2, uint32_t h2, int32_t rfilter, uint16_t* dst, uint16_t* tmp) {
     const uint32_t  y0   = pel_minu_sve(2u * y, src_h - 1u);
     const uint32_t  y1   = pel_minu_sve(2u * y + 1u, src_h - 1u);
@@ -344,7 +345,7 @@ void mcd_sve_reduce_row_u16(const uint16_t* src, uint32_t sstride, uint32_t src_
     }
 }
 
-void mcd_sve_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
+void svt_mcd_simd_pel_refine_u8_sve(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
                            uint32_t dstride, uint32_t maxval, int32_t mode) {
     const int16_t  imax = (int16_t)maxval;
     const uint32_t vl8  = (uint32_t)svcntb();
@@ -520,7 +521,7 @@ void mcd_sve_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw, ui
     }
 }
 
-void mcd_sve_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint16_t* dst,
+void svt_mcd_simd_pel_refine_u16_sve(const uint16_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint16_t* dst,
                             uint32_t dstride, uint32_t maxval, int32_t mode) {
     const int32_t  imax = (int32_t)maxval;
     const uint32_t vl16 = (uint32_t)svcnth();
@@ -696,7 +697,7 @@ void mcd_sve_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t tw, 
     }
 }
 
-void mcd_sve_pel_quarters_u8(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th) {
+void svt_mcd_simd_pel_quarters_u8_sve(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th) {
     const uint32_t last = tw - 1u;
     const uint32_t vl8  = (uint32_t)svcntb();
     for (uint32_t y = 0; y < th; ++y) {
@@ -762,7 +763,7 @@ void mcd_sve_pel_quarters_u8(uint8_t* const p[16], uint32_t stride, uint32_t tw,
     }
 }
 
-void mcd_sve_pel_quarters_u16(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th) {
+void svt_mcd_simd_pel_quarters_u16_sve(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th) {
     const uint32_t last = tw - 1u;
     const uint32_t vl16 = (uint32_t)svcnth();
     for (uint32_t y = 0; y < th; ++y) {
@@ -828,24 +829,24 @@ void mcd_sve_pel_quarters_u16(uint16_t* const p[16], uint32_t stride, uint32_t t
     }
 }
 
-void mcd_sve_halfpel_h_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
+void svt_mcd_simd_halfpel_h_u8_sve(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
                           uint32_t dstride, uint32_t maxval) {
-    mcd_sve_pel_refine_u8(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_H);
+    svt_mcd_simd_pel_refine_u8_sve(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_H);
 }
 
-void mcd_sve_halfpel_v_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
+void svt_mcd_simd_halfpel_v_u8_sve(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
                           uint32_t dstride, uint32_t maxval) {
-    mcd_sve_pel_refine_u8(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_V);
+    svt_mcd_simd_pel_refine_u8_sve(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_V);
 }
 
-void mcd_sve_halfpel_h_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
+void svt_mcd_simd_halfpel_h_u16_sve(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
                            uint16_t* dst, uint32_t dstride, uint32_t maxval) {
-    mcd_sve_pel_refine_u16(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_H);
+    svt_mcd_simd_pel_refine_u16_sve(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_H);
 }
 
-void mcd_sve_halfpel_v_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
+void svt_mcd_simd_halfpel_v_u16_sve(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
                            uint16_t* dst, uint32_t dstride, uint32_t maxval) {
-    mcd_sve_pel_refine_u16(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_V);
+    svt_mcd_simd_pel_refine_u16_sve(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_V);
 }
 
 #endif /* HAVE_SVE */

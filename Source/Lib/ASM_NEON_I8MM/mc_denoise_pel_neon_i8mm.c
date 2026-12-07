@@ -12,9 +12,10 @@
 
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
+#include "common_dsp_rtcd.h"
 
 #if HAVE_NEON_I8MM
-void mcd_neon_i8mm_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
+void svt_mcd_simd_pel_refine_u8_neon_i8mm(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
                                  uint32_t dstride, uint32_t maxval, int32_t mode) {
     const int32_t imax = (int32_t)maxval;
 
@@ -248,13 +249,13 @@ void mcd_neon_i8mm_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t 
     }
 }
 
-void mcd_neon_i8mm_halfpel_h_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
+void svt_mcd_simd_halfpel_h_u8_neon_i8mm(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
                                 uint8_t* dst, uint32_t dstride, uint32_t maxval) {
-    mcd_neon_i8mm_pel_refine_u8(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_H);
+    svt_mcd_simd_pel_refine_u8_neon_i8mm(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_H);
 }
 
-void mcd_neon_i8mm_halfpel_v_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
+void svt_mcd_simd_halfpel_v_u8_neon_i8mm(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
                                 uint8_t* dst, uint32_t dstride, uint32_t maxval) {
-    mcd_neon_i8mm_pel_refine_u8(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_V);
+    svt_mcd_simd_pel_refine_u8_neon_i8mm(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_V);
 }
 #endif // HAVE_NEON_I8MM

@@ -25,7 +25,8 @@
 #include <string.h>
 
 #include "mc_denoise.h"
-#include "mc_denoise_simd.h"
+#include "mc_denoise_simd.h"
+#include "common_dsp_rtcd.h"
 
 static inline uint64_t sad_hsum256_epi64(__m256i v) {
     __m128i s = _mm_add_epi64(_mm256_castsi256_si128(v), _mm256_extracti128_si256(v, 1));
@@ -40,7 +41,7 @@ static inline uint64_t sad_hsum256_epi32(__m256i v) {
     return (uint64_t)(uint32_t)_mm_cvtsi128_si32(s);
 }
 
-uint64_t mcd_avx2_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u8u8_avx2(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                            uint64_t bound) {
     __m256i  vacc256 = _mm256_setzero_si256();
     __m128i  vacc128 = _mm_setzero_si128();
@@ -90,7 +91,7 @@ uint64_t mcd_avx2_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32
     return tail + sad_hsum256_epi64(vacc256) + (uint64_t)_mm_cvtsi128_si64(v128);
 }
 
-uint64_t mcd_avx2_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u16u16_avx2(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
                              uint64_t bound) {
     // full-range u16 SAD: unsigned abs-diff + 0x8000 XOR bias + madd(1), cap 128x128 (MVUtensils SADWrapperU16_AVX2)
     if ((uint64_t)w * h > 32768ull) {
@@ -145,7 +146,7 @@ uint64_t mcd_avx2_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, i
     return tail + (uint64_t)vsum;
 }
 
-uint64_t mcd_avx2_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u8u16_avx2(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
                             uint64_t bound) {
     if ((uint64_t)w * h * 65535ull >= 0x7fffffffull) {
         return svt_mcd_simd_sad_u8u16_c(a, sa, b, sb, w, h, bound);
@@ -180,9 +181,9 @@ uint64_t mcd_avx2_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, int
     return tail + (uint64_t)(uint32_t)((uint32_t)sad_hsum256_epi32(vacc) + 32768u * vpx);
 }
 
-uint64_t mcd_avx2_sad_u16u8(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u16u8_avx2(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                             uint64_t bound) {
-    return mcd_avx2_sad_u8u16(b, sb, a, sa, w, h, bound);
+    return svt_mcd_simd_sad_u8u16_avx2(b, sb, a, sa, w, h, bound);
 }
 
 static inline __m128i satd_4x4_u8_sse2(const uint8_t* s, int32_t sp, const uint8_t* r, int32_t rp) {
@@ -284,7 +285,7 @@ static inline __m256i satd_16x4_u8_avx2(const uint8_t* s, int32_t sp, const uint
     return _mm256_madd_epi16(m, evenmask);
 }
 
-uint64_t mcd_avx2_satd_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_satd_u8u8_avx2(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                             uint64_t bound) {
     __m256i  acc256 = _mm256_setzero_si256();
     __m128i  acc128 = _mm_setzero_si128();
@@ -373,7 +374,7 @@ static inline __m256i satd_8x4_u16_avx2(const uint16_t* s, int32_t sp, const uin
     return _mm256_add_epi32(m0, m1);
 }
 
-uint64_t mcd_avx2_satd_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_satd_u16u16_avx2(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
                               uint64_t bound) {
     const __m256i z256   = _mm256_setzero_si256();
     const __m128i z128   = _mm_setzero_si128();

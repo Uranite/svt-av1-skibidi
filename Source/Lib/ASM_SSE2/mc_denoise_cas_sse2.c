@@ -28,6 +28,7 @@
 #include <string.h>
 
 #include "mc_denoise_cas.h"
+#include "common_dsp_rtcd.h"
 
 static inline __m128i min_epi32_sse2(__m128i a, __m128i b) {
     const __m128i mask = _mm_cmpgt_epi32(a, b);
@@ -84,7 +85,7 @@ static inline __m128i load4_u16_epi32_sse2(const uint16_t* p, __m128i z) {
     return _mm_unpacklo_epi16(_mm_loadl_epi64((const __m128i*)(const void*)p), z);
 }
 
-void mcd_sse2_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width,
+void svt_mcd_simd_cas_row_u8_sse2(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width,
                          float sharp_weight, int32_t limit, int32_t peak) {
     const __m128  vsharp = _mm_set1_ps(sharp_weight);
     const __m128  vhalf  = _mm_set1_ps(0.5f);
@@ -119,7 +120,7 @@ void mcd_sse2_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8_t
     }
 }
 
-void mcd_sse2_cas_row_u16(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
+void svt_mcd_simd_cas_row_u16_sse2(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
                           uint32_t width, float sharp_weight, int32_t limit, int32_t peak) {
     const __m128  vsharp = _mm_set1_ps(sharp_weight);
     const __m128  vhalf  = _mm_set1_ps(0.5f);

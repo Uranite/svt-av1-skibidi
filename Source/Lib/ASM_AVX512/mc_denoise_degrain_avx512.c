@@ -7,31 +7,23 @@
  */
 // every kernel bit-identical to scalar C reference in mc_denoise_degrain.c
 
+#include "definitions.h"
+
+#if EN_AVX512_SUPPORT
+
 #include <immintrin.h>
 #include <stdint.h>
 #include <stddef.h>
 
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
+#include "common_dsp_rtcd.h"
 
-#if EN_AVX512_SUPPORT
-
-extern void mcd_avx2_degrain_blk_u8(uint8_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
-                                    const uint8_t* const* refs, const int32_t* ref_strides, uint32_t n_refs,
-                                    uint16_t wsrc, const uint16_t* wrefs, uint32_t bw, uint32_t bh);
-extern void mcd_avx2_degrain_blk_u16(uint16_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
-                                     const uint16_t* const* refs, const int32_t* ref_strides, uint32_t n_refs,
-                                     uint16_t wsrc, const uint16_t* wrefs, uint32_t bw, uint32_t bh);
-extern void mcd_avx2_overlap_add_u8(uint16_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
-                                    const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);
-extern void mcd_avx2_overlap_add_u16(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
-                                     const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);
-
-void mcd_avx512_degrain_blk_u8(uint8_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
+void svt_mcd_simd_degrain_blk_u8_avx512(uint8_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
                                const uint8_t* const* refs, const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc,
                                const uint16_t* wrefs, uint32_t bw, uint32_t bh) {
     if (bw < 32u) {
-        mcd_avx2_degrain_blk_u8(dst, dst_stride, src, src_stride, refs, ref_strides, n_refs, wsrc, wrefs, bw, bh);
+        svt_mcd_simd_degrain_blk_u8_avx2(dst, dst_stride, src, src_stride, refs, ref_strides, n_refs, wsrc, wrefs, bw, bh);
         return;
     }
     const __m512i v128  = _mm512_set1_epi16(128);
@@ -88,11 +80,11 @@ void mcd_avx512_degrain_blk_u8(uint8_t* dst, int32_t dst_stride, const uint8_t* 
     }
 }
 
-void mcd_avx512_degrain_blk_u16(uint16_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
+void svt_mcd_simd_degrain_blk_u16_avx512(uint16_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
                                 const uint16_t* const* refs, const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc,
                                 const uint16_t* wrefs, uint32_t bw, uint32_t bh) {
     if (bw < 16u) {
-        mcd_avx2_degrain_blk_u16(dst, dst_stride, src, src_stride, refs, ref_strides, n_refs, wsrc, wrefs, bw, bh);
+        svt_mcd_simd_degrain_blk_u16_avx2(dst, dst_stride, src, src_stride, refs, ref_strides, n_refs, wsrc, wrefs, bw, bh);
         return;
     }
     const __m512i v128  = _mm512_set1_epi32(128);
@@ -149,10 +141,10 @@ void mcd_avx512_degrain_blk_u16(uint16_t* dst, int32_t dst_stride, const uint16_
     }
 }
 
-void mcd_avx512_overlap_add_u8(uint16_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
+void svt_mcd_simd_overlap_add_u8_avx512(uint16_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
                                const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh) {
     if (bw < 32u) {
-        mcd_avx2_overlap_add_u8(dst, dst_stride, src, src_stride, win, win_stride, bw, bh);
+        svt_mcd_simd_overlap_add_u8_avx2(dst, dst_stride, src, src_stride, win, win_stride, bw, bh);
         return;
     }
     for (uint32_t y = 0; y < bh; ++y) {
@@ -182,10 +174,10 @@ void mcd_avx512_overlap_add_u8(uint16_t* dst, int32_t dst_stride, const uint8_t*
     }
 }
 
-void mcd_avx512_overlap_add_u16(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
+void svt_mcd_simd_overlap_add_u16_avx512(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
                                 const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh) {
     if (bw < 16u) {
-        mcd_avx2_overlap_add_u16(dst, dst_stride, src, src_stride, win, win_stride, bw, bh);
+        svt_mcd_simd_overlap_add_u16_avx2(dst, dst_stride, src, src_stride, win, win_stride, bw, bh);
         return;
     }
     for (uint32_t y = 0; y < bh; ++y) {
@@ -214,7 +206,7 @@ void mcd_avx512_overlap_add_u16(uint32_t* dst, int32_t dst_stride, const uint16_
     }
 }
 
-void mcd_avx512_to_pixels_u8(uint8_t* dst, const uint16_t* acc, const uint8_t* src, uint32_t w, uint32_t pmax,
+void svt_mcd_simd_to_pixels_u8_avx512(uint8_t* dst, const uint16_t* acc, const uint8_t* src, uint32_t w, uint32_t pmax,
                              int32_t lim) {
     const __m512i c16     = _mm512_set1_epi16(16);
     const __m512i vpmax16 = _mm512_set1_epi16((int16_t)pmax);
@@ -250,7 +242,7 @@ void mcd_avx512_to_pixels_u8(uint8_t* dst, const uint16_t* acc, const uint8_t* s
     }
 }
 
-void mcd_avx512_to_pixels_u16(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w, uint32_t pmax,
+void svt_mcd_simd_to_pixels_u16_avx512(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w, uint32_t pmax,
                               int32_t lim) {
     const __m512i c16   = _mm512_set1_epi32(16);
     const __m512i vpmax = _mm512_set1_epi32((int32_t)pmax);

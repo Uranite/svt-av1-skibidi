@@ -70,7 +70,7 @@ set(all_files
 
 if(ENABLE_GPL_MVUTENSILS)
     list(APPEND all_files
-        mc_denoise_simd.c
+        mc_denoise_simd_sse4_1.c
         mc_denoise_cas_sse4_1.c
         mc_denoise_degrain_sse4_1.c
         mc_denoise_dfttest_sse4_1.c

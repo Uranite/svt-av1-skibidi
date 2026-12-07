@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "mc_denoise_cas.h"
+#include "common_dsp_rtcd.h"
 
 static inline float32x4_t cas_sharpen_neon(int32x4_t a, int32x4_t b, int32x4_t c, int32x4_t d, int32x4_t e, int32x4_t f,
                                            int32x4_t g, int32x4_t h, int32x4_t i, float32x4_t vsharp,
@@ -49,7 +50,7 @@ static inline int32x4_t load4_u8_s32_clean(const uint8_t* p) {
     return vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(v16)));
 }
 
-void mcd_neon_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width,
+void svt_mcd_simd_cas_row_u8_neon(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width,
                          float sharp_weight, int32_t limit, int32_t peak) {
     const float32x4_t vsharp = vdupq_n_f32(sharp_weight);
     const float32x4_t vhalf  = vdupq_n_f32(0.5f);
@@ -86,7 +87,7 @@ void mcd_neon_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8_t
     }
 }
 
-void mcd_neon_cas_row_u16(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
+void svt_mcd_simd_cas_row_u16_neon(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
                           uint32_t width, float sharp_weight, int32_t limit, int32_t peak) {
     const float32x4_t vsharp = vdupq_n_f32(sharp_weight);
     const float32x4_t vhalf  = vdupq_n_f32(0.5f);

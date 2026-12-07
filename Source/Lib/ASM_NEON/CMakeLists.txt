@@ -96,7 +96,7 @@ target_include_directories(
 if(ENABLE_GPL_MVUTENSILS)
   target_sources(
     ASM_NEON
-    PUBLIC mc_denoise_simd.c
+    PUBLIC mc_denoise_simd_neon.c
     PUBLIC mc_denoise_cas_neon.c
     PUBLIC mc_denoise_degrain_neon.c
     PUBLIC mc_denoise_dfttest_neon.c

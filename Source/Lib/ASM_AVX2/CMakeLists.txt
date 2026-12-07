@@ -39,9 +39,9 @@ endif()
 # no FMA: keep scalar mul/add order for bit-exact dfttest
 if(ENABLE_GPL_MVUTENSILS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-        set_source_files_properties(mc_denoise_simd.c mc_denoise_cas_avx2.c mc_denoise_tbilateral_avx2.c mc_denoise_dfttest_avx2.c PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")
+        set_source_files_properties(mc_denoise_cas_avx2.c mc_denoise_tbilateral_avx2.c mc_denoise_dfttest_avx2.c PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")
     else()
-        set_source_files_properties(mc_denoise_simd.c mc_denoise_cas_avx2.c mc_denoise_tbilateral_avx2.c mc_denoise_dfttest_avx2.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+        set_source_files_properties(mc_denoise_cas_avx2.c mc_denoise_tbilateral_avx2.c mc_denoise_dfttest_avx2.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
     endif()
 endif()
 
@@ -115,7 +115,7 @@ set(all_files
 
 if(ENABLE_GPL_MVUTENSILS)
     list(APPEND all_files
-        mc_denoise_simd.c
+        mc_denoise_simd_avx2.c
         mc_denoise_cas_avx2.c
         mc_denoise_degrain_avx2.c
         mc_denoise_dfttest_avx2.c

@@ -13,8 +13,9 @@
 
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
+#include "common_dsp_rtcd.h"
 
-uint64_t mcd_neon_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u8u8_neon(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                            uint64_t bound) {
     uint64x2_t acc64 = vdupq_n_u64(0);
     uint64_t   tail  = 0;
@@ -54,7 +55,7 @@ uint64_t mcd_neon_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32
     return tail + vaddvq_u64(acc64);
 }
 
-uint64_t mcd_neon_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u16u16_neon(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
                              uint64_t bound) {
     uint64x2_t acc64 = vdupq_n_u64(0);
     uint64_t   tail  = 0;
@@ -90,7 +91,7 @@ uint64_t mcd_neon_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, i
     return tail + vaddvq_u64(acc64);
 }
 
-uint64_t mcd_neon_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u8u16_neon(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
                             uint64_t bound) {
     uint64x2_t acc64 = vdupq_n_u64(0);
     uint64_t   tail  = 0;
@@ -120,9 +121,9 @@ uint64_t mcd_neon_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, int
     return tail + vaddvq_u64(acc64);
 }
 
-uint64_t mcd_neon_sad_u16u8(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u16u8_neon(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                             uint64_t bound) {
-    return mcd_neon_sad_u8u16(b, sb, a, sa, w, h, bound);
+    return svt_mcd_simd_sad_u8u16_neon(b, sb, a, sa, w, h, bound);
 }
 
 static inline uint32_t satd_4x4_u8_neon(const uint8_t* s, int32_t sp, const uint8_t* r, int32_t rp) {
@@ -186,7 +187,7 @@ static inline uint32_t satd_8x4_u8_neon(const uint8_t* s, int32_t sp, const uint
     return (uint32_t)vaddlvq_u16(vaddq_u16(s01, s23)) >> 1;
 }
 
-uint64_t mcd_neon_satd_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_satd_u8u8_neon(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                             uint64_t bound) {
     uint64_t total = 0;
     for (uint32_t y = 0; y + 4u <= h; y += 4u) {
@@ -233,7 +234,7 @@ static inline uint64_t satd_4x4_u16_neon(const uint16_t* s, int32_t sp, const ui
     return (vaddlvq_u32(s01) + vaddlvq_u32(s23)) >> 1;
 }
 
-uint64_t mcd_neon_satd_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_satd_u16u16_neon(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
                               uint64_t bound) {
     uint64_t total = 0;
     for (uint32_t y = 0; y + 4u <= h; y += 4u) {

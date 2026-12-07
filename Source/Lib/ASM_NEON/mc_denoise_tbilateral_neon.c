@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "mc_denoise_tbilateral.h"
+#include "common_dsp_rtcd.h"
 
 #define TBIL_MINS_NEON 0.00000000000001
 #define TBIL_NEON_SYMM_MAX_DIAM 15
@@ -78,7 +79,7 @@ static inline float64x2_t tbil_pair_f64(double a, double b) {
     return vld1q_f64(arr);
 }
 
-void mcd_neon_tbil_mean_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_mean_row_u8_neon(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                                uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                                bool d2) {
     const int32_t     radius = diameter >> 1;
@@ -178,7 +179,7 @@ void mcd_neon_tbil_mean_row_u8(const uint8_t* src_top, const uint8_t* src_cur, u
     }
 }
 
-void mcd_neon_tbil_mean_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_mean_row_u16_neon(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                 uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                                 bool d2) {
     const int32_t     radius = diameter >> 1;
@@ -278,7 +279,7 @@ void mcd_neon_tbil_mean_row_u16(const uint16_t* src_top, const uint16_t* src_cur
     }
 }
 
-void mcd_neon_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med3_row_u8_neon(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                                uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw,
                                double cw_weight) {
     const uint8_t* r0 = src_top;
@@ -325,7 +326,7 @@ void mcd_neon_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur, u
     }
 }
 
-void mcd_neon_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med3_row_u16_neon(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                 uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw,
                                 double cw_weight) {
     const uint16_t* r0 = src_top;
@@ -372,7 +373,7 @@ void mcd_neon_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_cur
     }
 }
 
-void mcd_neon_tbil_med_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med_row_u8_neon(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                               uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                               bool d2, bool cw, double cw_weight, double* hist) {
     if (diameter > TBIL_NEON_SYMM_MAX_DIAM) {
@@ -460,7 +461,7 @@ void mcd_neon_tbil_med_row_u8(const uint8_t* src_top, const uint8_t* src_cur, ui
     }
 }
 
-void mcd_neon_tbil_med_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med_row_u16_neon(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                                bool d2, bool cw, double cw_weight, int32_t pixel_max, double* hist) {
     if (!hist || pixel_max > 4095 || diameter > TBIL_NEON_SYMM_MAX_DIAM) {

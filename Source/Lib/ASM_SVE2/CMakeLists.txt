@@ -28,9 +28,9 @@ target_sources(
 if(ENABLE_GPL_MVUTENSILS)
   target_sources(
     ASM_SVE2
-    PRIVATE mc_denoise_degrain_sve2.c
-    PRIVATE mc_denoise_pel_sve2.c
-    PRIVATE mc_denoise_me_sve2.c)
+    PUBLIC mc_denoise_degrain_sve2.c
+    PUBLIC mc_denoise_pel_sve2.c
+    PUBLIC mc_denoise_me_sve2.c)
 endif()
 
 target_include_directories(

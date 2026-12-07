@@ -6,8 +6,8 @@
  */
 // compiled -mavx2 / /arch:AVX2 (Source/Lib/ASM_AVX2/CMakeLists.txt); scalar mc_denoise_*.c is the oracle, dispatch in common_dsp_rtcd.c
 // integer kernels bit-identical to scalar (lane-wise int, order-independent); dfttest float lane-wise IEEE, no FMA/reassociation
-// MCD_NO_SIMD forces every dispatch to scalar
 
+#include "definitions.h"
 #include <immintrin.h>
 // for the CRT secure-API macros on Windows
 #if defined(_WIN32) && !defined(_CRT_SECURE_NO_WARNINGS)
@@ -15,14 +15,13 @@
 #endif
 #include <stdlib.h>
 
+#include "common_dsp_rtcd.h"
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
 #include "mc_denoise_dfttest_ctx.h"
 #include "svt_threads.h"
-#define svt_mcd_simd_fetch_u8_row mcd_avx2_fetch_u8_row
-#define mcd_merge_plane256 mcd_avx2_merge_plane256
 
-void svt_mcd_simd_fetch_u8_row(const uint8_t* row, uint16_t* dst, uint32_t w) {
+void svt_mcd_simd_fetch_u8_row_avx2(const uint8_t* row, uint16_t* dst, uint32_t w) {
     uint32_t x = 0;
     for (; x + 16 <= w; x += 16) {
         _mm256_storeu_si256((__m256i*)(void*)(dst + x),
@@ -59,7 +58,7 @@ static inline __m256i mcd_h3_row256(const uint32_t* mrow, __m256i xxl, __m256i x
     return _mm256_add_epi32(_mm256_add_epi32(gl, _mm256_slli_epi32(gc, 1)), gr);
 }
 
-void mcd_merge_plane256(const McdPlane* s, const McdPlane* f, McdPlane* o, const McdPlane* yl, int is_luma,
+static void mcd_merge_plane256(const McdPlane* s, const McdPlane* f, McdPlane* o, const McdPlane* yl, int is_luma,
                         uint32_t* mrows, const uint16_t* lut, uint32_t pmax, uint32_t bitdepth, uint32_t chroma_loc) {
     const __m256i  vpmaxi = _mm256_set1_epi32((int)pmax);
     const __m256i  vhalf  = _mm256_set1_epi32((int)(pmax >> 1));
@@ -167,7 +166,7 @@ void mcd_merge_plane256(const McdPlane* s, const McdPlane* f, McdPlane* o, const
     }
 }
 
-int mcd_avx2_mask_merge(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
+int svt_mcd_simd_mask_merge_avx2(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
                         uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth, bool full_range,
                         uint32_t chroma_loc) {
     if (n_planes != 1 && n_planes != 3) {
@@ -198,7 +197,7 @@ int mcd_avx2_mask_merge(const McdPlane* src_planes, const McdPlane* filt_planes,
         return MCD_ERR_NOMEM;
     }
     for (uint32_t p = 0; p < n_planes; p++) {
-        mcd_avx2_merge_plane256(
+        mcd_merge_plane256(
             &src_planes[p], &filt_planes[p], &out_planes[p], yl, p == 0, mrows, mask_lut, pmax, bitdepth, chroma_loc);
     }
     free(mrows);

@@ -10,12 +10,13 @@
 #include "definitions.h"
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
+#include "common_dsp_rtcd.h"
 
 #if HAVE_SVE2
 
 #include <arm_sve.h>
 
-uint64_t mcd_sve2_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u16u16_sve2(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
                              uint64_t bound) {
     const uint32_t vl16  = (uint32_t)svcnth();
     const svbool_t pgall = svptrue_b32();
@@ -41,7 +42,7 @@ uint64_t mcd_sve2_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, i
     return total;
 }
 
-uint64_t mcd_sve2_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u8u16_sve2(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
                             uint64_t bound) {
     const uint32_t vl16  = (uint32_t)svcnth();
     const svbool_t pgall = svptrue_b32();
@@ -67,7 +68,7 @@ uint64_t mcd_sve2_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, int
     return total;
 }
 
-uint64_t mcd_sve2_sad_u16u8(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u16u8_sve2(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                             uint64_t bound) {
     const uint32_t vl16  = (uint32_t)svcnth();
     const svbool_t pgall = svptrue_b32();
@@ -117,7 +118,7 @@ static inline void hadamard4_s32_sve2(svbool_t pg, svint32_t x0, svint32_t x1, s
     *y3                = svsub_s32_x(pg, a1, a3);
 }
 
-uint64_t mcd_sve2_satd_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_satd_u8u8_sve2(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                             uint64_t bound) {
     const uint32_t  max_blk = (uint32_t)svcntb();
     const svbool_t  pgall16 = svptrue_b16();
@@ -193,7 +194,7 @@ uint64_t mcd_sve2_satd_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int3
     return total;
 }
 
-uint64_t mcd_sve2_satd_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_satd_u16u16_sve2(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
                               uint64_t bound) {
     const uint32_t  max_blk = (uint32_t)svcnth();
     const svbool_t  pgall32 = svptrue_b32();

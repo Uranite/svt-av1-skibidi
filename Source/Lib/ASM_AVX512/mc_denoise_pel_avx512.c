@@ -19,13 +19,16 @@
  */
 // bit-identical to scalar reference in mc_denoise_pel.c
 
+#include "definitions.h"
+
+#if EN_AVX512_SUPPORT
+
 #include <immintrin.h>
 #include <string.h>
 
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
-
-#if EN_AVX512_SUPPORT
+#include "common_dsp_rtcd.h"
 
 static inline uint32_t pel512_minu(uint32_t a, uint32_t b) {
     return a < b ? a : b;
@@ -38,7 +41,7 @@ static inline __m256i pack_epi16_to_epu8_avx512(__m512i v) {
 }
 
 // rfilter 0=simple 1=bilinear 2=cubic
-void mcd_avx512_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
+void svt_mcd_simd_reduce_row_u8_avx512(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
                               uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp) {
     const uint32_t y0 = pel512_minu(2u * y, src_h - 1u);
     const uint32_t y1 = pel512_minu(2u * y + 1u, src_h - 1u);
@@ -187,7 +190,7 @@ void mcd_avx512_reduce_row_u8(const uint8_t* src, uint32_t sstride, uint32_t src
     }
 }
 
-void mcd_avx512_reduce_row_u16(const uint16_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
+void svt_mcd_simd_reduce_row_u16_avx512(const uint16_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y,
                                uint32_t w2, uint32_t h2, int32_t rfilter, uint16_t* dst, uint16_t* tmp) {
     const uint32_t  y0     = pel512_minu(2u * y, src_h - 1u);
     const uint32_t  y1     = pel512_minu(2u * y + 1u, src_h - 1u);
@@ -353,7 +356,7 @@ void mcd_avx512_reduce_row_u16(const uint16_t* src, uint32_t sstride, uint32_t s
 
 // sharp 0=bilinear 1=bicubic 2=wiener
 
-void mcd_avx512_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
+void svt_mcd_simd_pel_refine_u8_avx512(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
                               uint32_t dstride, uint32_t maxval, int32_t mode) {
     const int32_t imax = (int32_t)maxval;
 
@@ -601,7 +604,7 @@ void mcd_avx512_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw,
     }
 }
 
-void mcd_avx512_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint16_t* dst,
+void svt_mcd_simd_pel_refine_u16_avx512(const uint16_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint16_t* dst,
                                uint32_t dstride, uint32_t maxval, int32_t mode) {
     const int32_t imax  = (int32_t)maxval;
     const __m512i vzero = _mm512_setzero_si512();
@@ -855,7 +858,7 @@ void mcd_avx512_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t t
     }
 }
 
-void mcd_avx512_pel_quarters_u8(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th) {
+void svt_mcd_simd_pel_quarters_u8_avx512(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th) {
     const uint32_t last = tw - 1u;
     for (uint32_t y = 0; y < th; ++y) {
         const size_t   off = (size_t)y * stride;
@@ -950,7 +953,7 @@ void mcd_avx512_pel_quarters_u8(uint8_t* const p[16], uint32_t stride, uint32_t 
     }
 }
 
-void mcd_avx512_pel_quarters_u16(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th) {
+void svt_mcd_simd_pel_quarters_u16_avx512(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th) {
     const uint32_t last = tw - 1u;
     for (uint32_t y = 0; y < th; ++y) {
         const size_t    off = (size_t)y * stride;
@@ -1045,24 +1048,24 @@ void mcd_avx512_pel_quarters_u16(uint16_t* const p[16], uint32_t stride, uint32_
     }
 }
 
-void mcd_avx512_halfpel_h_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
+void svt_mcd_simd_halfpel_h_u8_avx512(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
                              uint32_t dstride, uint32_t maxval) {
-    mcd_avx512_pel_refine_u8(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_H);
+    svt_mcd_simd_pel_refine_u8_avx512(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_H);
 }
 
-void mcd_avx512_halfpel_v_u8(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
+void svt_mcd_simd_halfpel_v_u8_avx512(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst,
                              uint32_t dstride, uint32_t maxval) {
-    mcd_avx512_pel_refine_u8(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_V);
+    svt_mcd_simd_pel_refine_u8_avx512(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_V);
 }
 
-void mcd_avx512_halfpel_h_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
+void svt_mcd_simd_halfpel_h_u16_avx512(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
                               uint16_t* dst, uint32_t dstride, uint32_t maxval) {
-    mcd_avx512_pel_refine_u16(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_H);
+    svt_mcd_simd_pel_refine_u16_avx512(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_H);
 }
 
-void mcd_avx512_halfpel_v_u16(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
+void svt_mcd_simd_halfpel_v_u16_avx512(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad,
                               uint16_t* dst, uint32_t dstride, uint32_t maxval) {
-    mcd_avx512_pel_refine_u16(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_V);
+    svt_mcd_simd_pel_refine_u16_avx512(src, sstride, w + 2u * pad, h + 2u * pad, dst, dstride, maxval, MCD_PEL_WIENER_V);
 }
 
 #endif /* EN_AVX512_SUPPORT */

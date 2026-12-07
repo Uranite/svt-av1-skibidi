@@ -52,26 +52,6 @@ void svt_mcd_tbil_ctx_destroy(McdTbilCtx** ctx);
 // plane_idx 0..2 selects per-plane tables; no aliasing
 int svt_mcd_tbil_plane_with_ctx(const McdTbilCtx* ctx, uint32_t plane_idx, const McdPlane* src, McdPlane* dst);
 
-void svt_mcd_simd_tbil_mean_row_u8_c(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
-                                     uint32_t width, int32_t diameter, const double* spatial_w,
-                                     const double* diff_w_center, bool d2);
-void svt_mcd_simd_tbil_mean_row_u16_c(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
-                                      uint32_t width, int32_t diameter, const double* spatial_w,
-                                      const double* diff_w_center, bool d2);
-void svt_mcd_simd_tbil_med3_row_u8_c(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
-                                     uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2,
-                                     bool cw, double cw_weight);
-void svt_mcd_simd_tbil_med3_row_u16_c(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
-                                      uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2,
-                                      bool cw, double cw_weight);
-void svt_mcd_simd_tbil_med_row_u8_c(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
-                                    uint32_t width, int32_t diameter, const double* spatial_w,
-                                    const double* diff_w_center, bool d2, bool cw, double cw_weight, double* hist);
-void svt_mcd_simd_tbil_med_row_u16_c(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
-                                     uint32_t width, int32_t diameter, const double* spatial_w,
-                                     const double* diff_w_center, bool d2, bool cw, double cw_weight, int32_t pixel_max,
-                                     double* hist);
-
 static inline uint32_t mcd_tbil_ctz64(uint64_t x) {
 #ifdef _MSC_VER
     unsigned long idx = 0;

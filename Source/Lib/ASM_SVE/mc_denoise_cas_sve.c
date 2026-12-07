@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "mc_denoise_cas.h"
+#include "common_dsp_rtcd.h"
 
 #if HAVE_SVE
 static inline svfloat32_t cas_sharpen_sve(svbool_t pg, svint32_t a, svint32_t b, svint32_t c, svint32_t d, svint32_t e,
@@ -43,7 +44,7 @@ static inline svfloat32_t cas_sharpen_sve(svbool_t pg, svint32_t a, svint32_t b,
     return svdiv_f32_x(pg, num, den);
 }
 
-void mcd_sve_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width,
+void svt_mcd_simd_cas_row_u8_sve(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width,
                         float sharp_weight, int32_t limit, int32_t peak) {
     if (width <= 2u) {
         return;
@@ -78,7 +79,7 @@ void mcd_sve_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8_t*
     } while (svptest_any(svptrue_b32(), pg));
 }
 
-void mcd_sve_cas_row_u16(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
+void svt_mcd_simd_cas_row_u16_sve(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
                          uint32_t width, float sharp_weight, int32_t limit, int32_t peak) {
     if (width <= 2u) {
         return;

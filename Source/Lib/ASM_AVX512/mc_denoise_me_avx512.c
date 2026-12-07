@@ -19,6 +19,10 @@
  */
 // bit-identical to scalar C in mc_denoise_me.c, incl MVUtensils/x264 >>1 SATD normalization
 
+#include "definitions.h"
+
+#if EN_AVX512_SUPPORT
+
 #include <immintrin.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -26,24 +30,12 @@
 
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
+#include "common_dsp_rtcd.h"
 
-#if EN_AVX512_SUPPORT
-
-uint64_t mcd_avx2_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
-                           uint64_t bound);
-uint64_t mcd_avx2_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
-                             uint64_t bound);
-uint64_t mcd_avx2_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
-                            uint64_t bound);
-uint64_t mcd_avx2_satd_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
-                            uint64_t bound);
-uint64_t mcd_avx2_satd_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
-                              uint64_t bound);
-
-uint64_t mcd_avx512_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u8u8_avx512(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                              uint64_t bound) {
     if (w < 64u) {
-        return mcd_avx2_sad_u8u8(a, sa, b, sb, w, h, bound);
+        return svt_mcd_simd_sad_u8u8_avx2(a, sa, b, sb, w, h, bound);
     }
     __m512i  vacc = _mm512_setzero_si512();
     uint64_t tail = 0;
@@ -55,7 +47,7 @@ uint64_t mcd_avx512_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int
             vacc             = _mm512_add_epi64(vacc, _mm512_sad_epu8(va, vb));
         }
         if (x < w) {
-            tail += mcd_avx2_sad_u8u8(a + x, sa, b + x, sb, w - x, 1u, 0);
+            tail += svt_mcd_simd_sad_u8u8_avx2(a + x, sa, b + x, sb, w - x, 1u, 0);
         }
         if (bound) {
             const uint64_t so_far = tail + (uint64_t)_mm512_reduce_add_epi64(vacc);
@@ -69,10 +61,10 @@ uint64_t mcd_avx512_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int
     return tail + (uint64_t)_mm512_reduce_add_epi64(vacc);
 }
 
-uint64_t mcd_avx512_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u16u16_avx512(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
                                uint64_t bound) {
     if (w < 32u || (uint64_t)w * h > 32768ull) {
-        return mcd_avx2_sad_u16u16(a, sa, b, sb, w, h, bound);
+        return svt_mcd_simd_sad_u16u16_avx2(a, sa, b, sb, w, h, bound);
     }
     const __m512i z    = _mm512_setzero_si512();
     __m512i       vacc = z;
@@ -87,7 +79,7 @@ uint64_t mcd_avx512_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b,
             vacc             = _mm512_add_epi32(vacc, _mm512_unpackhi_epi16(d, z));
         }
         if (x < w) {
-            tail += mcd_avx2_sad_u16u16(a + x, sa, b + x, sb, w - x, 1u, 0);
+            tail += svt_mcd_simd_sad_u16u16_avx2(a + x, sa, b + x, sb, w - x, 1u, 0);
         }
         if (bound && (y & 3u) == 3u) {
             const uint64_t so_far = tail + (uint64_t)(uint32_t)_mm512_reduce_add_epi32(vacc);
@@ -101,10 +93,10 @@ uint64_t mcd_avx512_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b,
     return tail + (uint64_t)(uint32_t)_mm512_reduce_add_epi32(vacc);
 }
 
-uint64_t mcd_avx512_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u8u16_avx512(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
                               uint64_t bound) {
     if (w < 32u || (uint64_t)w * h > 32768ull) {
-        return mcd_avx2_sad_u8u16(a, sa, b, sb, w, h, bound);
+        return svt_mcd_simd_sad_u8u16_avx2(a, sa, b, sb, w, h, bound);
     }
     const __m512i z    = _mm512_setzero_si512();
     __m512i       vacc = z;
@@ -119,7 +111,7 @@ uint64_t mcd_avx512_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, i
             vacc             = _mm512_add_epi32(vacc, _mm512_unpackhi_epi16(d, z));
         }
         if (x < w) {
-            tail += mcd_avx2_sad_u8u16(a + x, sa, b + x, sb, w - x, 1u, 0);
+            tail += svt_mcd_simd_sad_u8u16_avx2(a + x, sa, b + x, sb, w - x, 1u, 0);
         }
         if (bound && (y & 3u) == 3u) {
             const uint64_t so_far = tail + (uint64_t)(uint32_t)_mm512_reduce_add_epi32(vacc);
@@ -133,9 +125,9 @@ uint64_t mcd_avx512_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, i
     return tail + (uint64_t)(uint32_t)_mm512_reduce_add_epi32(vacc);
 }
 
-uint64_t mcd_avx512_sad_u16u8(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_sad_u16u8_avx512(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                               uint64_t bound) {
-    return mcd_avx512_sad_u8u16(b, sb, a, sa, w, h, bound);
+    return svt_mcd_simd_sad_u8u16_avx512(b, sb, a, sa, w, h, bound);
 }
 
 static inline __m512i satd_32x4_u8_arrange(const uint8_t* p) {
@@ -178,10 +170,10 @@ static inline __m512i satd_32x4_u8_z(const uint8_t* s, int32_t sp, const uint8_t
     return _mm512_madd_epi16(m, evmask);
 }
 
-uint64_t mcd_avx512_satd_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_satd_u8u8_avx512(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                               uint64_t bound) {
     if (w < 32u) {
-        return mcd_avx2_satd_u8u8(a, sa, b, sb, w, h, bound);
+        return svt_mcd_simd_satd_u8u8_avx2(a, sa, b, sb, w, h, bound);
     }
     __m512i  acc  = _mm512_setzero_si512();
     uint64_t tail = 0;
@@ -192,7 +184,7 @@ uint64_t mcd_avx512_satd_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, in
                 acc, satd_32x4_u8_z(a + (ptrdiff_t)y * sa + x, sa, b + (ptrdiff_t)y * sb + x, sb));
         }
         if (x < w) {
-            tail += mcd_avx2_satd_u8u8(a + (ptrdiff_t)y * sa + x, sa, b + (ptrdiff_t)y * sb + x, sb, w - x, 4u, 0);
+            tail += svt_mcd_simd_satd_u8u8_avx2(a + (ptrdiff_t)y * sa + x, sa, b + (ptrdiff_t)y * sb + x, sb, w - x, 4u, 0);
         }
         if (bound) {
             const uint64_t so_far = tail + (uint64_t)(uint32_t)_mm512_reduce_add_epi32(acc);
@@ -232,10 +224,10 @@ static inline __m512i satd_16x4_u16_z(const uint16_t* s, int32_t sp, const uint1
     return _mm512_add_epi32(m0, m1);
 }
 
-uint64_t mcd_avx512_satd_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+uint64_t svt_mcd_simd_satd_u16u16_avx512(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
                                 uint64_t bound) {
     if (w < 16u) {
-        return mcd_avx2_satd_u16u16(a, sa, b, sb, w, h, bound);
+        return svt_mcd_simd_satd_u16u16_avx2(a, sa, b, sb, w, h, bound);
     }
     const __m512i z    = _mm512_setzero_si512();
     __m512i       acc  = z;
@@ -247,7 +239,7 @@ uint64_t mcd_avx512_satd_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b
             acc = _mm512_add_epi64(acc, _mm512_add_epi64(_mm512_unpacklo_epi32(v, z), _mm512_unpackhi_epi32(v, z)));
         }
         if (x < w) {
-            tail += mcd_avx2_satd_u16u16(a + (ptrdiff_t)y * sa + x, sa, b + (ptrdiff_t)y * sb + x, sb, w - x, 4u, 0);
+            tail += svt_mcd_simd_satd_u16u16_avx2(a + (ptrdiff_t)y * sa + x, sa, b + (ptrdiff_t)y * sb + x, sb, w - x, 4u, 0);
         }
         if (bound) {
             const uint64_t so_far = tail + (uint64_t)_mm512_reduce_add_epi64(acc);

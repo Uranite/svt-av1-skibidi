@@ -24,7 +24,8 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "mc_denoise_tbilateral.h"
+#include "mc_denoise_tbilateral.h"
+#include "common_dsp_rtcd.h"
 
 #define TBIL_MINS_SIMD 0.00000000000001
 #define TBIL_SIMD_SYMM_MAX_DIAM 15
@@ -91,7 +92,7 @@ static inline __m128i load4_u16_i32(const uint16_t* p) {
     return _mm_cvtepu16_epi32(_mm_loadl_epi64((const __m128i*)(const void*)p));
 }
 
-void mcd_avx2_tbil_mean_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_mean_row_u8_avx2(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                                uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                                bool d2) {
     const int32_t radius = diameter >> 1;
@@ -188,7 +189,7 @@ void mcd_avx2_tbil_mean_row_u8(const uint8_t* src_top, const uint8_t* src_cur, u
     }
 }
 
-void mcd_avx2_tbil_mean_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_mean_row_u16_avx2(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                 uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                                 bool d2) {
     const int32_t radius = diameter >> 1;
@@ -285,7 +286,7 @@ void mcd_avx2_tbil_mean_row_u16(const uint16_t* src_top, const uint16_t* src_cur
     }
 }
 
-void mcd_avx2_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med3_row_u8_avx2(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                                uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw,
                                double cw_weight) {
     const uint8_t* r0 = src_top;
@@ -330,7 +331,7 @@ void mcd_avx2_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur, u
     }
 }
 
-void mcd_avx2_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med3_row_u16_avx2(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                 uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw,
                                 double cw_weight) {
     const uint16_t* r0 = src_top;
@@ -375,7 +376,7 @@ void mcd_avx2_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_cur
     }
 }
 
-void mcd_avx2_tbil_med_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med_row_u8_avx2(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                               uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                               bool d2, bool cw, double cw_weight, double* hist) {
     if (diameter > TBIL_SIMD_SYMM_MAX_DIAM) {
@@ -467,7 +468,7 @@ void mcd_avx2_tbil_med_row_u8(const uint8_t* src_top, const uint8_t* src_cur, ui
     }
 }
 
-void mcd_avx2_tbil_med_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+void svt_mcd_simd_tbil_med_row_u16_avx2(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
                                bool d2, bool cw, double cw_weight, int32_t pixel_max, double* hist) {
     if (!hist || pixel_max > 4095 || diameter > TBIL_SIMD_SYMM_MAX_DIAM) {
