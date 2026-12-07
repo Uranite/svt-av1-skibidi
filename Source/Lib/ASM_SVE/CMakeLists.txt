@@ -37,6 +37,31 @@ target_sources(
   PUBLIC warp_plane_sve.c
   PUBLIC wedge_utils_sve.c)
 
+if(ENABLE_GPL_MVUTENSILS)
+  target_sources(
+    ASM_SVE
+    PRIVATE mc_denoise_simd.c
+    PRIVATE mc_denoise_cas_sve.c
+    PRIVATE mc_denoise_degrain_sve.c
+    PRIVATE mc_denoise_dfttest_sve.c
+    PRIVATE mc_denoise_tbilateral_sve.c
+    PRIVATE mc_denoise_pel_sve.c
+    PRIVATE mc_denoise_me_sve.c)
+  if(MSVC)
+    set_source_files_properties(
+      mc_denoise_cas_sve.c
+      mc_denoise_dfttest_sve.c
+      mc_denoise_tbilateral_sve.c
+      PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")
+  else()
+    set_source_files_properties(
+      mc_denoise_cas_sve.c
+      mc_denoise_dfttest_sve.c
+      mc_denoise_tbilateral_sve.c
+      PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+  endif()
+endif()
+
 target_include_directories(
   ASM_SVE
   PRIVATE ${PROJECT_SOURCE_DIR}/Source/API/
