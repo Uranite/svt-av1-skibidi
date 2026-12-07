@@ -579,4 +579,76 @@ TEST_F(McDenoiseSimdTest, MvuPyramidMatchesSuperPyramidGeometryAndPadding) {
     svt_mcd_pyramid_destroy(&pyr);
 }
 
+TEST_F(McDenoiseSimdTest, HalfPelBicubicAndWienerBordersMatchMvutensilsAcrossSimd) {
+    const uint32_t bitdepths[] = {8, 10, 12};
+    const uint32_t dims[][2]   = {{37, 23}, {7, 7}, {4, 4}, {3, 3}, {2, 2}, {1, 1}};
+    const int32_t  modes[]     = {MCD_PEL_BICUB_H, MCD_PEL_BICUB_V, MCD_PEL_WIENER_H, MCD_PEL_WIENER_V};
+
+    for (uint32_t bd : bitdepths) {
+        const uint32_t maxval = (1u << bd) - 1u;
+        SVTRandom      rnd(0, (int)maxval, 0x3377u + bd);
+        for (const auto& d : dims) {
+            const uint32_t tw = d[0], th = d[1];
+            const uint32_t stride = tw + 5u;
+            if (bd == 8u) {
+                std::vector<uint8_t> src((size_t)stride * th, 0), dst_c((size_t)stride * th, 0x5A),
+                    dst_s((size_t)stride * th, 0x5A);
+                for (uint32_t y = 0; y < th; ++y) {
+                    for (uint32_t x = 0; x < tw; ++x) {
+                        src[(size_t)y * stride + x] = (uint8_t)rnd.random();
+                    }
+                }
+                for (int32_t mode : modes) {
+                    std::fill(dst_c.begin(), dst_c.end(), 0x5A);
+                    std::fill(dst_s.begin(), dst_s.end(), 0x5A);
+                    svt_mcd_simd_pel_refine_u8_c(src.data(), stride, tw, th, dst_c.data(), stride, maxval, mode);
+                    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+                    svt_mcd_simd_pel_refine_u8(src.data(), stride, tw, th, dst_s.data(), stride, maxval, mode);
+                    EXPECT_EQ(dst_c, dst_s) << "bd=8 tw=" << tw << " th=" << th << " mode=" << mode;
+                    if (tw >= 7u && (mode == MCD_PEL_WIENER_H || mode == MCD_PEL_BICUB_H)) {
+                        EXPECT_EQ(dst_c[0], (uint8_t)(((uint32_t)src[0] + src[1] + 1u) >> 1));
+                        EXPECT_EQ(dst_c[tw - 1u], src[tw - 1u]);
+                        EXPECT_EQ(dst_c[tw - 2u],
+                                  (uint8_t)(((uint32_t)src[tw - 2u] + src[tw - 1u] + 1u) >> 1));
+                        if (mode == MCD_PEL_WIENER_H) {
+                            EXPECT_EQ(dst_c[1], (uint8_t)(((uint32_t)src[1] + src[2] + 1u) >> 1));
+                            EXPECT_EQ(dst_c[tw - 4u],
+                                      (uint8_t)(((uint32_t)src[tw - 4u] + src[tw - 3u] + 1u) >> 1));
+                        }
+                    }
+                    if (th >= 7u && (mode == MCD_PEL_WIENER_V || mode == MCD_PEL_BICUB_V)) {
+                        EXPECT_EQ(dst_c[0], (uint8_t)(((uint32_t)src[0] + src[stride] + 1u) >> 1));
+                        EXPECT_EQ(dst_c[(size_t)(th - 1u) * stride], src[(size_t)(th - 1u) * stride]);
+                        EXPECT_EQ(dst_c[(size_t)(th - 2u) * stride],
+                                  (uint8_t)(((uint32_t)src[(size_t)(th - 2u) * stride] +
+                                             src[(size_t)(th - 1u) * stride] + 1u) >>
+                                            1));
+                    }
+                }
+            } else {
+                std::vector<uint16_t> src((size_t)stride * th, 0), dst_c((size_t)stride * th, 0x123),
+                    dst_s((size_t)stride * th, 0x123);
+                for (uint32_t y = 0; y < th; ++y) {
+                    for (uint32_t x = 0; x < tw; ++x) {
+                        src[(size_t)y * stride + x] = (uint16_t)rnd.random();
+                    }
+                }
+                for (int32_t mode : modes) {
+                    std::fill(dst_c.begin(), dst_c.end(), 0x123);
+                    std::fill(dst_s.begin(), dst_s.end(), 0x123);
+                    svt_mcd_simd_pel_refine_u16_c(src.data(), stride, tw, th, dst_c.data(), stride, maxval, mode);
+                    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+                    svt_mcd_simd_pel_refine_u16(src.data(), stride, tw, th, dst_s.data(), stride, maxval, mode);
+                    EXPECT_EQ(dst_c, dst_s) << "bd=" << bd << " tw=" << tw << " th=" << th << " mode=" << mode;
+                    if (tw >= 7u && mode == MCD_PEL_WIENER_H) {
+                        EXPECT_EQ(dst_c[0], (uint16_t)(((uint32_t)src[0] + src[1] + 1u) >> 1));
+                        EXPECT_EQ(dst_c[1], (uint16_t)(((uint32_t)src[1] + src[2] + 1u) >> 1));
+                        EXPECT_EQ(dst_c[tw - 1u], src[tw - 1u]);
+                    }
+                }
+            }
+        }
+    }
+}
+
 }  // namespace

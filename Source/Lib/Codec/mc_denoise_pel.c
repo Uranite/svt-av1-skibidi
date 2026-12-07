@@ -497,8 +497,6 @@ uint32_t svt_mcd_pyramid_plane_vpad(const McdPyramid* p, uint32_t plane) {
 
 void svt_mcd_simd_pel_refine_u8_c(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
                                   uint32_t dstride, uint32_t maxval, int32_t mode) {
-    const int32_t twm1 = (int32_t)tw - 1;
-    const int32_t thm1 = (int32_t)th - 1;
     const int32_t imax = (int32_t)maxval;
 
     switch (mode) {
@@ -546,27 +544,45 @@ void svt_mcd_simd_pel_refine_u8_c(const uint8_t* src, uint32_t sstride, uint32_t
         for (uint32_t y = 0; y < th; ++y) {
             const uint8_t* s = src + (size_t)y * sstride;
             uint8_t*       d = dst + (size_t)y * dstride;
-            for (uint32_t x = 0; x < tw; ++x) {
-                const int32_t xi = (int32_t)x;
-                const int32_t v  = (-(int32_t)s[mcd_clampi(xi - 1, 0, twm1)] -
-                                    (int32_t)s[mcd_clampi(xi + 2, 0, twm1)] +
-                                    9 * ((int32_t)s[xi] + (int32_t)s[mcd_clampi(xi + 1, 0, twm1)]) + 8) >>
-                    4;
-                d[x] = (uint8_t)mcd_clampi(v, 0, imax);
+            if (tw <= 4u) {
+                for (uint32_t x = 0; x + 1u < tw; ++x) {
+                    d[x] = (uint8_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
+            } else {
+                d[0] = (uint8_t)(((uint32_t)s[0] + s[1] + 1u) >> 1);
+                for (uint32_t x = 1u; x < tw - 3u; ++x) {
+                    const int32_t v =
+                        (-(int32_t)s[x - 1u] - (int32_t)s[x + 2u] + 9 * ((int32_t)s[x] + (int32_t)s[x + 1u]) + 8) >> 4;
+                    d[x] = (uint8_t)mcd_clampi(v, 0, imax);
+                }
+                for (uint32_t x = tw - 3u; x + 1u < tw; ++x) {
+                    d[x] = (uint8_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
             }
         }
         break;
     case MCD_PEL_BICUB_V:
         for (uint32_t y = 0; y < th; ++y) {
-            const int32_t  yi = (int32_t)y;
-            const uint8_t* r0 = src + (size_t)mcd_clampi(yi - 1, 0, thm1) * sstride;
-            const uint8_t* r1 = src + (size_t)yi * sstride;
-            const uint8_t* r2 = src + (size_t)mcd_clampi(yi + 1, 0, thm1) * sstride;
-            const uint8_t* r3 = src + (size_t)mcd_clampi(yi + 2, 0, thm1) * sstride;
-            uint8_t*       d  = dst + (size_t)y * dstride;
-            for (uint32_t x = 0; x < tw; ++x) {
-                const int32_t v = (-(int32_t)r0[x] - (int32_t)r3[x] + 9 * ((int32_t)r1[x] + (int32_t)r2[x]) + 8) >> 4;
-                d[x]            = (uint8_t)mcd_clampi(v, 0, imax);
+            uint8_t* d = dst + (size_t)y * dstride;
+            if (y + 1u == th) {
+                memcpy(d, src + (size_t)y * sstride, tw);
+            } else if (y < 1u || y + 3u >= th) {
+                const uint8_t* s0 = src + (size_t)y * sstride;
+                const uint8_t* s1 = src + (size_t)(y + 1u) * sstride;
+                for (uint32_t x = 0; x < tw; ++x) {
+                    d[x] = (uint8_t)(((uint32_t)s0[x] + s1[x] + 1u) >> 1);
+                }
+            } else {
+                const uint8_t* r0 = src + (size_t)(y - 1u) * sstride;
+                const uint8_t* r1 = src + (size_t)y * sstride;
+                const uint8_t* r2 = src + (size_t)(y + 1u) * sstride;
+                const uint8_t* r3 = src + (size_t)(y + 2u) * sstride;
+                for (uint32_t x = 0; x < tw; ++x) {
+                    const int32_t v = (-(int32_t)r0[x] - (int32_t)r3[x] + 9 * ((int32_t)r1[x] + (int32_t)r2[x]) + 8) >> 4;
+                    d[x]            = (uint8_t)mcd_clampi(v, 0, imax);
+                }
             }
         }
         break;
@@ -574,34 +590,53 @@ void svt_mcd_simd_pel_refine_u8_c(const uint8_t* src, uint32_t sstride, uint32_t
         for (uint32_t y = 0; y < th; ++y) {
             const uint8_t* s = src + (size_t)y * sstride;
             uint8_t*       d = dst + (size_t)y * dstride;
-            for (uint32_t x = 0; x < tw; ++x) {
-                const int32_t xi = (int32_t)x;
-                const int32_t v  = ((int32_t)s[mcd_clampi(xi - 2, 0, twm1)] -
-                                    5 * (int32_t)s[mcd_clampi(xi - 1, 0, twm1)] + 20 * (int32_t)s[xi] +
-                                    20 * (int32_t)s[mcd_clampi(xi + 1, 0, twm1)] -
-                                    5 * (int32_t)s[mcd_clampi(xi + 2, 0, twm1)] +
-                                    (int32_t)s[mcd_clampi(xi + 3, 0, twm1)] + 16) >>
-                    5;
-                d[x] = (uint8_t)mcd_clampi(v, 0, imax);
+            if (tw <= 6u) {
+                for (uint32_t x = 0; x + 1u < tw; ++x) {
+                    d[x] = (uint8_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
+            } else {
+                d[0] = (uint8_t)(((uint32_t)s[0] + s[1] + 1u) >> 1);
+                d[1] = (uint8_t)(((uint32_t)s[1] + s[2] + 1u) >> 1);
+                for (uint32_t x = 2u; x < tw - 4u; ++x) {
+                    const int32_t v = ((int32_t)s[x - 2u] - 5 * (int32_t)s[x - 1u] +
+                                       20 * ((int32_t)s[x] + (int32_t)s[x + 1u]) - 5 * (int32_t)s[x + 2u] +
+                                       (int32_t)s[x + 3u] + 16) >>
+                        5;
+                    d[x] = (uint8_t)mcd_clampi(v, 0, imax);
+                }
+                for (uint32_t x = tw - 4u; x + 1u < tw; ++x) {
+                    d[x] = (uint8_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
             }
         }
         break;
     case MCD_PEL_WIENER_V:
     default:
         for (uint32_t y = 0; y < th; ++y) {
-            const int32_t  yi = (int32_t)y;
-            const uint8_t* r0 = src + (size_t)mcd_clampi(yi - 2, 0, thm1) * sstride;
-            const uint8_t* r1 = src + (size_t)mcd_clampi(yi - 1, 0, thm1) * sstride;
-            const uint8_t* r2 = src + (size_t)yi * sstride;
-            const uint8_t* r3 = src + (size_t)mcd_clampi(yi + 1, 0, thm1) * sstride;
-            const uint8_t* r4 = src + (size_t)mcd_clampi(yi + 2, 0, thm1) * sstride;
-            const uint8_t* r5 = src + (size_t)mcd_clampi(yi + 3, 0, thm1) * sstride;
-            uint8_t*       d  = dst + (size_t)y * dstride;
-            for (uint32_t x = 0; x < tw; ++x) {
-                const int32_t v = ((int32_t)r0[x] - 5 * (int32_t)r1[x] + 20 * (int32_t)r2[x] + 20 * (int32_t)r3[x] -
-                                   5 * (int32_t)r4[x] + (int32_t)r5[x] + 16) >>
-                    5;
-                d[x] = (uint8_t)mcd_clampi(v, 0, imax);
+            uint8_t* d = dst + (size_t)y * dstride;
+            if (y + 1u == th) {
+                memcpy(d, src + (size_t)y * sstride, tw);
+            } else if (y < 2u || y + 4u >= th) {
+                const uint8_t* s0 = src + (size_t)y * sstride;
+                const uint8_t* s1 = src + (size_t)(y + 1u) * sstride;
+                for (uint32_t x = 0; x < tw; ++x) {
+                    d[x] = (uint8_t)(((uint32_t)s0[x] + s1[x] + 1u) >> 1);
+                }
+            } else {
+                const uint8_t* r0 = src + (size_t)(y - 2u) * sstride;
+                const uint8_t* r1 = src + (size_t)(y - 1u) * sstride;
+                const uint8_t* r2 = src + (size_t)y * sstride;
+                const uint8_t* r3 = src + (size_t)(y + 1u) * sstride;
+                const uint8_t* r4 = src + (size_t)(y + 2u) * sstride;
+                const uint8_t* r5 = src + (size_t)(y + 3u) * sstride;
+                for (uint32_t x = 0; x < tw; ++x) {
+                    const int32_t v = ((int32_t)r0[x] - 5 * (int32_t)r1[x] + 20 * (int32_t)r2[x] + 20 * (int32_t)r3[x] -
+                                       5 * (int32_t)r4[x] + (int32_t)r5[x] + 16) >>
+                        5;
+                    d[x] = (uint8_t)mcd_clampi(v, 0, imax);
+                }
             }
         }
         break;
@@ -610,8 +645,6 @@ void svt_mcd_simd_pel_refine_u8_c(const uint8_t* src, uint32_t sstride, uint32_t
 
 void svt_mcd_simd_pel_refine_u16_c(const uint16_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint16_t* dst,
                                    uint32_t dstride, uint32_t maxval, int32_t mode) {
-    const int32_t twm1 = (int32_t)tw - 1;
-    const int32_t thm1 = (int32_t)th - 1;
     const int32_t imax = (int32_t)maxval;
 
     switch (mode) {
@@ -659,27 +692,45 @@ void svt_mcd_simd_pel_refine_u16_c(const uint16_t* src, uint32_t sstride, uint32
         for (uint32_t y = 0; y < th; ++y) {
             const uint16_t* s = src + (size_t)y * sstride;
             uint16_t*       d = dst + (size_t)y * dstride;
-            for (uint32_t x = 0; x < tw; ++x) {
-                const int32_t xi = (int32_t)x;
-                const int32_t v  = (-(int32_t)s[mcd_clampi(xi - 1, 0, twm1)] -
-                                    (int32_t)s[mcd_clampi(xi + 2, 0, twm1)] +
-                                    9 * ((int32_t)s[xi] + (int32_t)s[mcd_clampi(xi + 1, 0, twm1)]) + 8) >>
-                    4;
-                d[x] = (uint16_t)mcd_clampi(v, 0, imax);
+            if (tw <= 4u) {
+                for (uint32_t x = 0; x + 1u < tw; ++x) {
+                    d[x] = (uint16_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
+            } else {
+                d[0] = (uint16_t)(((uint32_t)s[0] + s[1] + 1u) >> 1);
+                for (uint32_t x = 1u; x < tw - 3u; ++x) {
+                    const int32_t v =
+                        (-(int32_t)s[x - 1u] - (int32_t)s[x + 2u] + 9 * ((int32_t)s[x] + (int32_t)s[x + 1u]) + 8) >> 4;
+                    d[x] = (uint16_t)mcd_clampi(v, 0, imax);
+                }
+                for (uint32_t x = tw - 3u; x + 1u < tw; ++x) {
+                    d[x] = (uint16_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
             }
         }
         break;
     case MCD_PEL_BICUB_V:
         for (uint32_t y = 0; y < th; ++y) {
-            const int32_t   yi = (int32_t)y;
-            const uint16_t* r0 = src + (size_t)mcd_clampi(yi - 1, 0, thm1) * sstride;
-            const uint16_t* r1 = src + (size_t)yi * sstride;
-            const uint16_t* r2 = src + (size_t)mcd_clampi(yi + 1, 0, thm1) * sstride;
-            const uint16_t* r3 = src + (size_t)mcd_clampi(yi + 2, 0, thm1) * sstride;
-            uint16_t*       d  = dst + (size_t)y * dstride;
-            for (uint32_t x = 0; x < tw; ++x) {
-                const int32_t v = (-(int32_t)r0[x] - (int32_t)r3[x] + 9 * ((int32_t)r1[x] + (int32_t)r2[x]) + 8) >> 4;
-                d[x]            = (uint16_t)mcd_clampi(v, 0, imax);
+            uint16_t* d = dst + (size_t)y * dstride;
+            if (y + 1u == th) {
+                memcpy(d, src + (size_t)y * sstride, tw * sizeof(uint16_t));
+            } else if (y < 1u || y + 3u >= th) {
+                const uint16_t* s0 = src + (size_t)y * sstride;
+                const uint16_t* s1 = src + (size_t)(y + 1u) * sstride;
+                for (uint32_t x = 0; x < tw; ++x) {
+                    d[x] = (uint16_t)(((uint32_t)s0[x] + s1[x] + 1u) >> 1);
+                }
+            } else {
+                const uint16_t* r0 = src + (size_t)(y - 1u) * sstride;
+                const uint16_t* r1 = src + (size_t)y * sstride;
+                const uint16_t* r2 = src + (size_t)(y + 1u) * sstride;
+                const uint16_t* r3 = src + (size_t)(y + 2u) * sstride;
+                for (uint32_t x = 0; x < tw; ++x) {
+                    const int32_t v = (-(int32_t)r0[x] - (int32_t)r3[x] + 9 * ((int32_t)r1[x] + (int32_t)r2[x]) + 8) >> 4;
+                    d[x]            = (uint16_t)mcd_clampi(v, 0, imax);
+                }
             }
         }
         break;
@@ -687,34 +738,53 @@ void svt_mcd_simd_pel_refine_u16_c(const uint16_t* src, uint32_t sstride, uint32
         for (uint32_t y = 0; y < th; ++y) {
             const uint16_t* s = src + (size_t)y * sstride;
             uint16_t*       d = dst + (size_t)y * dstride;
-            for (uint32_t x = 0; x < tw; ++x) {
-                const int32_t xi = (int32_t)x;
-                const int32_t v  = ((int32_t)s[mcd_clampi(xi - 2, 0, twm1)] -
-                                    5 * (int32_t)s[mcd_clampi(xi - 1, 0, twm1)] + 20 * (int32_t)s[xi] +
-                                    20 * (int32_t)s[mcd_clampi(xi + 1, 0, twm1)] -
-                                    5 * (int32_t)s[mcd_clampi(xi + 2, 0, twm1)] +
-                                    (int32_t)s[mcd_clampi(xi + 3, 0, twm1)] + 16) >>
-                    5;
-                d[x] = (uint16_t)mcd_clampi(v, 0, imax);
+            if (tw <= 6u) {
+                for (uint32_t x = 0; x + 1u < tw; ++x) {
+                    d[x] = (uint16_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
+            } else {
+                d[0] = (uint16_t)(((uint32_t)s[0] + s[1] + 1u) >> 1);
+                d[1] = (uint16_t)(((uint32_t)s[1] + s[2] + 1u) >> 1);
+                for (uint32_t x = 2u; x < tw - 4u; ++x) {
+                    const int32_t v = ((int32_t)s[x - 2u] - 5 * (int32_t)s[x - 1u] +
+                                       20 * ((int32_t)s[x] + (int32_t)s[x + 1u]) - 5 * (int32_t)s[x + 2u] +
+                                       (int32_t)s[x + 3u] + 16) >>
+                        5;
+                    d[x] = (uint16_t)mcd_clampi(v, 0, imax);
+                }
+                for (uint32_t x = tw - 4u; x + 1u < tw; ++x) {
+                    d[x] = (uint16_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
             }
         }
         break;
     case MCD_PEL_WIENER_V:
     default:
         for (uint32_t y = 0; y < th; ++y) {
-            const int32_t   yi = (int32_t)y;
-            const uint16_t* r0 = src + (size_t)mcd_clampi(yi - 2, 0, thm1) * sstride;
-            const uint16_t* r1 = src + (size_t)mcd_clampi(yi - 1, 0, thm1) * sstride;
-            const uint16_t* r2 = src + (size_t)yi * sstride;
-            const uint16_t* r3 = src + (size_t)mcd_clampi(yi + 1, 0, thm1) * sstride;
-            const uint16_t* r4 = src + (size_t)mcd_clampi(yi + 2, 0, thm1) * sstride;
-            const uint16_t* r5 = src + (size_t)mcd_clampi(yi + 3, 0, thm1) * sstride;
-            uint16_t*       d  = dst + (size_t)y * dstride;
-            for (uint32_t x = 0; x < tw; ++x) {
-                const int32_t v = ((int32_t)r0[x] - 5 * (int32_t)r1[x] + 20 * (int32_t)r2[x] + 20 * (int32_t)r3[x] -
-                                   5 * (int32_t)r4[x] + (int32_t)r5[x] + 16) >>
-                    5;
-                d[x] = (uint16_t)mcd_clampi(v, 0, imax);
+            uint16_t* d = dst + (size_t)y * dstride;
+            if (y + 1u == th) {
+                memcpy(d, src + (size_t)y * sstride, tw * sizeof(uint16_t));
+            } else if (y < 2u || y + 4u >= th) {
+                const uint16_t* s0 = src + (size_t)y * sstride;
+                const uint16_t* s1 = src + (size_t)(y + 1u) * sstride;
+                for (uint32_t x = 0; x < tw; ++x) {
+                    d[x] = (uint16_t)(((uint32_t)s0[x] + s1[x] + 1u) >> 1);
+                }
+            } else {
+                const uint16_t* r0 = src + (size_t)(y - 2u) * sstride;
+                const uint16_t* r1 = src + (size_t)(y - 1u) * sstride;
+                const uint16_t* r2 = src + (size_t)y * sstride;
+                const uint16_t* r3 = src + (size_t)(y + 1u) * sstride;
+                const uint16_t* r4 = src + (size_t)(y + 2u) * sstride;
+                const uint16_t* r5 = src + (size_t)(y + 3u) * sstride;
+                for (uint32_t x = 0; x < tw; ++x) {
+                    const int32_t v = ((int32_t)r0[x] - 5 * (int32_t)r1[x] + 20 * (int32_t)r2[x] + 20 * (int32_t)r3[x] -
+                                       5 * (int32_t)r4[x] + (int32_t)r5[x] + 16) >>
+                        5;
+                    d[x] = (uint16_t)mcd_clampi(v, 0, imax);
+                }
             }
         }
         break;

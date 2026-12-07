@@ -355,8 +355,6 @@ void mcd_avx512_reduce_row_u16(const uint16_t* src, uint32_t sstride, uint32_t s
 
 void mcd_avx512_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
                               uint32_t dstride, uint32_t maxval, int32_t mode) {
-    const int32_t twm1 = (int32_t)tw - 1;
-    const int32_t thm1 = (int32_t)th - 1;
     const int32_t imax = (int32_t)maxval;
 
     switch (mode) {
@@ -430,31 +428,33 @@ void mcd_avx512_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw,
         for (uint32_t y = 0; y < th; ++y) {
             const uint8_t* s = src + (size_t)y * sstride;
             uint8_t*       d = dst + (size_t)y * dstride;
-            uint32_t       x = 0;
-            if (tw > 0u) {
-                const int32_t v = (-(int32_t)s[0] - (int32_t)s[mcd_simd_clampi(2, 0, twm1)] +
-                                   9 * ((int32_t)s[0] + (int32_t)s[mcd_simd_clampi(1, 0, twm1)]) + 8) >>
-                    4;
-                d[0] = (uint8_t)mcd_simd_clampi(v, 0, imax);
-                x    = 1u;
-            }
-            for (; x + 34u <= tw; x += 32u) {
-                const __m512i s0 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x - 1u)));
-                const __m512i s1 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x)));
-                const __m512i s2 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 1u)));
-                const __m512i s3 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 2u)));
-                const __m512i t  = _mm512_sub_epi16(_mm512_mullo_epi16(_mm512_add_epi16(s1, s2), c9),
-                                                    _mm512_add_epi16(s0, s3));
-                const __m512i v  = _mm512_srai_epi16(_mm512_add_epi16(t, c8), 4);
-                _mm256_storeu_si256((__m256i*)(void*)(d + x), pack_epi16_to_epu8_avx512(v));
-            }
-            for (; x < tw; ++x) {
-                const int32_t xi = (int32_t)x;
-                const int32_t v  = (-(int32_t)s[mcd_simd_clampi(xi - 1, 0, twm1)] -
-                                    (int32_t)s[mcd_simd_clampi(xi + 2, 0, twm1)] +
-                                    9 * ((int32_t)s[xi] + (int32_t)s[mcd_simd_clampi(xi + 1, 0, twm1)]) + 8) >>
-                    4;
-                d[x] = (uint8_t)mcd_simd_clampi(v, 0, imax);
+            if (tw <= 4u) {
+                for (uint32_t x = 0; x + 1u < tw; ++x) {
+                    d[x] = (uint8_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
+            } else {
+                d[0]       = (uint8_t)(((uint32_t)s[0] + s[1] + 1u) >> 1);
+                uint32_t x = 1u;
+                for (; x + 32u <= tw - 3u; x += 32u) {
+                    const __m512i s0 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x - 1u)));
+                    const __m512i s1 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x)));
+                    const __m512i s2 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 1u)));
+                    const __m512i s3 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 2u)));
+                    const __m512i t  = _mm512_sub_epi16(_mm512_mullo_epi16(_mm512_add_epi16(s1, s2), c9),
+                                                        _mm512_add_epi16(s0, s3));
+                    const __m512i v  = _mm512_srai_epi16(_mm512_add_epi16(t, c8), 4);
+                    _mm256_storeu_si256((__m256i*)(void*)(d + x), pack_epi16_to_epu8_avx512(v));
+                }
+                for (; x < tw - 3u; ++x) {
+                    const int32_t v =
+                        (-(int32_t)s[x - 1u] - (int32_t)s[x + 2u] + 9 * ((int32_t)s[x] + (int32_t)s[x + 1u]) + 8) >> 4;
+                    d[x] = (uint8_t)mcd_simd_clampi(v, 0, imax);
+                }
+                for (; x + 1u < tw; ++x) {
+                    d[x] = (uint8_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
             }
         }
         break;
@@ -463,26 +463,41 @@ void mcd_avx512_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw,
         const __m512i c9 = _mm512_set1_epi16(9);
         const __m512i c8 = _mm512_set1_epi16(8);
         for (uint32_t y = 0; y < th; ++y) {
-            const int32_t  yi = (int32_t)y;
-            const uint8_t* r0 = src + (size_t)mcd_simd_clampi(yi - 1, 0, thm1) * sstride;
-            const uint8_t* r1 = src + (size_t)yi * sstride;
-            const uint8_t* r2 = src + (size_t)mcd_simd_clampi(yi + 1, 0, thm1) * sstride;
-            const uint8_t* r3 = src + (size_t)mcd_simd_clampi(yi + 2, 0, thm1) * sstride;
-            uint8_t*       d  = dst + (size_t)y * dstride;
-            uint32_t       x  = 0;
-            for (; x + 32u <= tw; x += 32u) {
-                const __m512i s0 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r0 + x)));
-                const __m512i s1 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r1 + x)));
-                const __m512i s2 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r2 + x)));
-                const __m512i s3 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r3 + x)));
-                const __m512i t  = _mm512_sub_epi16(_mm512_mullo_epi16(_mm512_add_epi16(s1, s2), c9),
-                                                    _mm512_add_epi16(s0, s3));
-                const __m512i v  = _mm512_srai_epi16(_mm512_add_epi16(t, c8), 4);
-                _mm256_storeu_si256((__m256i*)(void*)(d + x), pack_epi16_to_epu8_avx512(v));
-            }
-            for (; x < tw; ++x) {
-                const int32_t v = (-(int32_t)r0[x] - (int32_t)r3[x] + 9 * ((int32_t)r1[x] + (int32_t)r2[x]) + 8) >> 4;
-                d[x]            = (uint8_t)mcd_simd_clampi(v, 0, imax);
+            uint8_t* d = dst + (size_t)y * dstride;
+            if (y + 1u == th) {
+                memcpy(d, src + (size_t)y * sstride, tw);
+            } else if (y < 1u || y + 3u >= th) {
+                const uint8_t* s0 = src + (size_t)y * sstride;
+                const uint8_t* s1 = src + (size_t)(y + 1u) * sstride;
+                uint32_t       x  = 0;
+                for (; x + 64u <= tw; x += 64u) {
+                    const __m512i a = _mm512_loadu_si512((const void*)(s0 + x));
+                    const __m512i b = _mm512_loadu_si512((const void*)(s1 + x));
+                    _mm512_storeu_si512((void*)(d + x), _mm512_avg_epu8(a, b));
+                }
+                for (; x < tw; ++x) {
+                    d[x] = (uint8_t)(((uint32_t)s0[x] + s1[x] + 1u) >> 1);
+                }
+            } else {
+                const uint8_t* r0 = src + (size_t)(y - 1u) * sstride;
+                const uint8_t* r1 = src + (size_t)y * sstride;
+                const uint8_t* r2 = src + (size_t)(y + 1u) * sstride;
+                const uint8_t* r3 = src + (size_t)(y + 2u) * sstride;
+                uint32_t       x  = 0;
+                for (; x + 32u <= tw; x += 32u) {
+                    const __m512i s0 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r0 + x)));
+                    const __m512i s1 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r1 + x)));
+                    const __m512i s2 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r2 + x)));
+                    const __m512i s3 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r3 + x)));
+                    const __m512i t  = _mm512_sub_epi16(_mm512_mullo_epi16(_mm512_add_epi16(s1, s2), c9),
+                                                        _mm512_add_epi16(s0, s3));
+                    const __m512i v  = _mm512_srai_epi16(_mm512_add_epi16(t, c8), 4);
+                    _mm256_storeu_si256((__m256i*)(void*)(d + x), pack_epi16_to_epu8_avx512(v));
+                }
+                for (; x < tw; ++x) {
+                    const int32_t v = (-(int32_t)r0[x] - (int32_t)r3[x] + 9 * ((int32_t)r1[x] + (int32_t)r2[x]) + 8) >> 4;
+                    d[x]            = (uint8_t)mcd_simd_clampi(v, 0, imax);
+                }
             }
         }
         break;
@@ -494,39 +509,39 @@ void mcd_avx512_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw,
         for (uint32_t y = 0; y < th; ++y) {
             const uint8_t* s = src + (size_t)y * sstride;
             uint8_t*       d = dst + (size_t)y * dstride;
-            uint32_t       x = 0;
-            for (; x < 2u && x < tw; ++x) {
-                const int32_t xi = (int32_t)x;
-                const int32_t v  = ((int32_t)s[mcd_simd_clampi(xi - 2, 0, twm1)] -
-                                    5 * (int32_t)s[mcd_simd_clampi(xi - 1, 0, twm1)] + 20 * (int32_t)s[xi] +
-                                    20 * (int32_t)s[mcd_simd_clampi(xi + 1, 0, twm1)] -
-                                    5 * (int32_t)s[mcd_simd_clampi(xi + 2, 0, twm1)] +
-                                    (int32_t)s[mcd_simd_clampi(xi + 3, 0, twm1)] + 16) >>
-                    5;
-                d[x] = (uint8_t)mcd_simd_clampi(v, 0, imax);
-            }
-            for (; x + 35u <= tw; x += 32u) {
-                const __m512i s0 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x - 2u)));
-                const __m512i s1 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x - 1u)));
-                const __m512i s2 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x)));
-                const __m512i s3 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 1u)));
-                const __m512i s4 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 2u)));
-                const __m512i s5 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 3u)));
-                const __m512i t  = _mm512_add_epi16(
-                    _mm512_add_epi16(_mm512_add_epi16(s0, s5), _mm512_mullo_epi16(_mm512_add_epi16(s2, s3), c20)),
-                    _mm512_mullo_epi16(_mm512_add_epi16(s1, s4), cm5));
-                const __m512i v = _mm512_srai_epi16(_mm512_add_epi16(t, c16), 5);
-                _mm256_storeu_si256((__m256i*)(void*)(d + x), pack_epi16_to_epu8_avx512(v));
-            }
-            for (; x < tw; ++x) {
-                const int32_t xi = (int32_t)x;
-                const int32_t v  = ((int32_t)s[mcd_simd_clampi(xi - 2, 0, twm1)] -
-                                    5 * (int32_t)s[mcd_simd_clampi(xi - 1, 0, twm1)] + 20 * (int32_t)s[xi] +
-                                    20 * (int32_t)s[mcd_simd_clampi(xi + 1, 0, twm1)] -
-                                    5 * (int32_t)s[mcd_simd_clampi(xi + 2, 0, twm1)] +
-                                    (int32_t)s[mcd_simd_clampi(xi + 3, 0, twm1)] + 16) >>
-                    5;
-                d[x] = (uint8_t)mcd_simd_clampi(v, 0, imax);
+            if (tw <= 6u) {
+                for (uint32_t x = 0; x + 1u < tw; ++x) {
+                    d[x] = (uint8_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
+            } else {
+                d[0]       = (uint8_t)(((uint32_t)s[0] + s[1] + 1u) >> 1);
+                d[1]       = (uint8_t)(((uint32_t)s[1] + s[2] + 1u) >> 1);
+                uint32_t x = 2u;
+                for (; x + 32u <= tw - 4u; x += 32u) {
+                    const __m512i s0 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x - 2u)));
+                    const __m512i s1 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x - 1u)));
+                    const __m512i s2 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x)));
+                    const __m512i s3 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 1u)));
+                    const __m512i s4 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 2u)));
+                    const __m512i s5 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 3u)));
+                    const __m512i t  = _mm512_add_epi16(
+                        _mm512_add_epi16(_mm512_add_epi16(s0, s5), _mm512_mullo_epi16(_mm512_add_epi16(s2, s3), c20)),
+                        _mm512_mullo_epi16(_mm512_add_epi16(s1, s4), cm5));
+                    const __m512i v = _mm512_srai_epi16(_mm512_add_epi16(t, c16), 5);
+                    _mm256_storeu_si256((__m256i*)(void*)(d + x), pack_epi16_to_epu8_avx512(v));
+                }
+                for (; x < tw - 4u; ++x) {
+                    const int32_t v = ((int32_t)s[x - 2u] - 5 * (int32_t)s[x - 1u] +
+                                       20 * ((int32_t)s[x] + (int32_t)s[x + 1u]) - 5 * (int32_t)s[x + 2u] +
+                                       (int32_t)s[x + 3u] + 16) >>
+                        5;
+                    d[x] = (uint8_t)mcd_simd_clampi(v, 0, imax);
+                }
+                for (; x + 1u < tw; ++x) {
+                    d[x] = (uint8_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
             }
         }
         break;
@@ -537,33 +552,48 @@ void mcd_avx512_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw,
         const __m512i cm5 = _mm512_set1_epi16(-5);
         const __m512i c16 = _mm512_set1_epi16(16);
         for (uint32_t y = 0; y < th; ++y) {
-            const int32_t  yi = (int32_t)y;
-            const uint8_t* r0 = src + (size_t)mcd_simd_clampi(yi - 2, 0, thm1) * sstride;
-            const uint8_t* r1 = src + (size_t)mcd_simd_clampi(yi - 1, 0, thm1) * sstride;
-            const uint8_t* r2 = src + (size_t)yi * sstride;
-            const uint8_t* r3 = src + (size_t)mcd_simd_clampi(yi + 1, 0, thm1) * sstride;
-            const uint8_t* r4 = src + (size_t)mcd_simd_clampi(yi + 2, 0, thm1) * sstride;
-            const uint8_t* r5 = src + (size_t)mcd_simd_clampi(yi + 3, 0, thm1) * sstride;
-            uint8_t*       d  = dst + (size_t)y * dstride;
-            uint32_t       x  = 0;
-            for (; x + 32u <= tw; x += 32u) {
-                const __m512i s0 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r0 + x)));
-                const __m512i s1 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r1 + x)));
-                const __m512i s2 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r2 + x)));
-                const __m512i s3 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r3 + x)));
-                const __m512i s4 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r4 + x)));
-                const __m512i s5 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r5 + x)));
-                const __m512i t  = _mm512_add_epi16(
-                    _mm512_add_epi16(_mm512_add_epi16(s0, s5), _mm512_mullo_epi16(_mm512_add_epi16(s2, s3), c20)),
-                    _mm512_mullo_epi16(_mm512_add_epi16(s1, s4), cm5));
-                const __m512i v = _mm512_srai_epi16(_mm512_add_epi16(t, c16), 5);
-                _mm256_storeu_si256((__m256i*)(void*)(d + x), pack_epi16_to_epu8_avx512(v));
-            }
-            for (; x < tw; ++x) {
-                const int32_t v = ((int32_t)r0[x] - 5 * (int32_t)r1[x] + 20 * (int32_t)r2[x] + 20 * (int32_t)r3[x] -
-                                   5 * (int32_t)r4[x] + (int32_t)r5[x] + 16) >>
-                    5;
-                d[x] = (uint8_t)mcd_simd_clampi(v, 0, imax);
+            uint8_t* d = dst + (size_t)y * dstride;
+            if (y + 1u == th) {
+                memcpy(d, src + (size_t)y * sstride, tw);
+            } else if (y < 2u || y + 4u >= th) {
+                const uint8_t* s0 = src + (size_t)y * sstride;
+                const uint8_t* s1 = src + (size_t)(y + 1u) * sstride;
+                uint32_t       x  = 0;
+                for (; x + 64u <= tw; x += 64u) {
+                    const __m512i a = _mm512_loadu_si512((const void*)(s0 + x));
+                    const __m512i b = _mm512_loadu_si512((const void*)(s1 + x));
+                    _mm512_storeu_si512((void*)(d + x), _mm512_avg_epu8(a, b));
+                }
+                for (; x < tw; ++x) {
+                    d[x] = (uint8_t)(((uint32_t)s0[x] + s1[x] + 1u) >> 1);
+                }
+            } else {
+                const uint8_t* r0 = src + (size_t)(y - 2u) * sstride;
+                const uint8_t* r1 = src + (size_t)(y - 1u) * sstride;
+                const uint8_t* r2 = src + (size_t)y * sstride;
+                const uint8_t* r3 = src + (size_t)(y + 1u) * sstride;
+                const uint8_t* r4 = src + (size_t)(y + 2u) * sstride;
+                const uint8_t* r5 = src + (size_t)(y + 3u) * sstride;
+                uint32_t       x  = 0;
+                for (; x + 32u <= tw; x += 32u) {
+                    const __m512i s0 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r0 + x)));
+                    const __m512i s1 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r1 + x)));
+                    const __m512i s2 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r2 + x)));
+                    const __m512i s3 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r3 + x)));
+                    const __m512i s4 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r4 + x)));
+                    const __m512i s5 = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(r5 + x)));
+                    const __m512i t  = _mm512_add_epi16(
+                        _mm512_add_epi16(_mm512_add_epi16(s0, s5), _mm512_mullo_epi16(_mm512_add_epi16(s2, s3), c20)),
+                        _mm512_mullo_epi16(_mm512_add_epi16(s1, s4), cm5));
+                    const __m512i v = _mm512_srai_epi16(_mm512_add_epi16(t, c16), 5);
+                    _mm256_storeu_si256((__m256i*)(void*)(d + x), pack_epi16_to_epu8_avx512(v));
+                }
+                for (; x < tw; ++x) {
+                    const int32_t v = ((int32_t)r0[x] - 5 * (int32_t)r1[x] + 20 * (int32_t)r2[x] + 20 * (int32_t)r3[x] -
+                                       5 * (int32_t)r4[x] + (int32_t)r5[x] + 16) >>
+                        5;
+                    d[x] = (uint8_t)mcd_simd_clampi(v, 0, imax);
+                }
             }
         }
         break;
@@ -573,8 +603,6 @@ void mcd_avx512_pel_refine_u8(const uint8_t* src, uint32_t sstride, uint32_t tw,
 
 void mcd_avx512_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint16_t* dst,
                                uint32_t dstride, uint32_t maxval, int32_t mode) {
-    const int32_t twm1  = (int32_t)tw - 1;
-    const int32_t thm1  = (int32_t)th - 1;
     const int32_t imax  = (int32_t)maxval;
     const __m512i vzero = _mm512_setzero_si512();
     const __m512i vmax  = _mm512_set1_epi32(imax);
@@ -650,32 +678,34 @@ void mcd_avx512_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t t
         for (uint32_t y = 0; y < th; ++y) {
             const uint16_t* s = src + (size_t)y * sstride;
             uint16_t*       d = dst + (size_t)y * dstride;
-            uint32_t        x = 0;
-            if (tw > 0u) {
-                const int32_t v = (-(int32_t)s[0] - (int32_t)s[mcd_simd_clampi(2, 0, twm1)] +
-                                   9 * ((int32_t)s[0] + (int32_t)s[mcd_simd_clampi(1, 0, twm1)]) + 8) >>
-                    4;
-                d[0] = (uint16_t)mcd_simd_clampi(v, 0, imax);
-                x    = 1u;
-            }
-            for (; x + 18u <= tw; x += 16u) {
-                const __m512i s0 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x - 1u)));
-                const __m512i s1 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x)));
-                const __m512i s2 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 1u)));
-                const __m512i s3 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 2u)));
-                const __m512i t  = _mm512_sub_epi32(_mm512_mullo_epi32(_mm512_add_epi32(s1, s2), c9),
-                                                    _mm512_add_epi32(s0, s3));
-                const __m512i v =
-                    _mm512_min_epi32(_mm512_max_epi32(_mm512_srai_epi32(_mm512_add_epi32(t, c8), 4), vzero), vmax);
-                _mm256_storeu_si256((__m256i*)(void*)(d + x), _mm512_cvtepi32_epi16(v));
-            }
-            for (; x < tw; ++x) {
-                const int32_t xi = (int32_t)x;
-                const int32_t v  = (-(int32_t)s[mcd_simd_clampi(xi - 1, 0, twm1)] -
-                                    (int32_t)s[mcd_simd_clampi(xi + 2, 0, twm1)] +
-                                    9 * ((int32_t)s[xi] + (int32_t)s[mcd_simd_clampi(xi + 1, 0, twm1)]) + 8) >>
-                    4;
-                d[x] = (uint16_t)mcd_simd_clampi(v, 0, imax);
+            if (tw <= 4u) {
+                for (uint32_t x = 0; x + 1u < tw; ++x) {
+                    d[x] = (uint16_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
+            } else {
+                d[0]       = (uint16_t)(((uint32_t)s[0] + s[1] + 1u) >> 1);
+                uint32_t x = 1u;
+                for (; x + 16u <= tw - 3u; x += 16u) {
+                    const __m512i s0 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x - 1u)));
+                    const __m512i s1 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x)));
+                    const __m512i s2 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 1u)));
+                    const __m512i s3 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 2u)));
+                    const __m512i t  = _mm512_sub_epi32(_mm512_mullo_epi32(_mm512_add_epi32(s1, s2), c9),
+                                                        _mm512_add_epi32(s0, s3));
+                    const __m512i v =
+                        _mm512_min_epi32(_mm512_max_epi32(_mm512_srai_epi32(_mm512_add_epi32(t, c8), 4), vzero), vmax);
+                    _mm256_storeu_si256((__m256i*)(void*)(d + x), _mm512_cvtepi32_epi16(v));
+                }
+                for (; x < tw - 3u; ++x) {
+                    const int32_t v =
+                        (-(int32_t)s[x - 1u] - (int32_t)s[x + 2u] + 9 * ((int32_t)s[x] + (int32_t)s[x + 1u]) + 8) >> 4;
+                    d[x] = (uint16_t)mcd_simd_clampi(v, 0, imax);
+                }
+                for (; x + 1u < tw; ++x) {
+                    d[x] = (uint16_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
             }
         }
         break;
@@ -684,27 +714,42 @@ void mcd_avx512_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t t
         const __m512i c9 = _mm512_set1_epi32(9);
         const __m512i c8 = _mm512_set1_epi32(8);
         for (uint32_t y = 0; y < th; ++y) {
-            const int32_t   yi = (int32_t)y;
-            const uint16_t* r0 = src + (size_t)mcd_simd_clampi(yi - 1, 0, thm1) * sstride;
-            const uint16_t* r1 = src + (size_t)yi * sstride;
-            const uint16_t* r2 = src + (size_t)mcd_simd_clampi(yi + 1, 0, thm1) * sstride;
-            const uint16_t* r3 = src + (size_t)mcd_simd_clampi(yi + 2, 0, thm1) * sstride;
-            uint16_t*       d  = dst + (size_t)y * dstride;
-            uint32_t        x  = 0;
-            for (; x + 16u <= tw; x += 16u) {
-                const __m512i s0 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r0 + x)));
-                const __m512i s1 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r1 + x)));
-                const __m512i s2 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r2 + x)));
-                const __m512i s3 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r3 + x)));
-                const __m512i t  = _mm512_sub_epi32(_mm512_mullo_epi32(_mm512_add_epi32(s1, s2), c9),
-                                                    _mm512_add_epi32(s0, s3));
-                const __m512i v =
-                    _mm512_min_epi32(_mm512_max_epi32(_mm512_srai_epi32(_mm512_add_epi32(t, c8), 4), vzero), vmax);
-                _mm256_storeu_si256((__m256i*)(void*)(d + x), _mm512_cvtepi32_epi16(v));
-            }
-            for (; x < tw; ++x) {
-                const int32_t v = (-(int32_t)r0[x] - (int32_t)r3[x] + 9 * ((int32_t)r1[x] + (int32_t)r2[x]) + 8) >> 4;
-                d[x]            = (uint16_t)mcd_simd_clampi(v, 0, imax);
+            uint16_t* d = dst + (size_t)y * dstride;
+            if (y + 1u == th) {
+                memcpy(d, src + (size_t)y * sstride, tw * sizeof(uint16_t));
+            } else if (y < 1u || y + 3u >= th) {
+                const uint16_t* s0 = src + (size_t)y * sstride;
+                const uint16_t* s1 = src + (size_t)(y + 1u) * sstride;
+                uint32_t        x  = 0;
+                for (; x + 32u <= tw; x += 32u) {
+                    const __m512i a = _mm512_loadu_si512((const void*)(s0 + x));
+                    const __m512i b = _mm512_loadu_si512((const void*)(s1 + x));
+                    _mm512_storeu_si512((void*)(d + x), _mm512_avg_epu16(a, b));
+                }
+                for (; x < tw; ++x) {
+                    d[x] = (uint16_t)(((uint32_t)s0[x] + s1[x] + 1u) >> 1);
+                }
+            } else {
+                const uint16_t* r0 = src + (size_t)(y - 1u) * sstride;
+                const uint16_t* r1 = src + (size_t)y * sstride;
+                const uint16_t* r2 = src + (size_t)(y + 1u) * sstride;
+                const uint16_t* r3 = src + (size_t)(y + 2u) * sstride;
+                uint32_t        x  = 0;
+                for (; x + 16u <= tw; x += 16u) {
+                    const __m512i s0 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r0 + x)));
+                    const __m512i s1 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r1 + x)));
+                    const __m512i s2 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r2 + x)));
+                    const __m512i s3 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r3 + x)));
+                    const __m512i t  = _mm512_sub_epi32(_mm512_mullo_epi32(_mm512_add_epi32(s1, s2), c9),
+                                                        _mm512_add_epi32(s0, s3));
+                    const __m512i v =
+                        _mm512_min_epi32(_mm512_max_epi32(_mm512_srai_epi32(_mm512_add_epi32(t, c8), 4), vzero), vmax);
+                    _mm256_storeu_si256((__m256i*)(void*)(d + x), _mm512_cvtepi32_epi16(v));
+                }
+                for (; x < tw; ++x) {
+                    const int32_t v = (-(int32_t)r0[x] - (int32_t)r3[x] + 9 * ((int32_t)r1[x] + (int32_t)r2[x]) + 8) >> 4;
+                    d[x]            = (uint16_t)mcd_simd_clampi(v, 0, imax);
+                }
             }
         }
         break;
@@ -716,40 +761,40 @@ void mcd_avx512_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t t
         for (uint32_t y = 0; y < th; ++y) {
             const uint16_t* s = src + (size_t)y * sstride;
             uint16_t*       d = dst + (size_t)y * dstride;
-            uint32_t        x = 0;
-            for (; x < 2u && x < tw; ++x) {
-                const int32_t xi = (int32_t)x;
-                const int32_t v  = ((int32_t)s[mcd_simd_clampi(xi - 2, 0, twm1)] -
-                                    5 * (int32_t)s[mcd_simd_clampi(xi - 1, 0, twm1)] + 20 * (int32_t)s[xi] +
-                                    20 * (int32_t)s[mcd_simd_clampi(xi + 1, 0, twm1)] -
-                                    5 * (int32_t)s[mcd_simd_clampi(xi + 2, 0, twm1)] +
-                                    (int32_t)s[mcd_simd_clampi(xi + 3, 0, twm1)] + 16) >>
-                    5;
-                d[x] = (uint16_t)mcd_simd_clampi(v, 0, imax);
-            }
-            for (; x + 19u <= tw; x += 16u) {
-                const __m512i s0 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x - 2u)));
-                const __m512i s1 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x - 1u)));
-                const __m512i s2 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x)));
-                const __m512i s3 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 1u)));
-                const __m512i s4 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 2u)));
-                const __m512i s5 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 3u)));
-                const __m512i t  = _mm512_add_epi32(
-                    _mm512_add_epi32(_mm512_add_epi32(s0, s5), _mm512_mullo_epi32(_mm512_add_epi32(s2, s3), c20)),
-                    _mm512_mullo_epi32(_mm512_add_epi32(s1, s4), cm5));
-                const __m512i v =
-                    _mm512_min_epi32(_mm512_max_epi32(_mm512_srai_epi32(_mm512_add_epi32(t, c16), 5), vzero), vmax);
-                _mm256_storeu_si256((__m256i*)(void*)(d + x), _mm512_cvtepi32_epi16(v));
-            }
-            for (; x < tw; ++x) {
-                const int32_t xi = (int32_t)x;
-                const int32_t v  = ((int32_t)s[mcd_simd_clampi(xi - 2, 0, twm1)] -
-                                    5 * (int32_t)s[mcd_simd_clampi(xi - 1, 0, twm1)] + 20 * (int32_t)s[xi] +
-                                    20 * (int32_t)s[mcd_simd_clampi(xi + 1, 0, twm1)] -
-                                    5 * (int32_t)s[mcd_simd_clampi(xi + 2, 0, twm1)] +
-                                    (int32_t)s[mcd_simd_clampi(xi + 3, 0, twm1)] + 16) >>
-                    5;
-                d[x] = (uint16_t)mcd_simd_clampi(v, 0, imax);
+            if (tw <= 6u) {
+                for (uint32_t x = 0; x + 1u < tw; ++x) {
+                    d[x] = (uint16_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
+            } else {
+                d[0]       = (uint16_t)(((uint32_t)s[0] + s[1] + 1u) >> 1);
+                d[1]       = (uint16_t)(((uint32_t)s[1] + s[2] + 1u) >> 1);
+                uint32_t x = 2u;
+                for (; x + 16u <= tw - 4u; x += 16u) {
+                    const __m512i s0 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x - 2u)));
+                    const __m512i s1 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x - 1u)));
+                    const __m512i s2 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x)));
+                    const __m512i s3 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 1u)));
+                    const __m512i s4 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 2u)));
+                    const __m512i s5 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(s + x + 3u)));
+                    const __m512i t  = _mm512_add_epi32(
+                        _mm512_add_epi32(_mm512_add_epi32(s0, s5), _mm512_mullo_epi32(_mm512_add_epi32(s2, s3), c20)),
+                        _mm512_mullo_epi32(_mm512_add_epi32(s1, s4), cm5));
+                    const __m512i v =
+                        _mm512_min_epi32(_mm512_max_epi32(_mm512_srai_epi32(_mm512_add_epi32(t, c16), 5), vzero), vmax);
+                    _mm256_storeu_si256((__m256i*)(void*)(d + x), _mm512_cvtepi32_epi16(v));
+                }
+                for (; x < tw - 4u; ++x) {
+                    const int32_t v = ((int32_t)s[x - 2u] - 5 * (int32_t)s[x - 1u] +
+                                       20 * ((int32_t)s[x] + (int32_t)s[x + 1u]) - 5 * (int32_t)s[x + 2u] +
+                                       (int32_t)s[x + 3u] + 16) >>
+                        5;
+                    d[x] = (uint16_t)mcd_simd_clampi(v, 0, imax);
+                }
+                for (; x + 1u < tw; ++x) {
+                    d[x] = (uint16_t)(((uint32_t)s[x] + s[x + 1u] + 1u) >> 1);
+                }
+                d[tw - 1u] = s[tw - 1u];
             }
         }
         break;
@@ -760,34 +805,49 @@ void mcd_avx512_pel_refine_u16(const uint16_t* src, uint32_t sstride, uint32_t t
         const __m512i cm5 = _mm512_set1_epi32(-5);
         const __m512i c16 = _mm512_set1_epi32(16);
         for (uint32_t y = 0; y < th; ++y) {
-            const int32_t   yi = (int32_t)y;
-            const uint16_t* r0 = src + (size_t)mcd_simd_clampi(yi - 2, 0, thm1) * sstride;
-            const uint16_t* r1 = src + (size_t)mcd_simd_clampi(yi - 1, 0, thm1) * sstride;
-            const uint16_t* r2 = src + (size_t)yi * sstride;
-            const uint16_t* r3 = src + (size_t)mcd_simd_clampi(yi + 1, 0, thm1) * sstride;
-            const uint16_t* r4 = src + (size_t)mcd_simd_clampi(yi + 2, 0, thm1) * sstride;
-            const uint16_t* r5 = src + (size_t)mcd_simd_clampi(yi + 3, 0, thm1) * sstride;
-            uint16_t*       d  = dst + (size_t)y * dstride;
-            uint32_t        x  = 0;
-            for (; x + 16u <= tw; x += 16u) {
-                const __m512i s0 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r0 + x)));
-                const __m512i s1 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r1 + x)));
-                const __m512i s2 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r2 + x)));
-                const __m512i s3 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r3 + x)));
-                const __m512i s4 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r4 + x)));
-                const __m512i s5 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r5 + x)));
-                const __m512i t  = _mm512_add_epi32(
-                    _mm512_add_epi32(_mm512_add_epi32(s0, s5), _mm512_mullo_epi32(_mm512_add_epi32(s2, s3), c20)),
-                    _mm512_mullo_epi32(_mm512_add_epi32(s1, s4), cm5));
-                const __m512i v =
-                    _mm512_min_epi32(_mm512_max_epi32(_mm512_srai_epi32(_mm512_add_epi32(t, c16), 5), vzero), vmax);
-                _mm256_storeu_si256((__m256i*)(void*)(d + x), _mm512_cvtepi32_epi16(v));
-            }
-            for (; x < tw; ++x) {
-                const int32_t v = ((int32_t)r0[x] - 5 * (int32_t)r1[x] + 20 * (int32_t)r2[x] + 20 * (int32_t)r3[x] -
-                                   5 * (int32_t)r4[x] + (int32_t)r5[x] + 16) >>
-                    5;
-                d[x] = (uint16_t)mcd_simd_clampi(v, 0, imax);
+            uint16_t* d = dst + (size_t)y * dstride;
+            if (y + 1u == th) {
+                memcpy(d, src + (size_t)y * sstride, tw * sizeof(uint16_t));
+            } else if (y < 2u || y + 4u >= th) {
+                const uint16_t* s0 = src + (size_t)y * sstride;
+                const uint16_t* s1 = src + (size_t)(y + 1u) * sstride;
+                uint32_t        x  = 0;
+                for (; x + 32u <= tw; x += 32u) {
+                    const __m512i a = _mm512_loadu_si512((const void*)(s0 + x));
+                    const __m512i b = _mm512_loadu_si512((const void*)(s1 + x));
+                    _mm512_storeu_si512((void*)(d + x), _mm512_avg_epu16(a, b));
+                }
+                for (; x < tw; ++x) {
+                    d[x] = (uint16_t)(((uint32_t)s0[x] + s1[x] + 1u) >> 1);
+                }
+            } else {
+                const uint16_t* r0 = src + (size_t)(y - 2u) * sstride;
+                const uint16_t* r1 = src + (size_t)(y - 1u) * sstride;
+                const uint16_t* r2 = src + (size_t)y * sstride;
+                const uint16_t* r3 = src + (size_t)(y + 1u) * sstride;
+                const uint16_t* r4 = src + (size_t)(y + 2u) * sstride;
+                const uint16_t* r5 = src + (size_t)(y + 3u) * sstride;
+                uint32_t        x  = 0;
+                for (; x + 16u <= tw; x += 16u) {
+                    const __m512i s0 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r0 + x)));
+                    const __m512i s1 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r1 + x)));
+                    const __m512i s2 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r2 + x)));
+                    const __m512i s3 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r3 + x)));
+                    const __m512i s4 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r4 + x)));
+                    const __m512i s5 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(r5 + x)));
+                    const __m512i t  = _mm512_add_epi32(
+                        _mm512_add_epi32(_mm512_add_epi32(s0, s5), _mm512_mullo_epi32(_mm512_add_epi32(s2, s3), c20)),
+                        _mm512_mullo_epi32(_mm512_add_epi32(s1, s4), cm5));
+                    const __m512i v =
+                        _mm512_min_epi32(_mm512_max_epi32(_mm512_srai_epi32(_mm512_add_epi32(t, c16), 5), vzero), vmax);
+                    _mm256_storeu_si256((__m256i*)(void*)(d + x), _mm512_cvtepi32_epi16(v));
+                }
+                for (; x < tw; ++x) {
+                    const int32_t v = ((int32_t)r0[x] - 5 * (int32_t)r1[x] + 20 * (int32_t)r2[x] + 20 * (int32_t)r3[x] -
+                                       5 * (int32_t)r4[x] + (int32_t)r5[x] + 16) >>
+                        5;
+                    d[x] = (uint16_t)mcd_simd_clampi(v, 0, imax);
+                }
             }
         }
         break;
