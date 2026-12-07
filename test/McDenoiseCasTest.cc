@@ -3,6 +3,7 @@
  *
  * Copyright (c) 2026, Uranite
  */
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -92,6 +93,16 @@ TEST(McDenoiseCasTest, IncreasesLocalContrastOnEdge) {
     // x=8 step: dark 64 | bright 180; x=7 (64) adj 110 -> cas pushes down/held
     EXPECT_LE(dst[8 * w + 7], src[8 * w + 7]);
     EXPECT_GE(dst[8 * w + 9], src[8 * w + 9]);
+}
+
+TEST(McDenoiseCasTest, RejectsNanSharpness) {
+    const uint32_t       w = 8, h = 8;
+    std::vector<uint8_t> src(w * h, 100), dst(w * h, 0);
+    McdPlane             ps{w, h, w, false, src.data()};
+    McdPlane             pd{w, h, w, false, dst.data()};
+    EXPECT_EQ(svt_mcd_cas_plane(&ps, &pd, std::nanf(""), 8), MCD_ERR_PARAM);
+    EXPECT_EQ(svt_mcd_cas_plane(&ps, &pd, -0.1f, 8), MCD_ERR_PARAM);
+    EXPECT_EQ(svt_mcd_cas_plane(&ps, &pd, 1.1f, 8), MCD_ERR_PARAM);
 }
 
 }  // namespace

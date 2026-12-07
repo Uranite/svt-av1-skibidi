@@ -117,7 +117,7 @@ int svt_mcd_cas_plane(const McdPlane* src, McdPlane* dst, float sharpness, uint3
         src->highbd != dst->highbd) {
         return MCD_ERR_PARAM;
     }
-    if (bitdepth < 8 || bitdepth > 16 || sharpness < 0.0f || sharpness > 1.0f) {
+    if (bitdepth < 8 || bitdepth > 16 || !(sharpness >= 0.0f && sharpness <= 1.0f)) {
         return MCD_ERR_PARAM;
     }
     const uint32_t w = src->w;
