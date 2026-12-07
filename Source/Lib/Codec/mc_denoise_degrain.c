@@ -16,8 +16,24 @@
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
 #include "common_dsp_rtcd.h"
+#include "svt_threads.h"
 
 #define MCD_MAX_REFS (2u * MCD_MAX_TR)
+#define MCD_OV_CACHE_SLOTS 8
+
+typedef struct McdOverlapEntry {
+    uint32_t nx;
+    uint32_t ny;
+    uint32_t ox;
+    uint32_t oy;
+    int16_t* wins;
+} McdOverlapEntry;
+
+struct McdOverlapCache {
+    EbHandle        mutex;
+    McdOverlapEntry entries[MCD_OV_CACHE_SLOTS];
+    uint32_t        count;
+};
 
 static inline int32_t mcd_floor_shr(int32_t v, uint32_t s) {
     if (s == 0u) {
@@ -144,6 +160,85 @@ static int16_t* mcd_build_overlap_windows(uint32_t nx, uint32_t ny, uint32_t ox,
     return wins;
 }
 
+int svt_mcd_overlap_cache_create(McdOverlapCache** out) {
+    if (!out) {
+        return MCD_ERR_PARAM;
+    }
+    *out               = NULL;
+    McdOverlapCache* c = (McdOverlapCache*)calloc(1, sizeof(*c));
+    if (!c) {
+        return MCD_ERR_NOMEM;
+    }
+    c->mutex = svt_create_mutex();
+    if (!c->mutex) {
+        free(c);
+        return MCD_ERR_NOMEM;
+    }
+    *out = c;
+    return MCD_SUCCESS;
+}
+
+void svt_mcd_overlap_cache_destroy(McdOverlapCache** c) {
+    if (!c || !*c) {
+        return;
+    }
+    for (uint32_t i = 0; i < (*c)->count; ++i) {
+        free((*c)->entries[i].wins);
+    }
+    if ((*c)->mutex) {
+        svt_destroy_mutex((*c)->mutex);
+    }
+    free(*c);
+    *c = NULL;
+}
+
+static const int16_t* mcd_overlap_cache_get(McdOverlapCache* c, uint32_t nx, uint32_t ny, uint32_t ox, uint32_t oy,
+                                            int16_t** own_out) {
+    *own_out = NULL;
+    if (c) {
+        svt_block_on_mutex(c->mutex);
+        for (uint32_t i = 0; i < c->count; ++i) {
+            const McdOverlapEntry* e = &c->entries[i];
+            if (e->nx == nx && e->ny == ny && e->ox == ox && e->oy == oy) {
+                const int16_t* w = e->wins;
+                svt_release_mutex(c->mutex);
+                return w;
+            }
+        }
+        svt_release_mutex(c->mutex);
+    }
+
+    int16_t* built = mcd_build_overlap_windows(nx, ny, ox, oy);
+    if (!built) {
+        return NULL;
+    }
+    if (c) {
+        svt_block_on_mutex(c->mutex);
+        for (uint32_t i = 0; i < c->count; ++i) {
+            const McdOverlapEntry* e = &c->entries[i];
+            if (e->nx == nx && e->ny == ny && e->ox == ox && e->oy == oy) {
+                const int16_t* w = e->wins;
+                svt_release_mutex(c->mutex);
+                free(built);
+                return w;
+            }
+        }
+        if (c->count < MCD_OV_CACHE_SLOTS) {
+            McdOverlapEntry* e = &c->entries[c->count++];
+            e->nx              = nx;
+            e->ny              = ny;
+            e->ox              = ox;
+            e->oy              = oy;
+            e->wins            = built;
+            svt_release_mutex(c->mutex);
+            return built;
+        }
+        svt_release_mutex(c->mutex);
+    }
+    *own_out = built;
+    return built;
+}
+
 static void mcd_copy_plane(const McdPlane* sp, McdPlane* dp) {
     if (sp->data == dp->data && sp->stride == dp->stride) {
         return;
@@ -202,15 +297,41 @@ static void mcd_limit_copy_u16(uint16_t* dst, int32_t dst_stride, const uint16_t
     }
 }
 
-int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* refs, const McdMeResult* const* results,
-                              const int32_t* ref_deltas, uint32_t n_refs, const McdDegrainCfg* dcfg,
-                              McdPlane* dst_planes) {
-    uint32_t  blk_w = 0, blk_h = 0, ov_x = 0, ov_y = 0, nbx = 0, nby = 0;
-    uint16_t* weights[MCD_MAX_PLANES]  = {NULL, NULL, NULL};
-    int16_t*  over_win[MCD_MAX_PLANES] = {NULL, NULL, NULL};
-    void*     tmp_blk                  = NULL;
-    void*     strip                    = NULL;
-    int       ret                      = MCD_SUCCESS;
+static void mcd_resolve_center_plane(const McdFrame* center, uint32_t p, McdPlane* tmp, const McdPlane** out) {
+    *out = &center->planes[p];
+    if (center->comp_applied && center->pel_valid && center->pel) {
+        const McdPelSet* ps       = (const McdPelSet*)center->pel;
+        const void*      c_row0   = NULL;
+        int32_t          c_stride = 0;
+        svt_mcd_pelset_locate_hv(ps,
+                                 p,
+                                 0,
+                                 0,
+                                 center->planes[p].w,
+                                 center->planes[p].h,
+                                 svt_mcd_pelset_plane_hpad(ps, p),
+                                 svt_mcd_pelset_plane_vpad(ps, p),
+                                 &c_row0,
+                                 &c_stride);
+        if (c_row0 && c_stride > 0) {
+            *tmp        = center->planes[p];
+            tmp->data   = (void*)(uintptr_t)c_row0;
+            tmp->stride = (uint32_t)c_stride;
+            *out        = tmp;
+        }
+    }
+}
+
+int svt_mcd_degrain_frame_cfg_cached(const McdFrame* center, const McdFrame* const* refs,
+                                     const McdMeResult* const* results, const int32_t* ref_deltas, uint32_t n_refs,
+                                     const McdDegrainCfg* dcfg, McdOverlapCache* ov_cache, McdPlane* dst_planes) {
+    uint32_t       blk_w = 0, blk_h = 0, ov_x = 0, ov_y = 0, nbx = 0, nby = 0;
+    uint16_t*      weights[MCD_MAX_PLANES]      = {NULL, NULL, NULL};
+    int16_t*       over_win_own[MCD_MAX_PLANES] = {NULL, NULL, NULL};
+    const int16_t* over_win[MCD_MAX_PLANES]     = {NULL, NULL, NULL};
+    void*          tmp_blk                      = NULL;
+    void*          strip                        = NULL;
+    int            ret                          = MCD_SUCCESS;
 
     if (!center || !dcfg || !dst_planes || n_refs > MCD_MAX_REFS) {
         return MCD_ERR_PARAM;
@@ -230,8 +351,9 @@ int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* ref
     if (center->x_ss > 1u || center->y_ss > 1u) {
         return MCD_ERR_PARAM;
     }
-    const uint32_t pmax   = (1u << bd) - 1u;
-    const bool     highbd = (bd > 8u);
+    const uint32_t pmax       = (1u << bd) - 1u;
+    const bool     highbd     = (bd > 8u);
+    const uint8_t  plane_mask = dcfg->plane_mask ? dcfg->plane_mask : 0x7u;
 
     for (uint32_t p = 0; p < n_planes; ++p) {
         const McdPlane* sp = &center->planes[p];
@@ -249,7 +371,12 @@ int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* ref
 
     if (n_refs == 0u) {
         for (uint32_t p = 0; p < n_planes; ++p) {
-            mcd_copy_plane(&center->planes[p], &dst_planes[p]);
+            McdPlane        tmp_sp;
+            const McdPlane* sp = &center->planes[p];
+            if (plane_mask & (1u << p)) {
+                mcd_resolve_center_plane(center, p, &tmp_sp, &sp);
+            }
+            mcd_copy_plane(sp, &dst_planes[p]);
         }
         return MCD_SUCCESS;
     }
@@ -295,7 +422,6 @@ int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* ref
         }
     }
 
-    const uint8_t plane_mask = dcfg->plane_mask ? dcfg->plane_mask : 0x7u;
     const bool    chroma_sad = results[0]->chroma && (n_planes == 3u);
     const double  thscd_scale =
         ((double)blk_w * (double)blk_h / 64.0) *
@@ -382,25 +508,31 @@ int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* ref
     uint32_t ref_pel_val[MCD_MAX_REFS];
     uint32_t ref_lpel[MCD_MAX_REFS];
     uint32_t ref_vpel[MCD_MAX_REFS];
-    uint32_t ref_hpad[MCD_MAX_REFS];
-    uint32_t ref_vpad[MCD_MAX_REFS];
     for (uint32_t r = 0; r < n_refs; ++r) {
         const McdPelSet* ps = (const McdPelSet*)refs[r]->pel;
         ref_pel_val[r]      = svt_mcd_pelset_pel(ps);
         ref_lpel[r]         = (ref_pel_val[r] == 1u) ? 0u : ((ref_pel_val[r] == 2u) ? 1u : 2u);
         ref_vpel[r] =
             (results[r]->pel == 1u || results[r]->pel == 2u || results[r]->pel == 4u) ? results[r]->pel : ref_pel_val[r];
-        ref_hpad[r] = svt_mcd_pelset_hpad(ps);
-        ref_vpad[r] = svt_mcd_pelset_vpad(ps);
     }
 
     for (uint32_t p = 0; p < n_planes; ++p) {
+        McdPlane        tmp_sp;
         const McdPlane* sp = &center->planes[p];
         McdPlane*       dp = &dst_planes[p];
 
         if (!(plane_mask & (1u << p))) {
             mcd_copy_plane(sp, dp);
             continue;
+        }
+        mcd_resolve_center_plane(center, p, &tmp_sp, &sp);
+
+        uint32_t ref_hpad[MCD_MAX_REFS];
+        uint32_t ref_vpad[MCD_MAX_REFS];
+        for (uint32_t r = 0; r < n_refs; ++r) {
+            const McdPelSet* ps = (const McdPelSet*)refs[r]->pel;
+            ref_hpad[r]         = svt_mcd_pelset_plane_hpad(ps, p);
+            ref_vpad[r]         = svt_mcd_pelset_plane_vpad(ps, p);
         }
 
         const uint32_t ssx      = p ? center->x_ss : 0u;
@@ -414,7 +546,8 @@ int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* ref
         const uint32_t step_x_l = blk_w - ov_x;
         const uint32_t step_y_l = blk_h - ov_y;
 
-        int32_t lim_p = dcfg->has_limit[p] ? (int32_t)((double)dcfg->limit[p] * (double)pmax / 255.0 + 0.5) : 0;
+        int32_t lim_p =
+            dcfg->has_limit[p] ? (int32_t)((double)dcfg->limit[p] * (double)(1u << (bd - 8u)) + 0.5) : 0;
         if (lim_p >= (int32_t)pmax) {
             lim_p = 0;
         }
@@ -552,7 +685,7 @@ int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* ref
             if (p == 2u && over_win[1]) {
                 over_win[2] = over_win[1]; // u,v share windows
             } else {
-                over_win[p] = mcd_build_overlap_windows(bw_p, bh_p, ox_p, oy_p);
+                over_win[p] = mcd_overlap_cache_get(ov_cache, bw_p, bh_p, ox_p, oy_p, &over_win_own[p]);
                 if (!over_win[p]) {
                     ret = MCD_ERR_NOMEM;
                     goto cleanup;
@@ -695,16 +828,19 @@ int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* ref
     }
 
 cleanup:
-    if (over_win[2] == over_win[1]) {
-        over_win[2] = NULL;
-    }
     for (uint32_t p = 0; p < MCD_MAX_PLANES; ++p) {
         free(weights[p]);
-        free(over_win[p]);
+        free(over_win_own[p]);
     }
     free(tmp_blk);
     free(strip);
     return ret;
+}
+
+int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* refs, const McdMeResult* const* results,
+                              const int32_t* ref_deltas, uint32_t n_refs, const McdDegrainCfg* dcfg,
+                              McdPlane* dst_planes) {
+    return svt_mcd_degrain_frame_cfg_cached(center, refs, results, ref_deltas, n_refs, dcfg, NULL, dst_planes);
 }
 
 int svt_mcd_degrain_frame(const McdFrame* center, const McdFrame* const* refs, const McdMeResult* const* results,

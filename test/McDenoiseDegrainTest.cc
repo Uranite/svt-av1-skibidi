@@ -230,7 +230,7 @@ TEST(McDenoiseDegrainTest, Avx2MatchesScalarBitExactAcrossTrOverlapLimitAndDepth
         }
 
         const uint32_t pmax = (1u << tc.bd) - 1u;
-        const int32_t  lim  = (tc.limit > 0.0f) ? (int32_t)(tc.limit * (double)pmax / 255.0 + 0.5) : 0;
+        const int32_t  lim  = (tc.limit > 0.0f) ? (int32_t)(tc.limit * (double)(1u << (tc.bd - 8u)) + 0.5) : 0;
         for (uint32_t p = 0; p < 3; ++p) {
             const McdPlane& sp = center.fr.planes[p];
             for (uint32_t y = 0; y < sp.h; ++y) {
@@ -335,6 +335,56 @@ TEST(McDenoiseDegrainTest, ReducesTemporalNoiseAndSupportsInPlaceAliasing) {
 
     for (auto* r : res_own) svt_mcd_me_result_free(&r);
     for (auto* f : ref_objs) delete f;
+}
+
+TEST(McDenoiseDegrainTest, CompAppliedUsesCenterFromPelForProcessedPlanes) {
+    RtcdGuard      guard;
+    const uint32_t W = 32, H = 32;
+    TestFrame      center(W, H, 8);
+    for (uint32_t p = 0; p < 3; ++p) {
+        const McdPlane& pl = center.fr.planes[p];
+        std::memset(pl.data, (p == 0) ? 40 : 128, (size_t)pl.stride * pl.h);
+    }
+    center.replicate();
+
+    McdPlane           comp_pl[3];
+    std::vector<uint8_t> comp_buf[3];
+    for (uint32_t p = 0; p < 3; ++p) {
+        const McdPlane& sp = center.fr.planes[p];
+        comp_buf[p].assign((size_t)sp.w * sp.h, (p == 0) ? 100u : 200u);
+        comp_pl[p] = {sp.w, sp.h, sp.w, false, comp_buf[p].data()};
+    }
+    McdPelSet* comp_pel = nullptr;
+    ASSERT_EQ(svt_mcd_pelset_create_mvu(comp_pl, 3, 1, 1, 8, 16, 16, 2, 2, nullptr, &comp_pel), MCD_SUCCESS);
+    center.fr.pel          = comp_pel;
+    center.fr.pel_valid    = true;
+    center.fr.comp_applied = true;
+
+    McdPipelineConfig pipe;
+    svt_mcd_pipeline_set_defaults(&pipe);
+    pipe.degrain.plane_mask = 0x1; // process Y only, copy U/V from original center->planes
+
+    std::vector<uint8_t> out_buf[3];
+    McdPlane             dst[3];
+    for (uint32_t p = 0; p < 3; ++p) {
+        const McdPlane& sp = center.fr.planes[p];
+        out_buf[p].assign((size_t)sp.w * sp.h, 0);
+        dst[p] = {sp.w, sp.h, sp.w, false, out_buf[p].data()};
+    }
+
+    // With 0 refs (scene change / no neighbours), Y gets comp value (100), U/V keep original (128)
+    ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, nullptr, nullptr, nullptr, 0, &pipe.degrain, dst), MCD_SUCCESS);
+    for (uint8_t v : out_buf[0]) {
+        EXPECT_EQ(v, 100u);
+    }
+    for (uint8_t v : out_buf[1]) {
+        EXPECT_EQ(v, 128u);
+    }
+    for (uint8_t v : out_buf[2]) {
+        EXPECT_EQ(v, 128u);
+    }
+
+    svt_mcd_pelset_destroy(&comp_pel);
 }
 
 } // namespace

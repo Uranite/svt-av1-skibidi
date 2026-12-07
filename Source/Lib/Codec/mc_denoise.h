@@ -57,9 +57,11 @@ typedef struct McdFrame {
     bool     prefiltered;
     void*    pyr; // McdPyramid* over fplanes, for ME
     bool     pyr_valid;
-    void*    pel; // McdPelSet* over planes (original pixels), for degrain
+    void*    pel; // McdPelSet* over comp or original pixels, for degrain
     bool     pel_valid;
-    void*    me_pel; // McdPelSet* over prefiltered luma, shared read-only; built by glue, may be NULL
+    bool     pel_aliased; // true when pel shares me_pel (do not double-destroy)
+    bool     comp_applied; // true when comp branch modified pixels in pel
+    void*    me_pel; // McdPelSet* over prefiltered planes, shared read-only; built by glue, may be NULL
     bool     me_pel_valid;
 } McdFrame;
 
@@ -203,12 +205,19 @@ int  svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const 
                                 const McdDegrainCfg* dcfg, McdMeScratch* scratch, McdMeResult* inout);
 void svt_mcd_me_result_free(McdMeResult** r);
 
+typedef struct McdOverlapCache McdOverlapCache;
+int                            svt_mcd_overlap_cache_create(McdOverlapCache** out);
+void                           svt_mcd_overlap_cache_destroy(McdOverlapCache** c);
+
 // temporal degrain of center vs n_refs; per-block w=mcd_degrain_weight(sad,thsad), 0 on scene change; raised-cosine^2 overlap grid sums 2048; limit clamps |out-src|; dst must not alias the ref planes it reads, and may alias center only after refs' pel are built
 int svt_mcd_degrain_frame(const McdFrame* center, const McdFrame* const* refs, const McdMeResult* const* results,
                           uint32_t n_refs, const McdConfig* cfg, McdPlane* dst_planes);
 int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* refs, const McdMeResult* const* results,
                               const int32_t* ref_deltas, uint32_t n_refs, const McdDegrainCfg* dcfg,
                               McdPlane* dst_planes);
+int svt_mcd_degrain_frame_cfg_cached(const McdFrame* center, const McdFrame* const* refs,
+                                     const McdMeResult* const* results, const int32_t* ref_deltas, uint32_t n_refs,
+                                     const McdDegrainCfg* dcfg, McdOverlapCache* ov_cache, McdPlane* dst_planes);
 
 static inline int32_t mcd_simd_clampi(int32_t v, int32_t lo, int32_t hi) {
     return v < lo ? lo : (v > hi ? hi : v);
