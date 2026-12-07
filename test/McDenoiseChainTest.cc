@@ -265,4 +265,30 @@ TEST(McDenoiseChainTest, ValidatesThscd1MaxAndLimit255AndNonSquareOverlap) {
     EXPECT_DOUBLE_EQ(pipe.pre.filters[0].u.tbil.cs[0], 1.0);
 }
 
+TEST(McDenoiseChainTest, PrefilterZeroResolvesToFullRangeCurve) {
+    EbSvtAv1EncConfiguration cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.mc_denoise           = 1;
+    cfg.mc_denoise_prefilter = 0;
+
+    McdPipelineConfig pipe;
+    char              err[256] = {0};
+    ASSERT_EQ(svt_mcd_pipeline_resolve(&cfg, &pipe, err, sizeof(err)), EB_ErrorNone) << err;
+    ASSERT_EQ(pipe.search.count, 1u);
+    EXPECT_EQ(pipe.search.filters[0].kind, MCD_FILT_FULLRANGE);
+    EXPECT_DOUBLE_EQ(pipe.search.filters[0].u.fullrange.slope, 2.0);
+    EXPECT_DOUBLE_EQ(pipe.search.filters[0].u.fullrange.smooth, 0.0625);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    ASSERT_EQ(svt_mcd_chain_parse("search=fullrange(slope=1.5,smooth=0.1)", &pipe, err, sizeof(err)), EB_ErrorNone)
+        << err;
+    EXPECT_DOUBLE_EQ(pipe.search.filters[0].u.fullrange.slope, 1.5);
+    EXPECT_DOUBLE_EQ(pipe.search.filters[0].u.fullrange.smooth, 0.1);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    EXPECT_EQ(svt_mcd_chain_parse("search=fullrange(smooth=0)", &pipe, err, sizeof(err)), EB_ErrorBadParameter);
+    svt_mcd_pipeline_set_defaults(&pipe);
+    EXPECT_EQ(svt_mcd_chain_parse("search=fullrange(slope=999)", &pipe, err, sizeof(err)), EB_ErrorBadParameter);
+}
+
 }  // namespace

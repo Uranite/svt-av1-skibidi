@@ -1217,7 +1217,8 @@ ConfigDescription config_entry_specific[] = {
      "Motion-compensated denoiser analysis block size, default is 16 [4, 8, 16, 32, 64, 128]"},
 
     {MC_DENOISE_PREFILTER_TOKEN,
-     "Spatial prefilter guiding the motion-compensated denoiser motion search, default is 1 [0: off, 1: dfttest]"},
+     "Spatial prefilter guiding the motion-compensated denoiser motion search, default is 1 [0: prefilter_to_full_range, "
+     "1: dfttest]"},
 
     {MC_DENOISE_LIMIT_TOKEN,
      "Maximum absolute change vs. the source allowed by the motion-compensated denoiser (8-bit scale, vs-jetpack/"

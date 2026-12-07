@@ -907,3 +907,108 @@ int svt_mcd_prefilter_mask_merge(const McdPlane* src_planes, const McdPlane* fil
     return svt_mcd_prefilter_mask_merge_ex(
         src_planes, filt_planes, out_planes, n_planes, x_ss, y_ss, bitdepth, false, 0u);
 }
+
+static void mcd_fullrange_apply_plane(const McdPlane* src, McdPlane* dst, const uint16_t* lut, uint32_t pmax) {
+    if (!src->highbd) {
+        for (uint32_t y = 0; y < src->h; ++y) {
+            const uint8_t* srow = (const uint8_t*)src->data + (size_t)y * src->stride;
+            uint8_t*       drow = (uint8_t*)dst->data + (size_t)y * dst->stride;
+            for (uint32_t x = 0; x < src->w; ++x) {
+                drow[x] = (uint8_t)lut[srow[x]];
+            }
+        }
+    } else {
+        for (uint32_t y = 0; y < src->h; ++y) {
+            const uint16_t* srow = (const uint16_t*)src->data + (size_t)y * src->stride;
+            uint16_t*       drow = (uint16_t*)dst->data + (size_t)y * dst->stride;
+            for (uint32_t x = 0; x < src->w; ++x) {
+                const uint16_t sv = srow[x] <= pmax ? srow[x] : (uint16_t)pmax;
+                drow[x]           = lut[sv];
+            }
+        }
+    }
+}
+
+int svt_mcd_prefilter_full_range(const McdPlane* src_planes, McdPlane* dst_planes, uint32_t n_planes,
+                                 uint32_t bitdepth, bool full_range, double slope, double smooth) {
+    if (!src_planes || !dst_planes || (n_planes != 1u && n_planes != 3u) ||
+        (bitdepth != 8u && bitdepth != 10u && bitdepth != 12u)) {
+        return MCD_ERR_PARAM;
+    }
+    if (!isfinite(smooth) || smooth <= 0.0 || !isfinite(slope) || slope < 0.0 ||
+        slope > (1.0 + 2.0 * smooth) / smooth) {
+        return MCD_ERR_PARAM;
+    }
+    const bool highbd = (bitdepth > 8u);
+    for (uint32_t p = 0; p < n_planes; ++p) {
+        const McdPlane* s = &src_planes[p];
+        const McdPlane* d = &dst_planes[p];
+        if (!s->data || !d->data || s->w == 0u || s->h == 0u || s->stride < s->w || d->w != s->w || d->h != s->h ||
+            d->stride < d->w || s->highbd != highbd || d->highbd != highbd) {
+            return MCD_ERR_PARAM;
+        }
+    }
+
+    const uint32_t pmax       = (1u << bitdepth) - 1u;
+    const double   plane_min  = full_range ? 0.0 : (double)(16u << (bitdepth - 8u));
+    const double   plane_max  = full_range ? (double)pmax : (double)(235u << (bitdepth - 8u));
+    const double   span       = plane_max - plane_min;
+    const double   k          = (slope - 1.0) * smooth;
+    const double   c          = smooth;
+    const double   one_plus_c = 1.0 + c;
+
+    uint16_t lut_y[4096];
+    for (uint32_t x = 0; x <= pmax; ++x) {
+        double luma = ((double)x - plane_min) / span;
+        if (luma < 0.0) {
+            luma = 0.0;
+        } else if (luma > 1.0) {
+            luma = 1.0;
+        }
+        const double yn = k * (one_plus_c - (one_plus_c * c) / (luma + c)) + luma * (1.0 - k);
+        double       v  = yn * (double)pmax;
+        if (v < 0.0) {
+            v = 0.0;
+        } else if (v > (double)pmax) {
+            v = (double)pmax;
+        }
+        lut_y[x] = (uint16_t)floor(v + 0.5);
+    }
+    mcd_fullrange_apply_plane(&src_planes[0], &dst_planes[0], lut_y, pmax);
+
+    if (n_planes > 1u) {
+        if (full_range) {
+            const size_t esz = highbd ? sizeof(uint16_t) : sizeof(uint8_t);
+            for (uint32_t p = 1u; p < n_planes; ++p) {
+                const McdPlane* s = &src_planes[p];
+                McdPlane*       d = &dst_planes[p];
+                if (s->data == d->data && s->stride == d->stride) {
+                    continue;
+                }
+                for (uint32_t y = 0; y < s->h; ++y) {
+                    memcpy((uint8_t*)d->data + (size_t)y * d->stride * esz,
+                           (const uint8_t*)s->data + (size_t)y * s->stride * esz,
+                           (size_t)s->w * esz);
+                }
+            }
+        } else {
+            const double neutral = (double)(128u << (bitdepth - 8u));
+            const double span_c  = (double)(224u << (bitdepth - 8u));
+            uint16_t     lut_c[4096];
+            for (uint32_t x = 0; x <= pmax; ++x) {
+                double v = (((double)x - neutral) / span_c + 0.5) * (double)pmax;
+                if (v < 0.0) {
+                    v = 0.0;
+                } else if (v > (double)pmax) {
+                    v = (double)pmax;
+                }
+                lut_c[x] = (uint16_t)floor(v + 0.5);
+            }
+            for (uint32_t p = 1u; p < n_planes; ++p) {
+                mcd_fullrange_apply_plane(&src_planes[p], &dst_planes[p], lut_c, pmax);
+            }
+        }
+    }
+
+    return MCD_SUCCESS;
+}

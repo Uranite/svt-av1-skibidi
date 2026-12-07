@@ -668,6 +668,15 @@ static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSp
         svt_mcd_tbil_ctx_destroy(&temp_ctx);
         return rc;
     }
+    if (spec->kind == MCD_FILT_FULLRANGE) {
+        return svt_mcd_prefilter_full_range(src_planes,
+                                            dst_planes,
+                                            n_planes,
+                                            bitdepth,
+                                            s ? s->full_range : false,
+                                            spec->u.fullrange.slope,
+                                            spec->u.fullrange.smooth);
+    }
     for (uint32_t p = 0; p < n_planes; ++p) {
         mcd_copy_plane_core(&src_planes[p], &dst_planes[p]);
     }

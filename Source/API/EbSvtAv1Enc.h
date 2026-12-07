@@ -1407,7 +1407,8 @@ typedef struct EbSvtAv1EncConfiguration {
     uint32_t mc_denoise_blksize;
 
     /* Spatial prefilter used to guide the motion search.
-    * 0 = search on the original pixels, 1 = dfttest prefilter.
+    * 0 = prefilter_to_full_range (matches vs-jetpack mc_degrain default when prefilter=None),
+    * 1 = dfttest prefilter.
     *
     * Default is 1. */
     uint32_t mc_denoise_prefilter;

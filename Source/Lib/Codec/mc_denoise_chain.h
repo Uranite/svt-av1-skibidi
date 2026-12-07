@@ -32,6 +32,7 @@ typedef enum McdSpatialFilterKind {
     MCD_FILT_DFTTEST    = 1,
     MCD_FILT_TBILATERAL = 2,
     MCD_FILT_CAS        = 3,
+    MCD_FILT_FULLRANGE  = 4,
 } McdSpatialFilterKind;
 
 typedef enum McdSearchType {
@@ -60,6 +61,11 @@ typedef struct McdTbilCfg {
     uint8_t plane_mask; // bit 0=Y, 1=U, 2=V
 } McdTbilCfg;
 
+typedef struct McdFullRangeCfg {
+    double slope;
+    double smooth;
+} McdFullRangeCfg;
+
 typedef struct McdDftCfg {
     int32_t  ftype;
     float    sigma;
@@ -83,9 +89,10 @@ typedef struct McdDftCfg {
 typedef struct McdSpatialFilterSpec {
     McdSpatialFilterKind kind;
     union {
-        McdCasCfg  cas;
-        McdTbilCfg tbil;
-        McdDftCfg  dft;
+        McdCasCfg       cas;
+        McdTbilCfg      tbil;
+        McdDftCfg       dft;
+        McdFullRangeCfg fullrange;
     } u;
 } McdSpatialFilterSpec;
 

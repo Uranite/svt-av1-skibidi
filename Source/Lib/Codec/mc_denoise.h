@@ -176,6 +176,10 @@ int svt_mcd_prefilter_mask_merge_ex(const McdPlane* src_planes, const McdPlane* 
                                     uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth,
                                     bool full_range, uint32_t chroma_loc);
 
+// vs-jetpack prefilter_to_full_range: limited->full range + shadow-boosting luma curve; dst may alias src
+int svt_mcd_prefilter_full_range(const McdPlane* src_planes, McdPlane* dst_planes, uint32_t n_planes,
+                                 uint32_t bitdepth, bool full_range, double slope, double smooth);
+
 typedef struct McdVector {
     int32_t x, y; // sub-pel luma units (pel 1/2/4), relative to block origin
     int32_t sad_norm; // normalized sad (legacy compat)

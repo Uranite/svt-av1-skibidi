@@ -200,4 +200,56 @@ TEST(McDenoiseDfttestTest, CenteredTilePhaseAndWholeSampleReflectionAcrossNonMod
     svt_mcd_dfttest_ctx_destroy(&ctx);
 }
 
+TEST(McDenoiseDfttestTest, RejectsNonDivisorHighOverlapAndValidatesFullRangePrefilter) {
+    McdDftCfg  bad_cfg = default_dft_cfg();
+    McdDftCtx* bad_ctx = nullptr;
+    bad_cfg.sbsize     = 16;
+    bad_cfg.sosize     = 10; // > 8 and 16 % 6 != 0
+    EXPECT_EQ(svt_mcd_dfttest_ctx_create_cfg(&bad_cfg, &bad_ctx), MCD_ERR_PARAM);
+    EXPECT_EQ(bad_ctx, nullptr);
+
+    // 8-bit limited range: 16->0, 235->255, dark luma boosted above linear, chroma 16/128/240 -> 0/128/255
+    {
+        const uint32_t       w = 6, h = 2;
+        std::vector<uint8_t> y{16, 32, 125, 235, 0, 255, 16, 32, 125, 235, 0, 255};
+        std::vector<uint8_t> u{16, 128, 240, 16, 128, 240};
+        std::vector<uint8_t> v{240, 128, 16, 240, 128, 16};
+        std::vector<uint8_t> oy(y.size()), ou(u.size()), ov(v.size());
+        McdPlane             sp[3] = {{w, h, w, false, y.data()}, {3, h, 3, false, u.data()}, {3, h, 3, false, v.data()}};
+        McdPlane             dp[3] = {{w, h, w, false, oy.data()}, {3, h, 3, false, ou.data()}, {3, h, 3, false, ov.data()}};
+
+        ASSERT_EQ(svt_mcd_prefilter_full_range(sp, dp, 3, 8, false, 2.0, 0.0625), MCD_SUCCESS);
+        EXPECT_EQ(oy[0], 0u);
+        EXPECT_GT(oy[1], 19u); // linear full range of 32 is ~19; curve boosts shadows
+        EXPECT_EQ(oy[3], 255u);
+        EXPECT_EQ(oy[4], 0u);
+        EXPECT_EQ(oy[5], 255u);
+        EXPECT_EQ(ou[0], 0u);
+        EXPECT_EQ(ou[1], 128u);
+        EXPECT_EQ(ou[2], 255u);
+
+        // Full-range input leaves chroma untouched and still applies shadow curve to luma
+        std::vector<uint8_t> u_orig = u;
+        ASSERT_EQ(svt_mcd_prefilter_full_range(sp, dp, 3, 8, true, 2.0, 0.0625), MCD_SUCCESS);
+        EXPECT_EQ(ou, u_orig);
+        EXPECT_GT(oy[1], 32u);
+    }
+
+    // 10-bit limited range + in-place aliasing
+    {
+        const uint32_t        w = 4, h = 1;
+        std::vector<uint16_t> y{64, 128, 502, 940};
+        std::vector<uint16_t> u{64, 512};
+        std::vector<uint16_t> v{960, 512};
+        McdPlane              pl[3] = {{w, h, w, true, y.data()}, {2, h, 2, true, u.data()}, {2, h, 2, true, v.data()}};
+        ASSERT_EQ(svt_mcd_prefilter_full_range(pl, pl, 3, 10, false, 2.0, 0.0625), MCD_SUCCESS);
+        EXPECT_EQ(y[0], 0u);
+        EXPECT_GT(y[1], 75u);
+        EXPECT_EQ(y[3], 1023u);
+        EXPECT_EQ(u[0], 0u);
+        EXPECT_EQ(u[1], 512u);
+        EXPECT_EQ(v[0], 1023u);
+    }
+}
+
 }  // namespace

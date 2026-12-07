@@ -335,6 +335,11 @@ static void mcd_tbil_defaults(McdTbilCfg* t) {
     t->plane_mask = 0x7;
 }
 
+static void mcd_fullrange_defaults(McdFullRangeCfg* fr) {
+    fr->slope  = 2.0;
+    fr->smooth = 0.0625;
+}
+
 static void mcd_dft_defaults(McdDftCfg* d) {
     memset(d, 0, sizeof(*d));
     d->ftype      = 0;
@@ -627,6 +632,27 @@ static EbErrorType mcd_kv_tbil(void* ctx, const char* key, const char* val, uint
         return EB_ErrorNone;
     }
     mcd_set_err(errbuf, errbuf_sz, "tbilateral: unknown parameter '%s'", key);
+    return EB_ErrorBadParameter;
+}
+
+static EbErrorType mcd_kv_fullrange(void* ctx, const char* key, const char* val, uint32_t idx, char* errbuf,
+                                    size_t errbuf_sz) {
+    McdFullRangeCfg* fr = (McdFullRangeCfg*)ctx;
+    if ((key[0] == '\0' && idx == 0) || mcd_streq_ci(key, "slope")) {
+        if (!mcd_parse_f64(val, &fr->slope)) {
+            mcd_set_err(errbuf, errbuf_sz, "fullrange: invalid slope '%s'", val);
+            return EB_ErrorBadParameter;
+        }
+        return EB_ErrorNone;
+    }
+    if ((key[0] == '\0' && idx == 1) || mcd_streq_ci(key, "smooth")) {
+        if (!mcd_parse_f64(val, &fr->smooth)) {
+            mcd_set_err(errbuf, errbuf_sz, "fullrange: invalid smooth '%s'", val);
+            return EB_ErrorBadParameter;
+        }
+        return EB_ErrorNone;
+    }
+    mcd_set_err(errbuf, errbuf_sz, "fullrange: unknown parameter '%s'", key);
     return EB_ErrorBadParameter;
 }
 
@@ -1320,8 +1346,14 @@ static EbErrorType mcd_parse_spatial_filter(const char* expr, McdSpatialFilterSp
         mcd_dft_defaults(&out->u.dft);
         return mcd_parse_kv_list(args, mcd_kv_dft, &out->u.dft, errbuf, errbuf_sz);
     }
+    if (mcd_streq_ci(name, "fullrange") || mcd_streq_ci(name, "prefilter_to_full_range")) {
+        out->kind = MCD_FILT_FULLRANGE;
+        mcd_fullrange_defaults(&out->u.fullrange);
+        return mcd_parse_kv_list(args, mcd_kv_fullrange, &out->u.fullrange, errbuf, errbuf_sz);
+    }
 
-    mcd_set_err(errbuf, errbuf_sz, "unknown spatial filter '%s' (supported: dfttest, tbilateral, cas, none)", name);
+    mcd_set_err(errbuf, errbuf_sz, "unknown spatial filter '%s' (supported: dfttest, tbilateral, cas, fullrange, none)",
+                name);
     return EB_ErrorBadParameter;
 }
 
@@ -1420,6 +1452,13 @@ static EbErrorType mcd_validate_branch(const McdFilterBranch* b, const char* bna
                     mcd_set_err(errbuf, errbuf_sz, "%s/tbilateral: sdev/idev must be > 0 and cs >= 0", bname);
                     return EB_ErrorBadParameter;
                 }
+            }
+        } else if (f->kind == MCD_FILT_FULLRANGE) {
+            const McdFullRangeCfg* fr = &f->u.fullrange;
+            if (!isfinite(fr->smooth) || fr->smooth <= 0.0 || !isfinite(fr->slope) || fr->slope < 0.0 ||
+                fr->slope > (1.0 + 2.0 * fr->smooth) / fr->smooth) {
+                mcd_set_err(errbuf, errbuf_sz, "%s/fullrange: slope/smooth out of range", bname);
+                return EB_ErrorBadParameter;
             }
         } else if (f->kind == MCD_FILT_DFTTEST) {
             const McdDftCfg* d = &f->u.dft;
@@ -1727,6 +1766,12 @@ EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPip
             f->u.dft.sloc_val[1]  = 9.0f;
             f->u.dft.sloc_freq[2] = 1.0f;
             f->u.dft.sloc_val[2]  = 15.0f;
+            out->search.count = 1;
+        } else {
+            // vs-jetpack MVToolsPreset.HQ_SAD default search_clip=prefilter_to_full_range when prefilter=None
+            McdSpatialFilterSpec* f = &out->search.filters[0];
+            f->kind                 = MCD_FILT_FULLRANGE;
+            mcd_fullrange_defaults(&f->u.fullrange);
             out->search.count = 1;
         }
         out->analyse.blksize     = (int32_t)(cfg->mc_denoise_blksize ? cfg->mc_denoise_blksize : 16);
