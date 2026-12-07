@@ -171,6 +171,27 @@ TEST(McDenoiseChainTest, RejectsInvalidChains) {
 
     svt_mcd_pipeline_set_defaults(&pipe);
     EXPECT_EQ(svt_mcd_chain_parse("degrain(tr=26)", &pipe, err, sizeof(err)), EB_ErrorBadParameter);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    EXPECT_EQ(svt_mcd_chain_parse("analyse(blksize=16,blksizev=4)", &pipe, err, sizeof(err)), EB_ErrorBadParameter);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    EXPECT_EQ(svt_mcd_chain_parse("analyse(blksize=16,blksizev=2,overlap=0,dct=10)", &pipe, err, sizeof(err)),
+              EB_ErrorBadParameter);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    EXPECT_EQ(svt_mcd_chain_parse("super(rfilter=3)", &pipe, err, sizeof(err)), EB_ErrorBadParameter);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    EXPECT_EQ(svt_mcd_chain_parse("search=dfttest(sbsize=16,sosize=10)", &pipe, err, sizeof(err)),
+              EB_ErrorBadParameter);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    EXPECT_EQ(svt_mcd_chain_parse("super(chroma=0);analyse(chroma=1)", &pipe, err, sizeof(err)), EB_ErrorBadParameter);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    ASSERT_EQ(svt_mcd_chain_parse("analyse(blksize=16,overlap=3)", &pipe, err, sizeof(err)), EB_ErrorNone);
+    EXPECT_EQ(svt_mcd_pipeline_validate_format(&pipe, 1, 1, err, sizeof(err)), EB_ErrorBadParameter);
 }
 
 TEST(McDenoiseChainTest, DfttestDefaultsMatchVsDfttest2) {

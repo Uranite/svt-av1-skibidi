@@ -708,8 +708,8 @@ static EbErrorType mcd_kv_super(void* ctx, const char* key, const char* val, uin
     if (mcd_streq_ci(key, "pad")) {
         int32_t  v[3];
         uint32_t n = 0;
-        if (!mcd_parse_i32_list3(val, v, &n) || v[0] < 0 || v[1] < 0) {
-            mcd_set_err(errbuf, errbuf_sz, "super: invalid pad '%s'", val);
+        if (!mcd_parse_i32_list3(val, v, &n) || v[0] <= 0 || v[1] <= 0) {
+            mcd_set_err(errbuf, errbuf_sz, "super: pad '%s' must be positive", val);
             return EB_ErrorBadParameter;
         }
         s->hpad = v[0];
@@ -717,15 +717,15 @@ static EbErrorType mcd_kv_super(void* ctx, const char* key, const char* val, uin
         return EB_ErrorNone;
     }
     if (mcd_streq_ci(key, "hpad")) {
-        if (!mcd_parse_i32(val, &s->hpad) || s->hpad < 0) {
-            mcd_set_err(errbuf, errbuf_sz, "super: invalid hpad '%s'", val);
+        if (!mcd_parse_i32(val, &s->hpad) || s->hpad <= 0) {
+            mcd_set_err(errbuf, errbuf_sz, "super: hpad '%s' must be positive", val);
             return EB_ErrorBadParameter;
         }
         return EB_ErrorNone;
     }
     if (mcd_streq_ci(key, "vpad")) {
-        if (!mcd_parse_i32(val, &s->vpad) || s->vpad < 0) {
-            mcd_set_err(errbuf, errbuf_sz, "super: invalid vpad '%s'", val);
+        if (!mcd_parse_i32(val, &s->vpad) || s->vpad <= 0) {
+            mcd_set_err(errbuf, errbuf_sz, "super: vpad '%s' must be positive", val);
             return EB_ErrorBadParameter;
         }
         return EB_ErrorNone;
@@ -754,8 +754,8 @@ static EbErrorType mcd_kv_super(void* ctx, const char* key, const char* val, uin
         return EB_ErrorNone;
     }
     if (mcd_streq_ci(key, "rfilter")) {
-        if (!mcd_parse_i32(val, &s->rfilter) || s->rfilter < 0 || s->rfilter > 4) {
-            mcd_set_err(errbuf, errbuf_sz, "super: rfilter '%s' must be in [0, 4]", val);
+        if (!mcd_parse_i32(val, &s->rfilter) || s->rfilter < 0 || s->rfilter > 2) {
+            mcd_set_err(errbuf, errbuf_sz, "super: rfilter '%s' must be in [0, 2]", val);
             return EB_ErrorBadParameter;
         }
         return EB_ErrorNone;
@@ -1334,8 +1334,30 @@ static EbErrorType mcd_parse_branch(const char* rhs, McdFilterBranch* branch, ch
     return EB_ErrorNone;
 }
 
-static bool mcd_valid_blksize(int32_t b) {
-    return b == 4 || b == 8 || b == 16 || b == 32 || b == 64 || b == 128;
+static bool mcd_valid_blkpair(int32_t bw, int32_t bh) {
+    return (bw == 4 && bh == 4) || (bw == 8 && bh == 4) || (bw == 8 && bh == 8) || (bw == 16 && bh == 2) ||
+        (bw == 16 && bh == 8) || (bw == 16 && bh == 16) || (bw == 32 && bh == 16) || (bw == 32 && bh == 32) ||
+        (bw == 64 && bh == 32) || (bw == 64 && bh == 64) || (bw == 128 && bh == 64) || (bw == 128 && bh == 128);
+}
+
+static EbErrorType mcd_validate_super(const McdSuperCfg* s, const char* sname, char* errbuf, size_t errbuf_sz) {
+    if (s->pel != 1 && s->pel != 2 && s->pel != 4) {
+        mcd_set_err(errbuf, errbuf_sz, "%s: pel (%d) must be 1, 2, or 4", sname, s->pel);
+        return EB_ErrorBadParameter;
+    }
+    if (s->hpad <= 0 || s->vpad <= 0) {
+        mcd_set_err(errbuf, errbuf_sz, "%s: pad (%d x %d) must be positive", sname, s->hpad, s->vpad);
+        return EB_ErrorBadParameter;
+    }
+    if (s->sharp < 0 || s->sharp > 2) {
+        mcd_set_err(errbuf, errbuf_sz, "%s: sharp (%d) must be in [0, 2]", sname, s->sharp);
+        return EB_ErrorBadParameter;
+    }
+    if (s->rfilter < 0 || s->rfilter > 2) {
+        mcd_set_err(errbuf, errbuf_sz, "%s: rfilter (%d) must be in [0, 2]", sname, s->rfilter);
+        return EB_ErrorBadParameter;
+    }
+    return EB_ErrorNone;
 }
 
 static EbErrorType mcd_validate_branch(const McdFilterBranch* b, const char* bname, char* errbuf, size_t errbuf_sz) {
@@ -1356,9 +1378,15 @@ static EbErrorType mcd_validate_branch(const McdFilterBranch* b, const char* bna
             }
         } else if (f->kind == MCD_FILT_DFTTEST) {
             const McdDftCfg* d = &f->u.dft;
-            if (d->sosize >= d->sbsize) {
-                mcd_set_err(errbuf, errbuf_sz, "%s/dfttest: sosize (%d) must be < sbsize (%d)", bname, d->sosize,
+            if (d->sosize < 0 || d->sosize >= d->sbsize) {
+                mcd_set_err(errbuf, errbuf_sz, "%s/dfttest: sosize (%d) must be in [0, sbsize=%d)", bname, d->sosize,
                             d->sbsize);
+                return EB_ErrorBadParameter;
+            }
+            if (d->sosize > d->sbsize / 2 && (d->sbsize % (d->sbsize - d->sosize)) != 0) {
+                mcd_set_err(errbuf, errbuf_sz,
+                            "%s/dfttest: when sosize (%d) > sbsize/2 (%d), sbsize %% (sbsize - sosize) must be 0", bname,
+                            d->sosize, d->sbsize / 2);
                 return EB_ErrorBadParameter;
             }
         }
@@ -1377,13 +1405,30 @@ static EbErrorType mcd_validate_pipeline(const McdPipelineConfig* pipe, char* er
     if ((rc = mcd_validate_branch(&pipe->comp, "comp", errbuf, errbuf_sz)) != EB_ErrorNone) {
         return rc;
     }
-    if (!mcd_valid_blksize(pipe->analyse.blksize) || !mcd_valid_blksize(pipe->analyse.blksizev)) {
-        mcd_set_err(errbuf, errbuf_sz, "analyse: blksize (%d x %d) must be in {4, 8, 16, 32, 64, 128}",
+    if ((rc = mcd_validate_super(&pipe->super_search, "super", errbuf, errbuf_sz)) != EB_ErrorNone) {
+        return rc;
+    }
+    if ((rc = mcd_validate_super(&pipe->super_comp, "super_comp", errbuf, errbuf_sz)) != EB_ErrorNone) {
+        return rc;
+    }
+    if (!mcd_valid_blkpair(pipe->analyse.blksize, pipe->analyse.blksizev)) {
+        mcd_set_err(errbuf, errbuf_sz,
+                    "analyse: blksize (%d x %d) must be 4x4, 8x4, 8x8, 16x2, 16x8, 16x16, 32x16, 32x32, 64x32, "
+                    "64x64, 128x64, or 128x128",
                     pipe->analyse.blksize, pipe->analyse.blksizev);
         return EB_ErrorBadParameter;
     }
-    if (pipe->analyse.overlap > pipe->analyse.blksize / 2 || pipe->analyse.overlapv > pipe->analyse.blksizev / 2) {
-        mcd_set_err(errbuf, errbuf_sz, "analyse: overlap (%d x %d) must be <= blksize/2", pipe->analyse.overlap,
+    if (pipe->analyse.blksize == 16 && pipe->analyse.blksizev == 2 && pipe->analyse.satd) {
+        mcd_set_err(errbuf, errbuf_sz, "analyse: satd/dct cannot work with 16x2 blocks");
+        return EB_ErrorBadParameter;
+    }
+    if (!pipe->super_search.chroma && pipe->analyse.chroma) {
+        mcd_set_err(errbuf, errbuf_sz, "analyse: chroma=1 requires super chroma=1");
+        return EB_ErrorBadParameter;
+    }
+    if (pipe->analyse.overlap < 0 || pipe->analyse.overlapv < 0 || pipe->analyse.overlap > pipe->analyse.blksize / 2 ||
+        pipe->analyse.overlapv > pipe->analyse.blksizev / 2) {
+        mcd_set_err(errbuf, errbuf_sz, "analyse: overlap (%d x %d) must be in [0, blksize/2]", pipe->analyse.overlap,
                     pipe->analyse.overlapv);
         return EB_ErrorBadParameter;
     }
@@ -1391,9 +1436,19 @@ static EbErrorType mcd_validate_pipeline(const McdPipelineConfig* pipe, char* er
     int32_t prev_by = pipe->analyse.blksizev;
     for (uint32_t i = 0; i < pipe->num_recalc; ++i) {
         const McdRecalcCfg* r = &pipe->recalc[i];
-        if (!mcd_valid_blksize(r->blksize) || !mcd_valid_blksize(r->blksizev)) {
-            mcd_set_err(errbuf, errbuf_sz, "recalc[%u]: blksize (%d x %d) must be in {4, 8, 16, 32, 64, 128}", i,
-                        r->blksize, r->blksizev);
+        if (!mcd_valid_blkpair(r->blksize, r->blksizev)) {
+            mcd_set_err(errbuf, errbuf_sz,
+                        "recalc[%u]: blksize (%d x %d) must be 4x4, 8x4, 8x8, 16x2, 16x8, 16x16, 32x16, 32x32, "
+                        "64x32, 64x64, 128x64, or 128x128",
+                        i, r->blksize, r->blksizev);
+            return EB_ErrorBadParameter;
+        }
+        if (r->blksize == 16 && r->blksizev == 2 && r->satd) {
+            mcd_set_err(errbuf, errbuf_sz, "recalc[%u]: satd/dct cannot work with 16x2 blocks", i);
+            return EB_ErrorBadParameter;
+        }
+        if (!pipe->super_search.chroma && r->chroma) {
+            mcd_set_err(errbuf, errbuf_sz, "recalc[%u]: chroma=1 requires super chroma=1", i);
             return EB_ErrorBadParameter;
         }
         if (r->blksize > prev_bx || r->blksizev > prev_by) {
@@ -1401,8 +1456,8 @@ static EbErrorType mcd_validate_pipeline(const McdPipelineConfig* pipe, char* er
                         r->blksize, r->blksizev, prev_bx, prev_by);
             return EB_ErrorBadParameter;
         }
-        if (r->overlap > r->blksize / 2 || r->overlapv > r->blksizev / 2) {
-            mcd_set_err(errbuf, errbuf_sz, "recalc[%u]: overlap (%d x %d) must be <= blksize/2", i, r->overlap,
+        if (r->overlap < 0 || r->overlapv < 0 || r->overlap > r->blksize / 2 || r->overlapv > r->blksizev / 2) {
+            mcd_set_err(errbuf, errbuf_sz, "recalc[%u]: overlap (%d x %d) must be in [0, blksize/2]", i, r->overlap,
                         r->overlapv);
             return EB_ErrorBadParameter;
         }
@@ -1412,6 +1467,43 @@ static EbErrorType mcd_validate_pipeline(const McdPipelineConfig* pipe, char* er
     if (pipe->degrain.tr < 1 || pipe->degrain.tr > MCD_MAX_TR) {
         mcd_set_err(errbuf, errbuf_sz, "degrain: tr (%u) must be in [1, %d]", pipe->degrain.tr, MCD_MAX_TR);
         return EB_ErrorBadParameter;
+    }
+    return EB_ErrorNone;
+}
+
+EbErrorType svt_mcd_pipeline_validate_format(const McdPipelineConfig* pipe, uint32_t x_ss, uint32_t y_ss, char* errbuf,
+                                             size_t errbuf_sz) {
+    if (!pipe) {
+        return EB_ErrorBadParameter;
+    }
+    if (x_ss == 0 && y_ss == 0) {
+        return EB_ErrorNone;
+    }
+    const int32_t x_mask = (1 << x_ss) - 1;
+    const int32_t y_mask = (1 << y_ss) - 1;
+    if (pipe->super_search.chroma && ((pipe->super_search.hpad & x_mask) != 0 || (pipe->super_search.vpad & y_mask) != 0)) {
+        mcd_set_err(errbuf, errbuf_sz, "super: pad (%d x %d) is incompatible with chroma subsampling (%ux%u)",
+                    pipe->super_search.hpad, pipe->super_search.vpad, 1u << x_ss, 1u << y_ss);
+        return EB_ErrorBadParameter;
+    }
+    if (pipe->super_comp.chroma && ((pipe->super_comp.hpad & x_mask) != 0 || (pipe->super_comp.vpad & y_mask) != 0)) {
+        mcd_set_err(errbuf, errbuf_sz, "super_comp: pad (%d x %d) is incompatible with chroma subsampling (%ux%u)",
+                    pipe->super_comp.hpad, pipe->super_comp.vpad, 1u << x_ss, 1u << y_ss);
+        return EB_ErrorBadParameter;
+    }
+    if (pipe->analyse.chroma && ((pipe->analyse.overlap & x_mask) != 0 || (pipe->analyse.overlapv & y_mask) != 0)) {
+        mcd_set_err(errbuf, errbuf_sz, "analyse: overlap (%d x %d) is incompatible with chroma subsampling (%ux%u)",
+                    pipe->analyse.overlap, pipe->analyse.overlapv, 1u << x_ss, 1u << y_ss);
+        return EB_ErrorBadParameter;
+    }
+    for (uint32_t i = 0; i < pipe->num_recalc; ++i) {
+        const McdRecalcCfg* r = &pipe->recalc[i];
+        if (r->chroma && ((r->overlap & x_mask) != 0 || (r->overlapv & y_mask) != 0)) {
+            mcd_set_err(errbuf, errbuf_sz,
+                        "recalc[%u]: overlap (%d x %d) is incompatible with chroma subsampling (%ux%u)", i,
+                        r->overlap, r->overlapv, 1u << x_ss, 1u << y_ss);
+            return EB_ErrorBadParameter;
+        }
     }
     return EB_ErrorNone;
 }
@@ -1609,7 +1701,8 @@ EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPip
             out->recalc[0].blksizev = out->recalc[0].blksize;
             out->recalc[0].overlap  = out->analyse.overlap / 2;
             out->recalc[0].overlapv = out->recalc[0].overlap;
-            out->recalc[0].thsad    = (int32_t)((cfg->mc_denoise_thsad + 1u) / 2u);
+            out->recalc[0].thsad    = (int32_t)((cfg->mc_denoise_thsad / 2u) +
+                                                ((cfg->mc_denoise_thsad % 4u) == 3u ? 1u : 0u));
             out->recalc[0].satd     = true;
             out->recalc[0].mvlambda = 100;
         } else {

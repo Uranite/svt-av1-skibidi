@@ -1010,6 +1010,21 @@ EbErrorType svt_av1_verify_settings(SequenceControlSet* scs) {
             if (svt_mcd_pipeline_resolve(config, &pipe, errbuf, sizeof(errbuf)) != EB_ErrorNone) {
                 SVT_ERROR("Invalid mc-denoise configuration: %s\n", errbuf[0] ? errbuf : "bad parameter");
                 return_error = EB_ErrorBadParameter;
+            } else {
+                const uint32_t x_ss =
+                    (config->encoder_color_format == EB_YUV420 || config->encoder_color_format == EB_YUV422) ? 1u : 0u;
+                const uint32_t y_ss = (config->encoder_color_format == EB_YUV420) ? 1u : 0u;
+                if (svt_mcd_pipeline_validate_format(&pipe, x_ss, y_ss, errbuf, sizeof(errbuf)) != EB_ErrorNone) {
+                    SVT_ERROR("Invalid mc-denoise configuration: %s\n", errbuf[0] ? errbuf : "bad parameter");
+                    return_error = EB_ErrorBadParameter;
+                }
+            }
+            if (config->mc_denoise_chain && config->mc_denoise_chain[0] != '\0' &&
+                (config->mc_denoise_tr != 1 || config->mc_denoise_thsad != 400 || config->mc_denoise_blksize != 16 ||
+                 config->mc_denoise_prefilter != 1 || fabsf(config->mc_denoise_limit - 255.0f) > 1e-4f)) {
+                SVT_WARN(
+                    "mc-denoise-chain overrides flat mc-denoise-tr / mc-denoise-thsad / mc-denoise-blksize / "
+                    "mc-denoise-prefilter / mc-denoise-limit flags.\n");
             }
         }
         if (config->enc_mode > 6) {

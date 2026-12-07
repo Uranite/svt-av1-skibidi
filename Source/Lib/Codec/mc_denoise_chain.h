@@ -180,6 +180,9 @@ EbErrorType svt_mcd_chain_parse(const char* chain, McdPipelineConfig* pipe, char
 EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPipelineConfig* out, char* errbuf,
                                      size_t errbuf_sz);
 
+EbErrorType svt_mcd_pipeline_validate_format(const McdPipelineConfig* pipe, uint32_t x_ss, uint32_t y_ss, char* errbuf,
+                                             size_t errbuf_sz);
+
 #ifdef __cplusplus
 }
 #endif
