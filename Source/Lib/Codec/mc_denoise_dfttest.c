@@ -808,8 +808,8 @@ int svt_mcd_simd_mask_merge_c(const McdPlane* src_planes, const McdPlane* filt_p
         return MCD_ERR_PARAM;
     }
     const uint32_t pmax = (1u << bitdepth) - 1;
-    float          lower = 0.0f, span = 1.0f;
-    mcd_merge_thresholds(bitdepth, full_range, &lower, &span);
+    uint16_t       mask_lut[4096];
+    mcd_merge_build_lut(mask_lut, bitdepth, full_range);
 
     for (uint32_t p = 0; p < n_planes; ++p) {
         const McdPlane* s = &src_planes[p];
@@ -843,15 +843,15 @@ int svt_mcd_simd_mask_merge_c(const McdPlane* src_planes, const McdPlane* filt_p
 
     for (uint32_t y = 0; y < src_planes[0].h; ++y) {
         for (uint32_t x = 0; x < src_planes[0].w; ++x) {
-            const float m = mcd_merge_mask_f(yl, x, y, lower, span);
-            mcd_merge_pix(&src_planes[0], &filt_planes[0], &out_planes[0], x, y, m, pmax);
+            const uint32_t m = mcd_merge_mask_u(yl, x, y, mask_lut, pmax);
+            mcd_merge_pix_u(&src_planes[0], &filt_planes[0], &out_planes[0], x, y, m, pmax, bitdepth);
         }
     }
     for (uint32_t p = 1; p < n_planes; ++p) {
         for (uint32_t cy = 0; cy < src_planes[p].h; ++cy) {
             for (uint32_t cx = 0; cx < src_planes[p].w; ++cx) {
-                const float m = mcd_merge_chroma_f(yl, cx, cy, x_ss, y_ss, lower, span, chroma_loc);
-                mcd_merge_pix(&src_planes[p], &filt_planes[p], &out_planes[p], cx, cy, m, pmax);
+                const uint32_t m = mcd_merge_chroma_u(yl, cx, cy, x_ss, y_ss, mask_lut, pmax, chroma_loc);
+                mcd_merge_pix_u(&src_planes[p], &filt_planes[p], &out_planes[p], cx, cy, m, pmax, bitdepth);
             }
         }
     }

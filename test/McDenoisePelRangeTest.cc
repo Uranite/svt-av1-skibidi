@@ -682,7 +682,7 @@ TEST_F(McDenoiseSimdTest, MaskMergeFullRangeAndChromaLocMatchesScalar) {
         }
     }
 
-    // Verify Option B dark pixel protection: Y=0 on both limited and full range keeps 100% src
+    // Verify vs-jetpack Prefilter.DFTTEST mask peak: limited-range uses peak=235 (out=16), full-range uses peak=255 (out=0)
     for (int fr = 0; fr <= 1; ++fr) {
         std::vector<uint8_t> sbuf(32 * 16, 0), fbuf(32 * 16, 200), obuf(32 * 16, 0xAA);
         McdPlane sp{32, 16, 32, false, sbuf.data()};
@@ -690,8 +690,31 @@ TEST_F(McDenoiseSimdTest, MaskMergeFullRangeAndChromaLocMatchesScalar) {
         McdPlane op{32, 16, 32, false, obuf.data()};
         svt_aom_setup_common_rtcd_internal(cpu_flags);
         ASSERT_EQ(MCD_SUCCESS, svt_mcd_prefilter_mask_merge_ex(&sp, &fp, &op, 1, 0, 0, 8, fr != 0, 0u));
+        const uint8_t expected = (fr == 0) ? 16u : 0u;
         for (uint8_t v : obuf) {
-            EXPECT_EQ(0u, v) << "fr=" << fr;
+            EXPECT_EQ(expected, v) << "fr=" << fr;
+        }
+    }
+
+    // Verify left-sited 4-tap [1,3,3,1]/8 vs colocated 3-tap [1,2,1]/4 vertical chroma mask downsampling
+    for (uint32_t cloc : {0u, 2u}) {
+        std::vector<uint8_t> sy(8 * 8, 255), su(4 * 4, 0), sv(4 * 4, 0);
+        std::vector<uint8_t> fy(8 * 8, 255), fu(4 * 4, 255), fv(4 * 4, 255);
+        std::vector<uint8_t> oy(8 * 8, 0), ou(4 * 4, 0), ov(4 * 4, 0);
+        sy[2 * 8 + 2] = 0; // dark impulse at Y(2,2) -> mask = 255 (100% src=0) in full range
+        McdPlane sp[3] = {{8, 8, 8, false, sy.data()}, {4, 4, 4, false, su.data()}, {4, 4, 4, false, sv.data()}};
+        McdPlane fp[3] = {{8, 8, 8, false, fy.data()}, {4, 4, 4, false, fu.data()}, {4, 4, 4, false, fv.data()}};
+        McdPlane op[3] = {{8, 8, 8, false, oy.data()}, {4, 4, 4, false, ou.data()}, {4, 4, 4, false, ov.data()}};
+        svt_aom_setup_common_rtcd_internal(cpu_flags);
+        ASSERT_EQ(MCD_SUCCESS, svt_mcd_prefilter_mask_merge_ex(sp, fp, op, 3, 1, 1, 8, true, cloc));
+        if (cloc == 0u) {
+            // H weight at cx=1 is 1/2; V weights at cy=0,1 are 1/8 and 3/8 -> total src weights 1/16 and 3/16
+            EXPECT_EQ(ou[0 * 4 + 1], 239u); // 255 - round(255/16) = 255 - 16 = 239
+            EXPECT_EQ(ou[1 * 4 + 1], 207u); // 255 - round(3*255/16) = 255 - 48 = 207
+        } else {
+            // Colocated: H weight 1/2, V weight 1/2 at cy=1 -> 1/4 src weight at (1,1)
+            EXPECT_EQ(ou[0 * 4 + 1], 255u);
+            EXPECT_EQ(ou[1 * 4 + 1], 191u); // 255 - round(255/4) = 255 - 64 = 191
         }
     }
 }

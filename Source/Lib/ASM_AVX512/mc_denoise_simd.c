@@ -22,104 +22,81 @@
 #define mcd_merge_plane512 mcd_avx512_merge_plane512
 
 #if EN_AVX512_SUPPORT
-static inline __m512 mcd_merge_mask512(__m512 yv, __m512 vlow, __m512 vspan, __m512 v1, __m512 v0) {
-    const __m512 m = _mm512_div_ps(_mm512_sub_ps(yv, vlow), vspan);
-    return _mm512_min_ps(_mm512_max_ps(m, v0), v1);
-}
-
-static inline __m512i mcd_merge_out512(__m512 sv, __m512 fv, __m512 m, __m512 vhalf, __m512i vpmaxi) {
-    const __m512 v  = _mm512_add_ps(sv, _mm512_mul_ps(m, _mm512_sub_ps(fv, sv)));
-    __m512i      iv = _mm512_cvttps_epi32(_mm512_add_ps(v, vhalf));
-    iv              = _mm512_max_epi32(iv, _mm512_setzero_si512());
-    return _mm512_min_epi32(iv, vpmaxi);
-}
-
-// same per-element op sequence as scalar mcd_merge_mask_f
-static void mcd_merge_mask_row512(const McdPlane* yl, uint32_t ly, float* dst, float lower, float span) {
-    const __m512 vlow  = _mm512_set1_ps(lower);
-    const __m512 vspan = _mm512_set1_ps(span);
-    const __m512 v1    = _mm512_set1_ps(1.0f);
-    const __m512 v0    = _mm512_setzero_ps();
-    uint32_t     x     = 0;
-    for (; x + 16 <= yl->w; x += 16) {
-        __m512 yv;
-        if (yl->highbd) {
-            yv = _mm512_cvtepu32_ps(_mm512_cvtepu16_epi32(_mm256_loadu_si256(
-                (const __m256i*)(const void*)((const uint16_t*)yl->data + (size_t)ly * yl->stride + x))));
-        } else {
-            yv = _mm512_cvtepu32_ps(_mm512_cvtepu8_epi32(_mm_loadu_si128(
-                (const __m128i*)(const void*)((const uint8_t*)yl->data + (size_t)ly * yl->stride + x))));
+static void mcd_merge_mask_row512(const McdPlane* yl, uint32_t ly, uint32_t* dst, const uint16_t* lut, uint32_t pmax) {
+    if (yl->highbd) {
+        const uint16_t* row = (const uint16_t*)yl->data + (size_t)ly * yl->stride;
+        for (uint32_t x = 0; x < yl->w; ++x) {
+            const uint32_t yv = row[x];
+            dst[x]            = (uint32_t)lut[yv <= pmax ? yv : pmax];
         }
-        _mm512_storeu_ps(dst + x, mcd_merge_mask512(yv, vlow, vspan, v1, v0));
-    }
-    for (; x < yl->w; x++) {
-        dst[x] = mcd_merge_mask_f(yl, x, ly, lower, span);
+    } else {
+        const uint8_t* row = (const uint8_t*)yl->data + (size_t)ly * yl->stride;
+        for (uint32_t x = 0; x < yl->w; ++x) {
+            const uint32_t yv = row[x];
+            dst[x]            = (uint32_t)lut[yv <= pmax ? yv : pmax];
+        }
     }
 }
 
-static inline __m512 mcd_h3_row512(const float* mrow, __m512i xxl, __m512i xxc, __m512i xxr, __m512 c25, __m512 c50) {
-    const __m512 gl = _mm512_i32gather_ps(xxl, mrow, 4);
-    const __m512 gc = _mm512_i32gather_ps(xxc, mrow, 4);
-    const __m512 gr = _mm512_i32gather_ps(xxr, mrow, 4);
-    return _mm512_add_ps(_mm512_add_ps(_mm512_mul_ps(c25, gl), _mm512_mul_ps(c50, gc)), _mm512_mul_ps(c25, gr));
+static inline __m512i mcd_h3_row512(const uint32_t* mrow, __m512i xxl, __m512i xxc, __m512i xxr) {
+    const __m512i gl = _mm512_i32gather_epi32(xxl, mrow, 4);
+    const __m512i gc = _mm512_i32gather_epi32(xxc, mrow, 4);
+    const __m512i gr = _mm512_i32gather_epi32(xxr, mrow, 4);
+    return _mm512_add_epi32(_mm512_add_epi32(gl, _mm512_slli_epi32(gc, 1)), gr);
 }
 
-// chroma 4:2:0 only; mrows = 3*yl->w floats
+// chroma 4:2:0 only; mrows = 4*yl->w uint32_t (1*yl->w for luma-only)
 void mcd_merge_plane512(const McdPlane* s, const McdPlane* f, McdPlane* o, const McdPlane* yl, int is_luma,
-                        float* mrows, float lower, float span, uint32_t pmax, uint32_t chroma_loc) {
-    const __m512   vlow   = _mm512_set1_ps(lower);
-    const __m512   vspan  = _mm512_set1_ps(span);
-    const __m512   v1     = _mm512_set1_ps(1.0f);
-    const __m512   v0     = _mm512_setzero_ps();
-    const __m512   c25    = _mm512_set1_ps(0.25f);
-    const __m512   c50    = _mm512_set1_ps(0.5f);
-    const __m512   vhal   = _mm512_set1_ps(0.5f);
+                        uint32_t* mrows, const uint16_t* lut, uint32_t pmax, uint32_t bitdepth, uint32_t chroma_loc) {
     const __m512i  vpmaxi = _mm512_set1_epi32((int)pmax);
+    const __m512i  vhalf  = _mm512_set1_epi32((int)(pmax >> 1));
     const __m512i  vzeroi = _mm512_setzero_si512();
-    const uint32_t lhm1   = yl->h - 1;
-    const uint32_t lwm1   = yl->w - 1;
+    const uint32_t lhm1   = yl->h - 1u;
+    const uint32_t lwm1   = yl->w - 1u;
     const __m512i  vlwm1  = _mm512_set1_epi32((int)lwm1);
     const __m512i  v1i    = _mm512_set1_epi32(1);
+    const __m512i  v8i    = _mm512_set1_epi32(8);
+    const __m512i  v16i   = _mm512_set1_epi32(16);
 
     for (uint32_t y = 0; y < s->h; y++) {
-        const uint8_t* srow  = (const uint8_t*)s->data + (size_t)y * s->stride * (s->highbd ? 2 : 1);
-        const uint8_t* frow  = (const uint8_t*)f->data + (size_t)y * f->stride * (s->highbd ? 2 : 1);
-        uint8_t*       orow  = (uint8_t*)o->data + (size_t)y * o->stride * (s->highbd ? 2 : 1);
-        const float *  mrow0 = NULL, *mrow1 = NULL, *mrow2 = NULL;
-        if (!is_luma) {
+        const uint8_t*  srow  = (const uint8_t*)s->data + (size_t)y * s->stride * (s->highbd ? 2 : 1);
+        const uint8_t*  frow  = (const uint8_t*)f->data + (size_t)y * f->stride * (s->highbd ? 2 : 1);
+        uint8_t*        orow  = (uint8_t*)o->data + (size_t)y * o->stride * (s->highbd ? 2 : 1);
+        const uint32_t *mrow0 = NULL, *mrow1 = NULL, *mrow2 = NULL, *mrow3 = NULL;
+        if (is_luma) {
+            mcd_merge_mask_row512(yl, y, mrows, lut, pmax);
+        } else {
             const uint32_t twoy = 2u * y;
             if (chroma_loc == 2u) {
                 const uint32_t yt = (twoy > 0u) ? ((twoy - 1u < lhm1) ? (twoy - 1u) : lhm1) : 0u;
                 const uint32_t yc = twoy < lhm1 ? twoy : lhm1;
                 const uint32_t yb = (twoy + 1u < lhm1) ? (twoy + 1u) : lhm1;
-                mcd_merge_mask_row512(yl, yt, mrows, lower, span);
-                mcd_merge_mask_row512(yl, yc, mrows + yl->w, lower, span);
-                mcd_merge_mask_row512(yl, yb, mrows + 2u * yl->w, lower, span);
+                mcd_merge_mask_row512(yl, yt, mrows, lut, pmax);
+                mcd_merge_mask_row512(yl, yc, mrows + yl->w, lut, pmax);
+                mcd_merge_mask_row512(yl, yb, mrows + 2u * yl->w, lut, pmax);
                 mrow0 = mrows;
                 mrow1 = mrows + yl->w;
                 mrow2 = mrows + 2u * yl->w;
             } else {
-                const uint32_t r0 = twoy < lhm1 ? twoy : lhm1;
-                const uint32_t r1 = (twoy + 1u < lhm1) ? (twoy + 1u) : lhm1;
-                mcd_merge_mask_row512(yl, r0, mrows, lower, span);
-                mcd_merge_mask_row512(yl, r1, mrows + yl->w, lower, span);
+                const uint32_t y0 = (twoy > 0u) ? ((twoy - 1u < lhm1) ? (twoy - 1u) : lhm1) : 0u;
+                const uint32_t y1 = twoy < lhm1 ? twoy : lhm1;
+                const uint32_t y2 = (twoy + 1u < lhm1) ? (twoy + 1u) : lhm1;
+                const uint32_t y3 = (twoy + 2u < lhm1) ? (twoy + 2u) : lhm1;
+                mcd_merge_mask_row512(yl, y0, mrows, lut, pmax);
+                mcd_merge_mask_row512(yl, y1, mrows + yl->w, lut, pmax);
+                mcd_merge_mask_row512(yl, y2, mrows + 2u * yl->w, lut, pmax);
+                mcd_merge_mask_row512(yl, y3, mrows + 3u * yl->w, lut, pmax);
                 mrow0 = mrows;
                 mrow1 = mrows + yl->w;
+                mrow2 = mrows + 2u * yl->w;
+                mrow3 = mrows + 3u * yl->w;
             }
         }
         uint32_t x = 0;
         for (; x + 16 <= s->w; x += 16) {
-            __m512 m;
+            __m512i m;
             if (is_luma) {
-                __m512 yv;
-                if (s->highbd) {
-                    yv = _mm512_cvtepu32_ps(_mm512_cvtepu16_epi32(_mm256_loadu_si256(
-                        (const __m256i*)(const void*)((const uint16_t*)yl->data + (size_t)y * yl->stride + x))));
-                } else {
-                    yv = _mm512_cvtepu32_ps(_mm512_cvtepu8_epi32(_mm_loadu_si128(
-                        (const __m128i*)(const void*)((const uint8_t*)yl->data + (size_t)y * yl->stride + x))));
-                }
-                m = mcd_merge_mask512(yv, vlow, vspan, v1, v0);
+                m = _mm512_loadu_si512((const void*)(mrows + x));
             } else {
                 const __m512i twox = _mm512_add_epi32(
                     _mm512_set1_epi32((int)(2 * x)),
@@ -127,29 +104,40 @@ void mcd_merge_plane512(const McdPlane* s, const McdPlane* f, McdPlane* o, const
                 const __m512i xxl = _mm512_min_epi32(_mm512_max_epi32(_mm512_sub_epi32(twox, v1i), vzeroi), vlwm1);
                 const __m512i xxc = _mm512_min_epi32(twox, vlwm1);
                 const __m512i xxr = _mm512_min_epi32(_mm512_add_epi32(twox, v1i), vlwm1);
-                const __m512  mh0 = mcd_h3_row512(mrow0, xxl, xxc, xxr, c25, c50);
-                const __m512  mh1 = mcd_h3_row512(mrow1, xxl, xxc, xxr, c25, c50);
+                const __m512i mh0 = mcd_h3_row512(mrow0, xxl, xxc, xxr);
+                const __m512i mh1 = mcd_h3_row512(mrow1, xxl, xxc, xxr);
+                const __m512i mh2 = mcd_h3_row512(mrow2, xxl, xxc, xxr);
                 if (chroma_loc == 2u) {
-                    const __m512 mh2 = mcd_h3_row512(mrow2, xxl, xxc, xxr, c25, c50);
-                    m = _mm512_add_ps(_mm512_add_ps(_mm512_mul_ps(c25, mh0), _mm512_mul_ps(c50, mh1)),
-                                      _mm512_mul_ps(c25, mh2));
+                    const __m512i mv = _mm512_add_epi32(_mm512_add_epi32(mh0, _mm512_slli_epi32(mh1, 1)), mh2);
+                    m                = _mm512_srli_epi32(_mm512_add_epi32(mv, v8i), 4);
                 } else {
-                    m = _mm512_mul_ps(c50, _mm512_add_ps(mh0, mh1));
+                    const __m512i mh3  = mcd_h3_row512(mrow3, xxl, xxc, xxr);
+                    const __m512i mid  = _mm512_add_epi32(mh1, mh2);
+                    const __m512i mid3 = _mm512_add_epi32(mid, _mm512_slli_epi32(mid, 1));
+                    const __m512i mv   = _mm512_add_epi32(_mm512_add_epi32(mh0, mid3), mh3);
+                    m                  = _mm512_srli_epi32(_mm512_add_epi32(mv, v16i), 5);
                 }
             }
-            __m512 sv, fv;
+            __m512i sv, fv;
             if (s->highbd) {
-                sv = _mm512_cvtepu32_ps(_mm512_cvtepu16_epi32(
-                    _mm256_loadu_si256((const __m256i*)(const void*)(((const uint16_t*)srow) + x))));
-                fv = _mm512_cvtepu32_ps(_mm512_cvtepu16_epi32(
-                    _mm256_loadu_si256((const __m256i*)(const void*)(((const uint16_t*)frow) + x))));
+                sv = _mm512_min_epi32(_mm512_cvtepu16_epi32(_mm256_loadu_si256(
+                                          (const __m256i*)(const void*)(((const uint16_t*)srow) + x))),
+                                      vpmaxi);
+                fv = _mm512_min_epi32(_mm512_cvtepu16_epi32(_mm256_loadu_si256(
+                                          (const __m256i*)(const void*)(((const uint16_t*)frow) + x))),
+                                      vpmaxi);
             } else {
-                sv = _mm512_cvtepu32_ps(
-                    _mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*)(const void*)((const uint8_t*)srow + x))));
-                fv = _mm512_cvtepu32_ps(
-                    _mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*)(const void*)((const uint8_t*)frow + x))));
+                sv = _mm512_cvtepu8_epi32(
+                    _mm_loadu_si128((const __m128i*)(const void*)((const uint8_t*)srow + x)));
+                fv = _mm512_cvtepu8_epi32(
+                    _mm_loadu_si128((const __m128i*)(const void*)((const uint8_t*)frow + x)));
             }
-            const __m512i iv = mcd_merge_out512(sv, fv, m, vhal, vpmaxi);
+            const __m512i inv_m = _mm512_sub_epi32(vpmaxi, m);
+            const __m512i num   = _mm512_add_epi32(
+                _mm512_add_epi32(_mm512_mullo_epi32(fv, inv_m), _mm512_mullo_epi32(sv, m)), vhalf);
+            __m512i iv = _mm512_srli_epi32(
+                _mm512_add_epi32(_mm512_add_epi32(num, v1i), _mm512_srli_epi32(num, (int)bitdepth)), (int)bitdepth);
+            iv = _mm512_min_epi32(iv, vpmaxi);
             if (s->highbd) {
                 _mm256_storeu_si256((__m256i*)(void*)(((uint16_t*)orow) + x), _mm512_cvtusepi32_epi16(iv));
             } else {
@@ -160,9 +148,9 @@ void mcd_merge_plane512(const McdPlane* s, const McdPlane* f, McdPlane* o, const
         }
         for (; x < s->w; x++) {
             // chroma here always 4:2:0 (dispatcher gate)
-            const float m = is_luma ? mcd_merge_mask_f(yl, x, y, lower, span)
-                                    : mcd_merge_chroma_f(yl, x, y, 1u, 1u, lower, span, chroma_loc);
-            mcd_merge_pix(s, f, o, x, y, m, pmax);
+            const uint32_t m = is_luma ? mcd_merge_mask_u(yl, x, y, lut, pmax)
+                                       : mcd_merge_chroma_u(yl, x, y, 1u, 1u, lut, pmax, chroma_loc);
+            mcd_merge_pix_u(s, f, o, x, y, m, pmax, bitdepth);
         }
     }
 }
@@ -193,17 +181,17 @@ int mcd_avx512_mask_merge(const McdPlane* src_planes, const McdPlane* filt_plane
             return MCD_ERR_PARAM;
         }
     }
-    const uint32_t  pmax  = (1u << bitdepth) - 1;
-    float           lower = 0.0f, span = 1.0f;
-    mcd_merge_thresholds(bitdepth, full_range, &lower, &span);
+    const uint32_t pmax = (1u << bitdepth) - 1;
+    uint16_t       mask_lut[4096];
+    mcd_merge_build_lut(mask_lut, bitdepth, full_range);
     const McdPlane* yl    = &src_planes[0];
-    float*          mrows = n_planes == 3 ? (float*)malloc(3 * (size_t)yl->w * sizeof(float)) : NULL;
-    if (n_planes == 3 && !mrows) {
+    uint32_t*       mrows = (uint32_t*)malloc((n_planes == 3u ? 4u : 1u) * (size_t)yl->w * sizeof(uint32_t));
+    if (!mrows) {
         return MCD_ERR_NOMEM;
     }
     for (uint32_t p = 0; p < n_planes; p++) {
-        mcd_avx512_merge_plane512(&src_planes[p], &filt_planes[p], &out_planes[p], yl, p == 0, mrows, lower, span, pmax,
-                                  chroma_loc);
+        mcd_avx512_merge_plane512(
+            &src_planes[p], &filt_planes[p], &out_planes[p], yl, p == 0, mrows, mask_lut, pmax, bitdepth, chroma_loc);
     }
     free(mrows);
     return MCD_SUCCESS;
