@@ -751,11 +751,11 @@ static uint32_t mcd_aligned_luma_w(const SvtMcdState* s, uint32_t w0) {
 
 static uint32_t mcd_aligned_luma_h(const SvtMcdState* s, uint32_t h0) {
     const int32_t  abh   = s->pipe.analyse.blksizev > 0 ? s->pipe.analyse.blksizev : s->pipe.analyse.blksize;
-    const int32_t  aov   = s->pipe.analyse.overlap_explicit ? s->pipe.analyse.overlapv : s->pipe.analyse.overlap;
+    const int32_t  aov   = s->pipe.analyse.overlapv;
     uint32_t       h_aln = mcd_block_aligned_dim(h0, (uint32_t)abh, (uint32_t)aov);
     for (uint32_t r = 0; r < s->pipe.num_recalc; ++r) {
         const int32_t  rbh = s->pipe.recalc[r].blksizev > 0 ? s->pipe.recalc[r].blksizev : s->pipe.recalc[r].blksize;
-        const int32_t  rov = s->pipe.recalc[r].overlap_explicit ? s->pipe.recalc[r].overlapv : s->pipe.recalc[r].overlap;
+        const int32_t  rov = s->pipe.recalc[r].overlapv;
         const uint32_t rh  = mcd_block_aligned_dim(h0, (uint32_t)rbh, (uint32_t)rov);
         if (rh > h_aln) {
             h_aln = rh;

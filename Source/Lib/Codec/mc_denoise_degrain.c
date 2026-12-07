@@ -397,7 +397,7 @@ int svt_mcd_degrain_frame_cfg_cached(const McdFrame* center, const McdFrame* con
                 return MCD_ERR_PARAM;
             }
         }
-        const uint32_t g_ov_y = g->overlap_v ? g->overlap_v : g->overlap;
+        const uint32_t g_ov_y = g->overlap_v;
         if (i == 0u) {
             blk_w = g->blk_w;
             blk_h = g->blk_h;

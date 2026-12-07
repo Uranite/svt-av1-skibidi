@@ -473,4 +473,106 @@ TEST(McDenoiseMeTest, EnforcesSymmetricHpadVpadSearchBounds) {
     svt_mcd_pelset_destroy(&ref_pel);
 }
 
+TEST(McDenoiseMeTest, CoarseGridUsesAlignedDimensionNotRoundedUpPyramidAndMatchesSimd) {
+    RtcdGuard      guard;
+    // 240x136 -> L1=120x68, L2=60x34, L3=30x18 (PlaneDimensionLuma rounds 34/2+1=18 vs 136>>3=17).
+    // With blksize=16, overlap=8, step=8 at L3: (17-8)/8=1 vs (18-8)/8=1; at 240x192 vs 240x184:
+    // Use 240x194 (h_b=200: L3 h=25->(25-8)/8=2 vs PlaneDimensionLuma 200->100->50->26->(26-8)/8=2;
+    // try 240x138 -> h_b=144, L3 h_b>>3=18, PlaneDimensionLuma 144->72->36->18;
+    // try 240x150 -> h_b=152, L3 h_b>>3=19 -> (19-8)/8=1 vs PlaneDimensionLuma 152->76->38->20 -> (20-8)/8=1;
+    // try 240x190 -> h_b=192: 192->96->48->24, L4 12;
+    // try 240x182 -> h_b=184 -> L1=92, L2=46, L3=24 (PlaneDimensionLuma: (46/2+1)=24 vs h_b>>3=23 -> (24-8)/8=2 vs (23-8)/8=1)!
+    const uint32_t W = 240, H = 182;
+    PaddedFrame    cur(W, H, 8, 16, 16), ref(W, H, 8, 16, 16);
+    cur.fill_shifted_texture(0.0, 0.0);
+    ref.fill_shifted_texture(2.5, -1.5);
+    cur.build_caches(2, 2, 1);
+    ref.build_caches(2, 2, 1);
+
+    McdPipelineConfig pipe;
+    svt_mcd_pipeline_set_defaults(&pipe);
+    pipe.analyse.blksize          = 16;
+    pipe.analyse.blksizev         = 16;
+    pipe.analyse.overlap          = 8;
+    pipe.analyse.overlapv         = 8;
+    pipe.analyse.overlap_explicit = true;
+
+    McdMeResult *res_simd = nullptr, *res_c = nullptr;
+    ASSERT_EQ(svt_mcd_me_analyze_cfg(&cur.fr, &ref.fr, 1, &pipe.analyse, &pipe.degrain, nullptr, &res_simd),
+              MCD_SUCCESS);
+    svt_aom_setup_common_rtcd_internal(0);
+    ASSERT_EQ(svt_mcd_me_analyze_cfg(&cur.fr, &ref.fr, 1, &pipe.analyse, &pipe.degrain, nullptr, &res_c),
+              MCD_SUCCESS);
+    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+
+    ASSERT_EQ(res_simd->n_blks_x, res_c->n_blks_x);
+    ASSERT_EQ(res_simd->n_blks_y, res_c->n_blks_y);
+    const uint32_t n = res_simd->n_blks_x * res_simd->n_blks_y;
+    for (uint32_t i = 0; i < n; ++i) {
+        EXPECT_EQ(res_simd->vecs[i].x, res_c->vecs[i].x);
+        EXPECT_EQ(res_simd->vecs[i].y, res_c->vecs[i].y);
+        EXPECT_EQ(res_simd->vecs[i].sad, res_c->vecs[i].sad);
+    }
+    svt_mcd_me_result_free(&res_simd);
+    svt_mcd_me_result_free(&res_c);
+}
+
+TEST(McDenoiseMeTest, NonSquareBlksizeWithoutExplicitOverlapAndZeroOverlapVWork) {
+    RtcdGuard      guard;
+    const uint32_t W = 64, H = 48;
+    PaddedFrame    cur(W, H, 8, 16, 16), ref(W, H, 8, 16, 16);
+    cur.fill_shifted_texture(0.0, 0.0);
+    ref.fill_shifted_texture(1.0, 0.5);
+    cur.build_caches(2, 2, 1);
+    ref.build_caches(2, 2, 1);
+
+    McdPipelineConfig pipe;
+    svt_mcd_pipeline_set_defaults(&pipe);
+    char err[256] = {0};
+    ASSERT_EQ(svt_mcd_chain_parse("analyse(blksize=16|8);recalc(blksize=8|4)", &pipe, err, sizeof(err)),
+              EB_ErrorNone)
+        << err;
+    EXPECT_FALSE(pipe.analyse.overlap_explicit);
+    EXPECT_EQ(pipe.analyse.overlap, 8);
+    EXPECT_EQ(pipe.analyse.overlapv, 4);
+    EXPECT_EQ(pipe.recalc[0].overlap, 4);
+    EXPECT_EQ(pipe.recalc[0].overlapv, 2);
+
+    McdMeResult* res = nullptr;
+    ASSERT_EQ(svt_mcd_me_analyze_cfg(&cur.fr, &ref.fr, 1, &pipe.analyse, &pipe.degrain, nullptr, &res), MCD_SUCCESS);
+    EXPECT_EQ(res->blk_w, 16u);
+    EXPECT_EQ(res->blk_h, 8u);
+    EXPECT_EQ(res->overlap, 8u);
+    EXPECT_EQ(res->overlap_v, 4u);
+    ASSERT_EQ(svt_mcd_me_recalculate_cfg(&cur.fr, &ref.fr, &pipe.recalc[0], &pipe.degrain, nullptr, res), MCD_SUCCESS);
+    EXPECT_EQ(res->blk_w, 8u);
+    EXPECT_EQ(res->blk_h, 4u);
+    EXPECT_EQ(res->overlap, 4u);
+    EXPECT_EQ(res->overlap_v, 2u);
+    svt_mcd_me_result_free(&res);
+
+    // Asymmetric overlap > 0 horizontal, overlapv == 0 vertical through analyse + degrain
+    svt_mcd_pipeline_set_defaults(&pipe);
+    ASSERT_EQ(svt_mcd_chain_parse("analyse(blksize=16,overlap=8|0)", &pipe, err, sizeof(err)), EB_ErrorNone) << err;
+    EXPECT_EQ(pipe.analyse.overlap, 8);
+    EXPECT_EQ(pipe.analyse.overlapv, 0);
+    ASSERT_EQ(svt_mcd_me_analyze_cfg(&cur.fr, &ref.fr, 1, &pipe.analyse, &pipe.degrain, nullptr, &res), MCD_SUCCESS);
+    EXPECT_EQ(res->overlap, 8u);
+    EXPECT_EQ(res->overlap_v, 0u);
+
+    std::vector<uint8_t> out_y(W * H), out_u((W / 2) * (H / 2)), out_v((W / 2) * (H / 2));
+    McdPlane             dst[3] = {
+        {W, H, W, false, out_y.data()},
+        {W / 2, H / 2, W / 2, false, out_u.data()},
+        {W / 2, H / 2, W / 2, false, out_v.data()},
+    };
+    ref.fr.pel       = ref.pel;
+    ref.fr.pel_valid = true;
+    const McdFrame*    refs[1]    = {&ref.fr};
+    const McdMeResult* results[1] = {res};
+    const int32_t      deltas[1]  = {1};
+    ASSERT_EQ(svt_mcd_degrain_frame_cfg(&cur.fr, refs, results, deltas, 1, &pipe.degrain, dst), MCD_SUCCESS);
+    svt_mcd_me_result_free(&res);
+}
+
 } // namespace

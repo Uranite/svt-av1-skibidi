@@ -1199,7 +1199,7 @@ int svt_mcd_me_analyze_cfg(const McdFrame* cur, const McdFrame* ref, int32_t del
     const uint32_t blk_w = (uint32_t)acfg->blksize;
     const uint32_t blk_h = (uint32_t)(acfg->blksizev > 0 ? acfg->blksizev : acfg->blksize);
     const uint32_t ov_x  = (uint32_t)acfg->overlap;
-    const uint32_t ov_y  = (uint32_t)(acfg->overlap_explicit ? acfg->overlapv : acfg->overlap);
+    const uint32_t ov_y  = (uint32_t)acfg->overlapv;
     const bool     satd  = acfg->satd && !(blk_w == 16u && blk_h == 2u);
 
     if (!me_valid_blksize(blk_w, blk_h, satd) || ov_x > blk_w / 2u || ov_y > blk_h / 2u) {
@@ -1308,11 +1308,12 @@ int svt_mcd_me_analyze_cfg(const McdFrame* cur, const McdFrame* ref, int32_t del
     for (int32_t lvl = (int32_t)n_levels - 1; lvl >= 0; --lvl) {
         const bool      is_coarsest  = (lvl == (int32_t)n_levels - 1);
         const bool      is_finest    = (lvl == 0);
-        const McdPlane* cur_luma_lvl = svt_mcd_pyramid_get((const McdPyramid*)cur->pyr, 0u, (uint32_t)lvl);
-        const uint32_t  lvl_w        = cur_luma_lvl ? cur_luma_lvl->w : (w_b >> (uint32_t)lvl);
-        const uint32_t  lvl_h        = cur_luma_lvl ? cur_luma_lvl->h : (h_b >> (uint32_t)lvl);
-        const uint32_t  cur_nbx      = is_finest ? nbx : (uint32_t)me_imax(1, ((int32_t)lvl_w - (int32_t)ov_x) / (int32_t)step_x);
-        const uint32_t  cur_nby      = is_finest ? nby : (uint32_t)me_imax(1, ((int32_t)lvl_h - (int32_t)ov_y) / (int32_t)step_y);
+        const uint32_t  cur_nbx = is_finest
+            ? nbx
+            : (uint32_t)me_imax(1, ((int32_t)(w_b >> (uint32_t)lvl) - (int32_t)ov_x) / (int32_t)step_x);
+        const uint32_t  cur_nby = is_finest
+            ? nby
+            : (uint32_t)me_imax(1, ((int32_t)(h_b >> (uint32_t)lvl) - (int32_t)ov_y) / (int32_t)step_y);
         const uint32_t  cur_pel      = is_finest ? pel_val : 1u;
         const uint32_t  cur_lpel     = is_finest ? log_pel : 0u;
         const uint32_t  cur_scale    = 1u << (uint32_t)lvl;
@@ -1393,8 +1394,8 @@ int svt_mcd_me_analyze_cfg(const McdFrame* cur, const McdFrame* ref, int32_t del
         }
         lv.search_param = is_finest ? pel_search : srch_param;
 
-        lv.global_mv_pred.x   = global_mv.x << cur_lpel;
-        lv.global_mv_pred.y   = global_mv.y << cur_lpel;
+        lv.global_mv_pred.x   = global_mv.x * (1 << cur_lpel);
+        lv.global_mv_pred.y   = global_mv.y * (1 << cur_lpel);
         lv.global_mv_pred.sad = global_mv.sad;
 
         int64_t lambda_lvl = lambda_raw / (int64_t)(cur_pel * cur_pel);
@@ -1509,7 +1510,7 @@ int svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const M
     const uint32_t blk_w = (uint32_t)rcfg->blksize;
     const uint32_t blk_h = (uint32_t)(rcfg->blksizev > 0 ? rcfg->blksizev : rcfg->blksize);
     const uint32_t ov_x  = (uint32_t)rcfg->overlap;
-    const uint32_t ov_y  = (uint32_t)(rcfg->overlap_explicit ? rcfg->overlapv : rcfg->overlap);
+    const uint32_t ov_y  = (uint32_t)rcfg->overlapv;
     const bool     satd  = rcfg->satd && !(blk_w == 16u && blk_h == 2u);
 
     if (!me_valid_blksize(blk_w, blk_h, satd) || ov_x > blk_w / 2u || ov_y > blk_h / 2u) {
