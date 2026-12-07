@@ -86,7 +86,8 @@ static double tbil_kernel_value(double x, double sigma, int32_t kernel) {
 }
 
 int svt_mcd_tbil_ctx_create(const McdTbilCfg* cfg, uint32_t bitdepth, McdTbilCtx** out) {
-    if (!cfg || !out || bitdepth < 8 || bitdepth > 16) {
+    if (!cfg || !out || bitdepth < 8 || bitdepth > 16 || cfg->kern_s < 0 || cfg->kern_s > 9 || cfg->kern_i < 0 ||
+        cfg->kern_i > 9 || cfg->restype < 0 || cfg->restype > 3) {
         return MCD_ERR_PARAM;
     }
     *out            = NULL;
@@ -100,7 +101,9 @@ int svt_mcd_tbil_ctx_create(const McdTbilCfg* cfg, uint32_t bitdepth, McdTbilCtx
 
     for (int p = 0; p < 3; ++p) {
         const int32_t diam = cfg->diameter[p];
-        if (diam < 3 || (diam & 1) == 0 || diam > TBIL_MAX_DIAMETER) {
+        if (diam < 3 || (diam & 1) == 0 || diam > TBIL_MAX_DIAMETER || !isfinite(cfg->sdev[p]) ||
+            cfg->sdev[p] <= 0.0 || !isfinite(cfg->idev[p]) || cfg->idev[p] <= 0.0 || !isfinite(cfg->cs[p]) ||
+            cfg->cs[p] < 0.0) {
             svt_mcd_tbil_ctx_destroy(&ctx);
             return MCD_ERR_PARAM;
         }
@@ -119,21 +122,21 @@ int svt_mcd_tbil_ctx_create(const McdTbilCfg* cfg, uint32_t bitdepth, McdTbilCtx
         for (int32_t dy = -radius; dy <= radius; ++dy) {
             for (int32_t dx = -radius; dx <= radius; ++dx) {
                 const double dist          = sqrt((double)(dy * dy + dx * dx));
-                ctx->spatial_weights[p][b] = tbil_kernel_value(dist, (double)cfg->sdev[p], cfg->kern_s);
+                ctx->spatial_weights[p][b] = tbil_kernel_value(dist, cfg->sdev[p], cfg->kern_s);
                 ++b;
             }
         }
         const int32_t mid = radius * diam + radius;
-        ctx->spatial_weights[p][mid] *= (double)cfg->cs[p];
+        ctx->spatial_weights[p][mid] *= cfg->cs[p];
 
-        const double idev_scaled = (double)cfg->idev[p] * (double)ctx->pixel_max / 255.0;
-        const int32_t half       = diff_size / 2;
+        const double  idev_scaled = cfg->idev[p] * (double)ctx->pixel_max / 255.0;
+        const int32_t half        = diff_size / 2;
         for (int32_t x = 0; x <= half; ++x) {
             const double val = tbil_kernel_value((double)x / (cfg->d2 ? 2.0 : 1.0), idev_scaled, cfg->kern_i);
             ctx->diff_weights[p][half + x] = val;
             ctx->diff_weights[p][half - x] = val;
         }
-        ctx->cw_weight[p] = ctx->spatial_weights[p][mid] * ctx->diff_weights[p][0] * (double)(diam - 1);
+        ctx->cw_weight[p] = ctx->spatial_weights[p][mid] * ctx->diff_weights[p][half] * (double)(diam - 1);
     }
 
     *out = ctx;

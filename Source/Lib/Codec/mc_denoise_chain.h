@@ -50,9 +50,9 @@ typedef struct McdCasCfg {
 
 typedef struct McdTbilCfg {
     int32_t diameter[3];
-    float   sdev[3];
-    float   idev[3];
-    float   cs[3];
+    double  sdev[3];
+    double  idev[3];
+    double  cs[3];
     bool    d2;
     int32_t kern_s;
     int32_t kern_i;

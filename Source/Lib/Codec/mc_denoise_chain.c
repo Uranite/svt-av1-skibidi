@@ -72,7 +72,7 @@ static bool mcd_parse_i32(const char* s, int32_t* out) {
     return true;
 }
 
-static bool mcd_parse_f32(const char* s, float* out) {
+static bool mcd_parse_f64(const char* s, double* out) {
     if (!s || !*s) {
         return false;
     }
@@ -86,8 +86,17 @@ static bool mcd_parse_f32(const char* s, float* out) {
     if (*end != '\0') {
         return false;
     }
-    *out = (float)v;
+    *out = v;
     return true;
+}
+
+static bool mcd_parse_f32(const char* s, float* out) {
+    double v = 0.0;
+    if (!mcd_parse_f64(s, &v)) {
+        return false;
+    }
+    *out = (float)v;
+    return isfinite(*out);
 }
 
 static bool mcd_parse_bool(const char* s, bool* out) {
@@ -119,6 +128,41 @@ static bool mcd_parse_i32_list3(const char* s, int32_t out[3], uint32_t* count_o
         memcpy(tmp, p, len);
         tmp[len] = '\0';
         if (!mcd_parse_i32(tmp, &out[n])) {
+            return false;
+        }
+        ++n;
+        if (!sep) {
+            break;
+        }
+        p = sep + 1;
+    }
+    if (n == 0) {
+        return false;
+    }
+    if (count_out) {
+        *count_out = n;
+    }
+    for (uint32_t i = n; i < 3; ++i) {
+        out[i] = out[n - 1];
+    }
+    return true;
+}
+
+static bool mcd_parse_f64_list3(const char* s, double out[3], uint32_t* count_out) {
+    uint32_t    n = 0;
+    const char* p = s;
+    while (*p && n < 3) {
+        const char* sep = strchr(p, '|');
+        p               = mcd_skip_ws(p);
+        size_t len      = sep ? (size_t)(sep - p) : strlen(p);
+        len             = mcd_trim_len(p, len);
+        char tmp[64];
+        if (len == 0 || len >= sizeof(tmp)) {
+            return false;
+        }
+        memcpy(tmp, p, len);
+        tmp[len] = '\0';
+        if (!mcd_parse_f64(tmp, &out[n])) {
             return false;
         }
         ++n;
@@ -280,9 +324,9 @@ static void mcd_cas_defaults(McdCasCfg* c) {
 static void mcd_tbil_defaults(McdTbilCfg* t) {
     for (int i = 0; i < 3; ++i) {
         t->diameter[i] = 5;
-        t->sdev[i]     = 1.4f;
-        t->idev[i]     = 7.0f;
-        t->cs[i]       = 1.0f;
+        t->sdev[i]     = 1.4;
+        t->idev[i]     = 7.0;
+        t->cs[i]       = 1.0;
     }
     t->d2         = false;
     t->kern_s     = 2;
@@ -479,22 +523,22 @@ static EbErrorType mcd_kv_tbil(void* ctx, const char* key, const char* val, uint
         return EB_ErrorNone;
     }
     if (mcd_streq_ci(key, "sdev")) {
-        if (!mcd_parse_f32_list3(val, t->sdev, NULL)) {
+        if (!mcd_parse_f64_list3(val, t->sdev, NULL)) {
             mcd_set_err(errbuf, errbuf_sz, "tbilateral: invalid sdev '%s'", val);
             return EB_ErrorBadParameter;
         }
         return EB_ErrorNone;
     }
     if (mcd_streq_ci(key, "sdevL")) {
-        if (!mcd_parse_f32(val, &t->sdev[0])) {
+        if (!mcd_parse_f64(val, &t->sdev[0])) {
             mcd_set_err(errbuf, errbuf_sz, "tbilateral: invalid sdevL '%s'", val);
             return EB_ErrorBadParameter;
         }
         return EB_ErrorNone;
     }
     if (mcd_streq_ci(key, "sdevC")) {
-        float v = 0.0f;
-        if (!mcd_parse_f32(val, &v)) {
+        double v = 0.0;
+        if (!mcd_parse_f64(val, &v)) {
             mcd_set_err(errbuf, errbuf_sz, "tbilateral: invalid sdevC '%s'", val);
             return EB_ErrorBadParameter;
         }
@@ -502,22 +546,22 @@ static EbErrorType mcd_kv_tbil(void* ctx, const char* key, const char* val, uint
         return EB_ErrorNone;
     }
     if (mcd_streq_ci(key, "idev")) {
-        if (!mcd_parse_f32_list3(val, t->idev, NULL)) {
+        if (!mcd_parse_f64_list3(val, t->idev, NULL)) {
             mcd_set_err(errbuf, errbuf_sz, "tbilateral: invalid idev '%s'", val);
             return EB_ErrorBadParameter;
         }
         return EB_ErrorNone;
     }
     if (mcd_streq_ci(key, "idevL")) {
-        if (!mcd_parse_f32(val, &t->idev[0])) {
+        if (!mcd_parse_f64(val, &t->idev[0])) {
             mcd_set_err(errbuf, errbuf_sz, "tbilateral: invalid idevL '%s'", val);
             return EB_ErrorBadParameter;
         }
         return EB_ErrorNone;
     }
     if (mcd_streq_ci(key, "idevC")) {
-        float v = 0.0f;
-        if (!mcd_parse_f32(val, &v)) {
+        double v = 0.0;
+        if (!mcd_parse_f64(val, &v)) {
             mcd_set_err(errbuf, errbuf_sz, "tbilateral: invalid idevC '%s'", val);
             return EB_ErrorBadParameter;
         }
@@ -525,22 +569,22 @@ static EbErrorType mcd_kv_tbil(void* ctx, const char* key, const char* val, uint
         return EB_ErrorNone;
     }
     if (mcd_streq_ci(key, "cs")) {
-        if (!mcd_parse_f32_list3(val, t->cs, NULL)) {
+        if (!mcd_parse_f64_list3(val, t->cs, NULL)) {
             mcd_set_err(errbuf, errbuf_sz, "tbilateral: invalid cs '%s'", val);
             return EB_ErrorBadParameter;
         }
         return EB_ErrorNone;
     }
     if (mcd_streq_ci(key, "csL")) {
-        if (!mcd_parse_f32(val, &t->cs[0])) {
+        if (!mcd_parse_f64(val, &t->cs[0])) {
             mcd_set_err(errbuf, errbuf_sz, "tbilateral: invalid csL '%s'", val);
             return EB_ErrorBadParameter;
         }
         return EB_ErrorNone;
     }
     if (mcd_streq_ci(key, "csC")) {
-        float v = 0.0f;
-        if (!mcd_parse_f32(val, &v)) {
+        double v = 0.0;
+        if (!mcd_parse_f64(val, &v)) {
             mcd_set_err(errbuf, errbuf_sz, "tbilateral: invalid csC '%s'", val);
             return EB_ErrorBadParameter;
         }
@@ -1371,7 +1415,8 @@ static EbErrorType mcd_validate_branch(const McdFilterBranch* b, const char* bna
                                 t->diameter[p]);
                     return EB_ErrorBadParameter;
                 }
-                if (t->sdev[p] <= 0.0f || t->idev[p] <= 0.0f || t->cs[p] < 0.0f) {
+                if (!isfinite(t->sdev[p]) || t->sdev[p] <= 0.0 || !isfinite(t->idev[p]) || t->idev[p] <= 0.0 ||
+                    !isfinite(t->cs[p]) || t->cs[p] < 0.0) {
                     mcd_set_err(errbuf, errbuf_sz, "%s/tbilateral: sdev/idev must be > 0 and cs >= 0", bname);
                     return EB_ErrorBadParameter;
                 }

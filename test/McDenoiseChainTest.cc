@@ -33,9 +33,9 @@ TEST(McDenoiseChainTest, ParsesTargetTbilateralCasRecalcPipeline) {
     ASSERT_EQ(pipe.pre.count, 1u);
     EXPECT_EQ(pipe.pre.filters[0].kind, MCD_FILT_TBILATERAL);
     EXPECT_EQ(pipe.pre.filters[0].u.tbil.diameter[0], 3);
-    EXPECT_FLOAT_EQ(pipe.pre.filters[0].u.tbil.sdev[0], 1.0f);
-    EXPECT_FLOAT_EQ(pipe.pre.filters[0].u.tbil.idev[0], 50.0f);
-    EXPECT_FLOAT_EQ(pipe.pre.filters[0].u.tbil.cs[0], 3.0f);
+    EXPECT_DOUBLE_EQ(pipe.pre.filters[0].u.tbil.sdev[0], 1.0);
+    EXPECT_DOUBLE_EQ(pipe.pre.filters[0].u.tbil.idev[0], 50.0);
+    EXPECT_DOUBLE_EQ(pipe.pre.filters[0].u.tbil.cs[0], 3.0);
     EXPECT_EQ(pipe.pre.filters[0].u.tbil.restype, 2);
 
     ASSERT_EQ(pipe.comp.count, 1u);
@@ -233,6 +233,14 @@ TEST(McDenoiseChainTest, ValidatesThscd1MaxAndLimit255AndNonSquareOverlap) {
     EXPECT_EQ(pipe.analyse.overlapv, 4);
     EXPECT_EQ(pipe.recalc[0].overlap, 4);
     EXPECT_EQ(pipe.recalc[0].overlapv, 2);
+
+    // TBilateral double precision parsing
+    svt_mcd_pipeline_set_defaults(&pipe);
+    ASSERT_EQ(svt_mcd_chain_parse("pre=tbilateral(sdev=1.4,idev=7.0,cs=1.0)", &pipe, err, sizeof(err)), EB_ErrorNone)
+        << err;
+    EXPECT_DOUBLE_EQ(pipe.pre.filters[0].u.tbil.sdev[0], 1.4);
+    EXPECT_DOUBLE_EQ(pipe.pre.filters[0].u.tbil.idev[0], 7.0);
+    EXPECT_DOUBLE_EQ(pipe.pre.filters[0].u.tbil.cs[0], 1.0);
 }
 
 }  // namespace
