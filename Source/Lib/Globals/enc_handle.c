@@ -57,6 +57,7 @@
 #include "definitions.h"
 #include "metadata_handle.h"
 #include "grainSynthesis.h"
+#include "mc_denoise_chain.h"
 #include "mc_denoise_glue.h"
 #include "noise_generation.h"
 #include "photon_noise.h"
@@ -403,15 +404,31 @@ static EbErrorType load_default_buffer_configuration_settings(SequenceControlSet
     uint32_t      mg_size = 1 << scs->static_config.hierarchical_levels;
     const uint8_t overlay = scs->static_config.enable_overlays ? 1 : 0;
 
-    /*To accomodate FFMPEG EOS, 1 frame delay is needed in Resource coordination for RA (for the low delay mode, buffering for receiving EOS does not happen).
+#if CONFIG_ENABLE_GPL_MVUTENSILS
+    const bool mcd_holds = (scs->static_config.mc_denoise && !is_low_delay && !scs->static_config.avif);
+#else
+    const bool mcd_holds = false;
+#endif
+    /*To accomodate FFMPEG EOS, 1 frame delay is needed in Resource coordination for RA (and ALL_INTRA when mc-denoise holds).
       Note that we have the option to not add 1 frame delay of Resource Coordination. In this case we have wait for first I frame
       to be released back to be able to start first base(16). Anyway poc16 needs to wait for poc0 to finish.*/
-    const uint8_t eos_delay = is_low_delay || scs->allintra ? 0 : 1;
+    const uint8_t eos_delay = is_low_delay || (scs->allintra && !mcd_holds) ? 0 : 1;
 
-    //Minimum input pictures needed in the pipeline
+    // Minimum input pictures needed in the pipeline
     uint16_t lad_mg_pictures = (1 + mg_size + overlay) *
-        scs->lad_mg; //Unit= 1(provision for a potential delayI) + prediction struct + potential overlay        return_ppcs = (1 + mg_size) * (scs->lad_mg + 1)  + scs->scd_delay + eos_delay;
-    uint32_t return_ppcs = (1 + mg_size) * (scs->lad_mg + 1) + scs->scd_delay + eos_delay;
+        scs->lad_mg; //Unit= 1(provision for a potential delayI) + prediction struct + potential overlay
+    uint32_t mcd_hold = 0;
+#if CONFIG_ENABLE_GPL_MVUTENSILS
+    if (mcd_holds) {
+        McdPipelineConfig mcd_pipe;
+        if (svt_mcd_pipeline_resolve(&scs->static_config, &mcd_pipe, NULL, 0) == EB_ErrorNone) {
+            mcd_hold = mcd_pipe.degrain.tr;
+        } else {
+            mcd_hold = scs->static_config.mc_denoise_tr ? scs->static_config.mc_denoise_tr : 1u;
+        }
+    }
+#endif
+    uint32_t return_ppcs = (1 + mg_size) * (scs->lad_mg + 1) + scs->scd_delay + eos_delay + mcd_hold;
     //scs->input_buffer_fifo_init_count = return_ppcs;
 
     min_input = return_ppcs;
@@ -445,12 +462,12 @@ static EbErrorType load_default_buffer_configuration_settings(SequenceControlSet
     //PA REF
     const uint16_t num_pa_ref_from_cur_mg =
         mg_size; //ref+nref; nRef PA buffers are processed in PicAnalysis and used in TF
-    min_paref = num_pa_ref_from_cur_mg + lad_mg_pictures + scs->scd_delay + eos_delay + dpb_frames;
+    min_paref = num_pa_ref_from_cur_mg + lad_mg_pictures + scs->scd_delay + eos_delay + dpb_frames + mcd_hold;
 
     if (scs->static_config.enable_overlays) {
         // Need an extra PA ref buffer for each overlay picture. Overlay pics use the same DPB as
         // regular pics, so no need to allocate an extra dpb_frames buffers for the ref pics
-        min_paref += num_pa_ref_from_cur_mg + lad_mg_pictures + scs->scd_delay + eos_delay;
+        min_paref += num_pa_ref_from_cur_mg + lad_mg_pictures + scs->scd_delay + eos_delay + mcd_hold;
     }
     //Overlays
     // Each input pic will assign a ppcs and for each potential overlay, will assign a buffer to store the unfiltered input picture
@@ -512,7 +529,7 @@ static EbErrorType load_default_buffer_configuration_settings(SequenceControlSet
     }
 
     max_input  = min_input + (1 + mg_size) * n_extra_mg;
-    max_parent = max_input;
+    max_parent = MAX(max_input, min_parent);
     max_child  = (mg_size / 2) * (n_extra_mg + 1);
     max_child  = MAX(max_child, 1); //have at least one child for mg_size<2
     // In low delay mode, will only have one picture at a time to process
