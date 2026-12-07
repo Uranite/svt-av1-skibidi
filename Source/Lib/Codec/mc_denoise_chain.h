@@ -76,7 +76,7 @@ typedef struct McdDftCfg {
     float    sloc_freq[MCD_MAX_SLOC];
     float    sloc_val[MCD_MAX_SLOC];
     uint8_t  plane_mask; // bit 0=Y, 1=U, 2=V
-    bool     mask; // luma-mask merge (matches vs-dfttest2)
+    bool     mask; // luma-mask merge (matches vs-jetpack Prefilter.DFTTEST)
     uint32_t legacy_sigma_pct; // nonzero = legacy vsdenoise sstring scaling
 } McdDftCfg;
 

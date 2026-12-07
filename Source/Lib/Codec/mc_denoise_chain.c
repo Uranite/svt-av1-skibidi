@@ -1225,8 +1225,8 @@ static EbErrorType mcd_kv_degrain(void* ctx, const char* key, const char* val, u
     if (mcd_streq_ci(key, "limit")) {
         float    v[3];
         uint32_t n = 0;
-        if (!mcd_parse_f32_list3(val, v, &n) || v[0] < 0.0f || v[1] < 0.0f || v[2] < 0.0f) {
-            mcd_set_err(errbuf, errbuf_sz, "degrain: invalid limit '%s'", val);
+        if (!mcd_parse_f32_list3(val, v, &n) || v[0] <= 0.0f || v[1] <= 0.0f || v[2] <= 0.0f) {
+            mcd_set_err(errbuf, errbuf_sz, "degrain: limit '%s' must be > 0", val);
             return EB_ErrorBadParameter;
         }
         for (int i = 0; i < 3; ++i) {
@@ -1237,8 +1237,8 @@ static EbErrorType mcd_kv_degrain(void* ctx, const char* key, const char* val, u
     }
     if (mcd_streq_ci(key, "limitc")) {
         float v = 0.0f;
-        if (!mcd_parse_f32(val, &v) || v < 0.0f) {
-            mcd_set_err(errbuf, errbuf_sz, "degrain: invalid limitc '%s'", val);
+        if (!mcd_parse_f32(val, &v) || v <= 0.0f) {
+            mcd_set_err(errbuf, errbuf_sz, "degrain: limitc '%s' must be > 0", val);
             return EB_ErrorBadParameter;
         }
         d->limit[1] = d->limit[2] = v;
@@ -1526,24 +1526,24 @@ EbErrorType svt_mcd_pipeline_validate_format(const McdPipelineConfig* pipe, uint
     }
     const int32_t x_mask = (1 << x_ss) - 1;
     const int32_t y_mask = (1 << y_ss) - 1;
-    if (pipe->super_search.chroma && ((pipe->super_search.hpad & x_mask) != 0 || (pipe->super_search.vpad & y_mask) != 0)) {
+    if ((pipe->super_search.hpad & x_mask) != 0 || (pipe->super_search.vpad & y_mask) != 0) {
         mcd_set_err(errbuf, errbuf_sz, "super: pad (%d x %d) is incompatible with chroma subsampling (%ux%u)",
                     pipe->super_search.hpad, pipe->super_search.vpad, 1u << x_ss, 1u << y_ss);
         return EB_ErrorBadParameter;
     }
-    if (pipe->super_comp.chroma && ((pipe->super_comp.hpad & x_mask) != 0 || (pipe->super_comp.vpad & y_mask) != 0)) {
+    if ((pipe->super_comp.hpad & x_mask) != 0 || (pipe->super_comp.vpad & y_mask) != 0) {
         mcd_set_err(errbuf, errbuf_sz, "super_comp: pad (%d x %d) is incompatible with chroma subsampling (%ux%u)",
                     pipe->super_comp.hpad, pipe->super_comp.vpad, 1u << x_ss, 1u << y_ss);
         return EB_ErrorBadParameter;
     }
-    if (pipe->analyse.chroma && ((pipe->analyse.overlap & x_mask) != 0 || (pipe->analyse.overlapv & y_mask) != 0)) {
+    if ((pipe->analyse.overlap & x_mask) != 0 || (pipe->analyse.overlapv & y_mask) != 0) {
         mcd_set_err(errbuf, errbuf_sz, "analyse: overlap (%d x %d) is incompatible with chroma subsampling (%ux%u)",
                     pipe->analyse.overlap, pipe->analyse.overlapv, 1u << x_ss, 1u << y_ss);
         return EB_ErrorBadParameter;
     }
     for (uint32_t i = 0; i < pipe->num_recalc; ++i) {
         const McdRecalcCfg* r = &pipe->recalc[i];
-        if (r->chroma && ((r->overlap & x_mask) != 0 || (r->overlapv & y_mask) != 0)) {
+        if ((r->overlap & x_mask) != 0 || (r->overlapv & y_mask) != 0) {
             mcd_set_err(errbuf, errbuf_sz,
                         "recalc[%u]: overlap (%d x %d) is incompatible with chroma subsampling (%ux%u)", i,
                         r->overlap, r->overlapv, 1u << x_ss, 1u << y_ss);

@@ -213,7 +213,7 @@ typedef struct McdOverlapCache McdOverlapCache;
 int                            svt_mcd_overlap_cache_create(McdOverlapCache** out);
 void                           svt_mcd_overlap_cache_destroy(McdOverlapCache** c);
 
-// temporal degrain of center vs n_refs; per-block w=mcd_degrain_weight(sad,thsad), 0 on scene change; raised-cosine^2 overlap grid sums 2048; limit clamps |out-src|; dst must not alias the ref planes it reads, and may alias center only after refs' pel are built
+// temporal degrain of center vs n_refs; per-block mvutensils weight 256*(1-r^2)/(1+r^2), 0 on scene change; raised-cosine^2 overlap grid sums 2048; limit clamps |out-src|; dst must not alias the ref planes it reads, and may alias center only after refs' pel are built
 int svt_mcd_degrain_frame(const McdFrame* center, const McdFrame* const* refs, const McdMeResult* const* results,
                           uint32_t n_refs, const McdConfig* cfg, McdPlane* dst_planes);
 int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* refs, const McdMeResult* const* results,
@@ -288,33 +288,6 @@ static inline float mcd_merge_chroma_f(const McdPlane* yl, uint32_t cx, uint32_t
     const float    m0 = mcd_merge_mask_h3(yl, cx, y0, x_ss, lower, span);
     const float    m1 = mcd_merge_mask_h3(yl, cx, y1, x_ss, lower, span);
     return 0.5f * (m0 + m1);
-}
-
-static inline float mcd_merge_mask(const McdPlane* yl, uint32_t x, uint32_t y, float kK) {
-    const float y8 = mcd_merge_getf(yl, x, y) * kK;
-    const float m  = (y8 - 16.0f) / 59.0f;
-    return m < 0.0f ? 0.0f : (m > 1.0f ? 1.0f : m);
-}
-
-static inline float mcd_merge_box(const McdPlane* yl, uint32_t cx, uint32_t cy, uint32_t x_ss, uint32_t y_ss,
-                                  float kK) {
-    const uint32_t span_x = 1u << x_ss;
-    const uint32_t span_y = 1u << y_ss;
-    float          sum    = 0.0f;
-    for (uint32_t dy = 0; dy < span_y; dy++) {
-        uint32_t yy = cy * span_y + dy;
-        if (yy >= yl->h) {
-            yy = yl->h - 1;
-        }
-        for (uint32_t dx = 0; dx < span_x; dx++) {
-            uint32_t xx = cx * span_x + dx;
-            if (xx >= yl->w) {
-                xx = yl->w - 1;
-            }
-            sum += mcd_merge_mask(yl, xx, yy, kK);
-        }
-    }
-    return sum / (float)(span_x * span_y);
 }
 
 static inline void mcd_merge_pix(const McdPlane* s, const McdPlane* f, McdPlane* o, uint32_t x, uint32_t y, float m,

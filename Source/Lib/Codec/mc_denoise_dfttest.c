@@ -385,6 +385,9 @@ int svt_mcd_dfttest_ctx_create_cfg(const McdDftCfg* cfg, McdDftCtx** out) {
     if (!cfg || !out || cfg->sbsize < 2 || cfg->sbsize > 64 || cfg->sosize < 0 || cfg->sosize >= cfg->sbsize) {
         return MCD_ERR_PARAM;
     }
+    if (cfg->sosize > cfg->sbsize / 2 && (cfg->sbsize % (cfg->sbsize - cfg->sosize)) != 0) {
+        return MCD_ERR_PARAM;
+    }
     *out = NULL;
     McdDftCtx* c = (McdDftCtx*)calloc(1, sizeof(*c));
     if (!c) {

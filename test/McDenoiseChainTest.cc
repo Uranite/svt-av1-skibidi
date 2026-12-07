@@ -192,6 +192,28 @@ TEST(McDenoiseChainTest, RejectsInvalidChains) {
     svt_mcd_pipeline_set_defaults(&pipe);
     ASSERT_EQ(svt_mcd_chain_parse("analyse(blksize=16,overlap=3)", &pipe, err, sizeof(err)), EB_ErrorNone);
     EXPECT_EQ(svt_mcd_pipeline_validate_format(&pipe, 1, 1, err, sizeof(err)), EB_ErrorBadParameter);
+
+    // mvutensils requires overlap/pad divisibility on subsampled YUV even when chroma=0
+    svt_mcd_pipeline_set_defaults(&pipe);
+    ASSERT_EQ(svt_mcd_chain_parse("analyse(chroma=0,blksize=16,overlap=3)", &pipe, err, sizeof(err)), EB_ErrorNone);
+    EXPECT_EQ(svt_mcd_pipeline_validate_format(&pipe, 1, 1, err, sizeof(err)), EB_ErrorBadParameter);
+    EXPECT_EQ(svt_mcd_pipeline_validate_format(&pipe, 0, 0, err, sizeof(err)), EB_ErrorNone);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    ASSERT_EQ(svt_mcd_chain_parse("recalc(chroma=0,blksize=8,overlap=3)", &pipe, err, sizeof(err)), EB_ErrorNone);
+    EXPECT_EQ(svt_mcd_pipeline_validate_format(&pipe, 1, 1, err, sizeof(err)), EB_ErrorBadParameter);
+    EXPECT_EQ(svt_mcd_pipeline_validate_format(&pipe, 0, 0, err, sizeof(err)), EB_ErrorNone);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    ASSERT_EQ(svt_mcd_chain_parse("super(chroma=0,hpad=15);analyse(chroma=0)", &pipe, err, sizeof(err)), EB_ErrorNone);
+    EXPECT_EQ(svt_mcd_pipeline_validate_format(&pipe, 1, 1, err, sizeof(err)), EB_ErrorBadParameter);
+    EXPECT_EQ(svt_mcd_pipeline_validate_format(&pipe, 0, 0, err, sizeof(err)), EB_ErrorNone);
+
+    // upstream mvutensils/vs-jetpack reject limit <= 0
+    svt_mcd_pipeline_set_defaults(&pipe);
+    EXPECT_EQ(svt_mcd_chain_parse("degrain(limit=0)", &pipe, err, sizeof(err)), EB_ErrorBadParameter);
+    svt_mcd_pipeline_set_defaults(&pipe);
+    EXPECT_EQ(svt_mcd_chain_parse("degrain(limitc=0)", &pipe, err, sizeof(err)), EB_ErrorBadParameter);
 }
 
 TEST(McDenoiseChainTest, DfttestDefaultsMatchVsDfttest2) {
