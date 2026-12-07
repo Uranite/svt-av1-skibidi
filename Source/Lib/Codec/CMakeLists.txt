@@ -325,8 +325,13 @@ if(ENABLE_GPL_MVUTENSILS)
         mc_denoise_degrain.c
         mc_denoise_dfttest.c
         mc_denoise_dfttest_ctx.h
+        mc_denoise_internal.h
         mc_denoise_me.c
+        mc_denoise_mem.c
+        mc_denoise_mem.h
         mc_denoise_pel.c
+        mc_denoise_pool.c
+        mc_denoise_pool.h
         mc_denoise_simd.h
         mc_denoise_tbilateral.c
         mc_denoise_tbilateral.h

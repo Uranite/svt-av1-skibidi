@@ -1,0 +1,131 @@
+/*
+ * Copyright (c) 2026, Uranite
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef MC_DENOISE_INTERNAL_H_
+#define MC_DENOISE_INTERNAL_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "mc_denoise.h"
+#include "mc_denoise_cas.h"
+#include "mc_denoise_mem.h"
+#include "mc_denoise_pool.h"
+#include "mc_denoise_tbilateral.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct McdPelView {
+    const void* ph_data[16];
+    uint32_t    stride;
+    uint32_t    w, h;
+    uint32_t    hpad, vpad;
+    uint32_t    pel, log_pel, fmask;
+    bool        highbd;
+} McdPelView;
+
+bool svt_mcd_pelset_get_view(const McdPelSet* s, uint32_t plane, McdPelView* out);
+
+static inline const void* mcd_pelview_locate(const McdPelView* v, int32_t x_pel, int32_t y_pel, uint32_t w, uint32_t h,
+                                             uint32_t eff_hpad, uint32_t eff_vpad, int32_t* stride_out) {
+    if (eff_hpad > v->hpad) {
+        eff_hpad = v->hpad;
+    }
+    if (eff_vpad > v->vpad) {
+        eff_vpad = v->vpad;
+    }
+    const int32_t lo_x = -(int32_t)eff_hpad;
+    int32_t       hi_x = (int32_t)v->w + (int32_t)eff_hpad - (int32_t)w;
+    const int32_t lo_y = -(int32_t)eff_vpad;
+    int32_t       hi_y = (int32_t)v->h + (int32_t)eff_vpad - (int32_t)h;
+    if (hi_x < lo_x) {
+        hi_x = lo_x;
+    }
+    if (hi_y < lo_y) {
+        hi_y = lo_y;
+    }
+    const int32_t  pel   = (int32_t)v->pel;
+    const uint32_t lpel  = v->log_pel;
+    const uint32_t fmask = v->fmask;
+
+    const int32_t min_x = pel * lo_x;
+    const int32_t max_x = pel * hi_x + (pel - 1);
+    const int32_t min_y = pel * lo_y;
+    const int32_t max_y = pel * hi_y + (pel - 1);
+    if (x_pel < min_x) {
+        x_pel = min_x;
+    } else if (x_pel > max_x) {
+        x_pel = max_x;
+    }
+    if (y_pel < min_y) {
+        y_pel = min_y;
+    } else if (y_pel > max_y) {
+        y_pel = max_y;
+    }
+
+    const int32_t  ix    = x_pel >> lpel;
+    const int32_t  iy    = y_pel >> lpel;
+    const uint32_t fx    = (uint32_t)x_pel & fmask;
+    const uint32_t fy    = (uint32_t)y_pel & fmask;
+    const uint32_t phase = fx | (fy << lpel);
+
+    *stride_out = (int32_t)v->stride;
+    return (const uint8_t*)v->ph_data[phase] +
+        ((size_t)(iy + (int32_t)v->vpad) * v->stride + (uint32_t)(ix + (int32_t)v->hpad)) * (v->highbd ? 2u : 1u);
+}
+
+int svt_mcd_pyramid_create_mvu_ex(const McdPlane* src_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss,
+                                  uint32_t blk_w, uint32_t blk_h, uint32_t hpad, uint32_t vpad, uint32_t max_levels,
+                                  int32_t rfilter, McdBufPool* buf_pool, McdPool* workers, McdPyramid** out);
+
+int svt_mcd_pelset_create_mvu_ex(const McdPlane* src_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss,
+                                 uint32_t bitdepth, uint32_t hpad, uint32_t vpad, uint32_t pel, int32_t sharp,
+                                 const McdPlane* borrow_planes, bool adopt_borrow, McdBufPool* buf_pool,
+                                 McdPool* workers, McdPelSet** out);
+
+int svt_mcd_me_analyze_cfg_ex(const McdFrame* cur, const McdFrame* ref, int32_t delta, const McdAnalyseCfg* acfg,
+                              const McdDegrainCfg* dcfg, McdMeScratch* scratch, McdBufPool* buf_pool, McdMeResult** out);
+
+typedef struct McdDegrainScratch McdDegrainScratch;
+int                                svt_mcd_degrain_scratch_create(McdDegrainScratch** out);
+void                               svt_mcd_degrain_scratch_destroy(McdDegrainScratch** s);
+
+int svt_mcd_degrain_frame_cfg_ex(const McdFrame* center, const McdFrame* const* refs, const McdMeResult* const* results,
+                                 const int32_t* ref_deltas, uint32_t n_refs, const McdDegrainCfg* dcfg,
+                                 McdOverlapCache* ov_cache, McdDegrainScratch* scratch, McdBufPool* buf_pool,
+                                 McdPool* workers, McdPlane* dst_planes);
+
+int svt_mcd_dfttest_plane_with_ctx_pool(const McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth,
+                                        McdBufPool* buf_pool, McdPool* workers);
+
+int svt_mcd_tbil_plane_with_ctx_pool(const McdTbilCtx* ctx, uint32_t plane_idx, const McdPlane* src, McdPlane* dst,
+                                     McdPool* workers);
+
+int svt_mcd_cas_plane_pool(const McdPlane* src, McdPlane* dst, float sharpness, uint32_t bitdepth, McdPool* workers);
+
+typedef struct McdFullRangeLut {
+    uint16_t lut_y[4096];
+    uint16_t lut_c[4096];
+    uint32_t bitdepth;
+    bool     full_range;
+    bool     valid;
+} McdFullRangeLut;
+
+int svt_mcd_fullrange_lut_init(McdFullRangeLut* lut, uint32_t bitdepth, bool full_range, double slope, double smooth);
+int svt_mcd_prefilter_full_range_lut(const McdFullRangeLut* lut, const McdPlane* src_planes, McdPlane* dst_planes,
+                                     uint32_t n_planes, McdPool* workers);
+
+int svt_mcd_prefilter_mask_merge_pool(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
+                                      uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth,
+                                      bool full_range, uint32_t chroma_loc, McdBufPool* buf_pool, McdPool* workers);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // MC_DENOISE_INTERNAL_H_
