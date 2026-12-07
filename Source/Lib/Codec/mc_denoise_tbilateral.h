@@ -23,11 +23,19 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
+
 #include "mc_denoise.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+#define TBIL_MINS 0.00000000000001
+#define TBIL_MAX_DIAMETER 31
+#define TBIL_MAX_WINDOW (TBIL_MAX_DIAMETER * TBIL_MAX_DIAMETER)
 
 typedef struct McdTbilCtx {
     McdTbilCfg cfg;
@@ -56,6 +64,93 @@ void svt_mcd_simd_tbil_med3_row_u8_c(const uint8_t* src_top, const uint8_t* src_
 void svt_mcd_simd_tbil_med3_row_u16_c(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                       uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2,
                                       bool cw, double cw_weight);
+void svt_mcd_simd_tbil_med_row_u8_c(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+                                    uint32_t width, int32_t diameter, const double* spatial_w,
+                                    const double* diff_w_center, bool d2, bool cw, double cw_weight, double* hist);
+void svt_mcd_simd_tbil_med_row_u16_c(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+                                     uint32_t width, int32_t diameter, const double* spatial_w,
+                                     const double* diff_w_center, bool d2, bool cw, double cw_weight, int32_t pixel_max,
+                                     double* hist);
+
+static inline uint32_t mcd_tbil_ctz64(uint64_t x) {
+#ifdef _MSC_VER
+    unsigned long idx = 0;
+    _BitScanForward64(&idx, x);
+    return (uint32_t)idx;
+#else
+    return (uint32_t)__builtin_ctzll(x);
+#endif
+}
+
+// O(N) 2-level bitmask histogram weighted median; bit-exact with stable insertion sort
+// because total and per-value hist[v] accumulate taps in exact raster order.
+// hist must have capacity >= 4096; never requires memset.
+static inline int32_t mcd_tbil_wmed_bitmask(const int32_t* vals, const double* wts, int32_t n, int32_t fallback,
+                                            bool cw, int32_t center_val, double cw_weight, double* hist) {
+    uint64_t summary = 0;
+    uint64_t mask[64];
+    double   total = 0.0;
+
+    for (int32_t i = 0; i < n; ++i) {
+        const double   w    = wts[i];
+        const uint32_t v    = (uint32_t)vals[i];
+        const uint32_t wi   = v >> 6;
+        const uint64_t wbit = 1ull << wi;
+        const uint64_t bbit = 1ull << (v & 63u);
+        total += w;
+        if (!(summary & wbit)) {
+            summary |= wbit;
+            mask[wi] = bbit;
+            hist[v]  = w;
+        } else if (!(mask[wi] & bbit)) {
+            mask[wi] |= bbit;
+            hist[v] = w;
+        } else {
+            hist[v] += w;
+        }
+    }
+    if (total < TBIL_MINS) {
+        return fallback;
+    }
+    if (cw) {
+        const uint32_t v    = (uint32_t)center_val;
+        const uint32_t wi   = v >> 6;
+        const uint64_t wbit = 1ull << wi;
+        const uint64_t bbit = 1ull << (v & 63u);
+        total += cw_weight;
+        if (!(summary & wbit)) {
+            summary |= wbit;
+            mask[wi] = bbit;
+            hist[v]  = cw_weight;
+        } else if (!(mask[wi] & bbit)) {
+            mask[wi] |= bbit;
+            hist[v] = cw_weight;
+        } else {
+            hist[v] += cw_weight;
+        }
+    }
+
+    const double half = total * 0.5;
+    double       acc  = 0.0;
+    int32_t      last = fallback;
+    uint64_t     sm   = summary;
+    while (sm) {
+        const uint32_t wi = mcd_tbil_ctz64(sm);
+        sm &= sm - 1ull;
+        uint64_t m = mask[wi];
+        while (m) {
+            const uint32_t bi = mcd_tbil_ctz64(m);
+            m &= m - 1ull;
+            const uint32_t v = (wi << 6) | bi;
+            acc += hist[v];
+            last = (int32_t)v;
+            if (acc > half) {
+                return (int32_t)v;
+            }
+        }
+    }
+    return last;
+}
 
 #ifdef __cplusplus
 }

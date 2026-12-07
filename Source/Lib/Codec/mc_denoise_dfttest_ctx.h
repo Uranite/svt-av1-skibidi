@@ -70,6 +70,10 @@ struct McdDftCtx {
     float*                    wfre_dyn; // sbsize^2; NULL if sbsize==16
     float*                    wfim_dyn; // sbsize^2; NULL if sbsize==16
     float*                    sigma_dyn; // sbsize^2; NULL if sbsize==16
+    float*                    gen_twr; // precomputed twiddles/DFT matrix for sbsize != 16
+    float*                    gen_twi;
+    uint8_t*                  gen_brev;
+    bool                      gen_pow2;
     struct McdDftScratchPool* scratch_pool;
 };
 

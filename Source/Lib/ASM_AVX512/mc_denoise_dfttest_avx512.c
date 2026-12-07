@@ -105,7 +105,7 @@ static inline void mcd_fft2d_avx512(float* re, float* im, const struct McdDftCtx
 
 static void mcd_dfttest_group_avx512(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, int32_t bx,
                                      int32_t by, int32_t off_x, int32_t off_y, uint32_t active, uint32_t w,
-                                     uint32_t h, float* acc, float* re, float* im) {
+                                     uint32_t y_start, uint32_t y_end, float* acc, float* re, float* im) {
     const int32_t st           = ctx->step;
     const __m512i lane_offsets = _mm512_setr_epi32(0, st, 2 * st, 3 * st, 4 * st, 5 * st, 6 * st, 7 * st, 8 * st,
                                                    9 * st, 10 * st, 11 * st, 12 * st, 13 * st, 14 * st, 15 * st);
@@ -189,7 +189,7 @@ static void mcd_dfttest_group_avx512(const struct McdDftCtx* ctx, const float* p
         const int32_t obx = bx + st * (int32_t)b;
         for (uint32_t y = 0; y < MCD_DFT_N; y++) {
             const int32_t oy = by + (int32_t)y - off_y;
-            if (oy < 0 || oy >= (int32_t)h) {
+            if (oy < (int32_t)y_start || oy >= (int32_t)y_end) {
                 continue;
             }
             float* ar = acc + (size_t)oy * w;
@@ -200,6 +200,33 @@ static void mcd_dfttest_group_avx512(const struct McdDftCtx* ctx, const float* p
                     ar[ox] += re[slot] * ctx->win[y * MCD_DFT_N + x];
                 }
             }
+        }
+    }
+}
+
+void mcd_avx512_dfttest_band(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph,
+                             int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end, float* acc,
+                             float* fft_buf) {
+    if (ctx->sbsize != MCD_DFT_N) {
+        svt_mcd_simd_dfttest_band_c(ctx, pad, pdw, pw, ph, off_x, off_y, w, y_start, y_end, acc, fft_buf);
+        return;
+    }
+    const int32_t  st     = ctx->step;
+    const int32_t  min_by = (int32_t)y_start + off_y - (MCD_DFT_N - 1);
+    const uint32_t by_lo  = (min_by <= 0) ? 0u : (uint32_t)(((min_by + st - 1) / st) * st);
+    const int32_t  max_by = (int32_t)y_end + off_y;
+    float*         re     = fft_buf;
+    float*         im     = fft_buf + (size_t)MCD_DFT_N2 * MCD_AVX512_DFT_LANES;
+
+    for (uint32_t by = by_lo; (int32_t)by < max_by && by + MCD_DFT_N <= ph; by += (uint32_t)st) {
+        for (uint32_t bx = 0; bx + MCD_DFT_N <= pw;) {
+            uint32_t active = 0;
+            while (active < MCD_AVX512_DFT_LANES && bx + (uint32_t)st * active + MCD_DFT_N <= pw) {
+                active++;
+            }
+            mcd_dfttest_group_avx512(
+                ctx, pad, pdw, (int32_t)bx, (int32_t)by, off_x, off_y, active, w, y_start, y_end, acc, re, im);
+            bx += (uint32_t)st * active;
         }
     }
 }
@@ -296,7 +323,7 @@ int mcd_avx512_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPlan
                     active++;
                 }
                 mcd_dfttest_group_avx512(
-                    ctx, pad, pdw, (int32_t)bx, (int32_t)by, off_x, off_y, active, w, h, acc, re, im);
+                    ctx, pad, pdw, (int32_t)bx, (int32_t)by, off_x, off_y, active, w, 0u, h, acc, re, im);
                 bx += (uint32_t)st * active;
             }
         }

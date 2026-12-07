@@ -28,6 +28,7 @@
 #include <string.h>
 
 #include "mc_denoise_cas.h"
+#include "mc_denoise_internal.h"
 #include "common_dsp_rtcd.h"
 
 static inline int32_t cas_min2(int32_t a, int32_t b) {
@@ -112,7 +113,67 @@ void svt_mcd_simd_cas_row_u16_c(const uint16_t* above, const uint16_t* cur, cons
     }
 }
 
-int svt_mcd_cas_plane(const McdPlane* src, McdPlane* dst, float sharpness, uint32_t bitdepth) {
+typedef struct McdCasStripeCtx {
+    const McdPlane* src;
+    McdPlane*       dst;
+    float           sharp_weight;
+    int32_t         peak;
+    int32_t         limit;
+} McdCasStripeCtx;
+
+static void mcd_cas_row_worker(void* arg, uint32_t y_start, uint32_t y_end, uint32_t worker_id) {
+    (void)worker_id;
+    const McdCasStripeCtx* c            = (const McdCasStripeCtx*)arg;
+    const McdPlane*        src          = c->src;
+    McdPlane*              dst          = c->dst;
+    const uint32_t         w            = src->w;
+    const uint32_t         h            = src->h;
+    const float            sharp_weight = c->sharp_weight;
+    const int32_t          peak         = c->peak;
+    const int32_t          limit        = c->limit;
+
+    if (!src->highbd) {
+        const uint8_t* sp = (const uint8_t*)src->data;
+        uint8_t*       dp = (uint8_t*)dst->data;
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            const uint8_t* cur   = sp + (size_t)y * src->stride;
+            const uint8_t* above = (y == 0) ? (cur + src->stride) : (cur - src->stride);
+            const uint8_t* below = (y + 1 == h) ? (cur - src->stride) : (cur + src->stride);
+            uint8_t*       out   = dp + (size_t)y * dst->stride;
+
+            out[0] = (uint8_t)cas_round_clamp(
+                cas_sharpen_scalar(above[1], above[0], above[1], cur[1], cur[0], cur[1], below[1], below[0], below[1],
+                                   sharp_weight, limit),
+                peak);
+            svt_mcd_simd_cas_row_u8(above, cur, below, out, w, sharp_weight, limit, peak);
+            out[w - 1] = (uint8_t)cas_round_clamp(
+                cas_sharpen_scalar(above[w - 2], above[w - 1], above[w - 2], cur[w - 2], cur[w - 1], cur[w - 2],
+                                   below[w - 2], below[w - 1], below[w - 2], sharp_weight, limit),
+                peak);
+        }
+    } else {
+        const uint16_t* sp = (const uint16_t*)src->data;
+        uint16_t*       dp = (uint16_t*)dst->data;
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            const uint16_t* cur   = sp + (size_t)y * src->stride;
+            const uint16_t* above = (y == 0) ? (cur + src->stride) : (cur - src->stride);
+            const uint16_t* below = (y + 1 == h) ? (cur - src->stride) : (cur + src->stride);
+            uint16_t*       out   = dp + (size_t)y * dst->stride;
+
+            out[0] = (uint16_t)cas_round_clamp(
+                cas_sharpen_scalar(above[1], above[0], above[1], cur[1], cur[0], cur[1], below[1], below[0], below[1],
+                                   sharp_weight, limit),
+                peak);
+            svt_mcd_simd_cas_row_u16(above, cur, below, out, w, sharp_weight, limit, peak);
+            out[w - 1] = (uint16_t)cas_round_clamp(
+                cas_sharpen_scalar(above[w - 2], above[w - 1], above[w - 2], cur[w - 2], cur[w - 1], cur[w - 2],
+                                   below[w - 2], below[w - 1], below[w - 2], sharp_weight, limit),
+                peak);
+        }
+    }
+}
+
+int svt_mcd_cas_plane_pool(const McdPlane* src, McdPlane* dst, float sharpness, uint32_t bitdepth, McdPool* workers) {
     if (!src || !dst || !src->data || !dst->data || src->w != dst->w || src->h != dst->h ||
         src->highbd != dst->highbd) {
         return MCD_ERR_PARAM;
@@ -132,49 +193,20 @@ int svt_mcd_cas_plane(const McdPlane* src, McdPlane* dst, float sharpness, uint3
         return MCD_SUCCESS;
     }
 
-    const float   sharp_weight = -1.0f / (16.0f + sharpness * (5.0f - 16.0f));
-    const int32_t peak         = (1 << bitdepth) - 1;
-    const int32_t limit        = (1 << (bitdepth + 1)) - 1;
-
-    if (!src->highbd) {
-        const uint8_t* sp = (const uint8_t*)src->data;
-        uint8_t*       dp = (uint8_t*)dst->data;
-        for (uint32_t y = 0; y < h; ++y) {
-            const uint8_t* cur   = sp + (size_t)y * src->stride;
-            const uint8_t* above = (y == 0) ? (cur + src->stride) : (cur - src->stride);
-            const uint8_t* below = (y + 1 == h) ? (cur - src->stride) : (cur + src->stride);
-            uint8_t*       out   = dp + (size_t)y * dst->stride;
-
-            out[0] = (uint8_t)cas_round_clamp(
-                cas_sharpen_scalar(above[1], above[0], above[1], cur[1], cur[0], cur[1], below[1], below[0], below[1],
-                                   sharp_weight, limit),
-                peak);
-            svt_mcd_simd_cas_row_u8(above, cur, below, out, w, sharp_weight, limit, peak);
-            out[w - 1] = (uint8_t)cas_round_clamp(
-                cas_sharpen_scalar(above[w - 2], above[w - 1], above[w - 2], cur[w - 2], cur[w - 1], cur[w - 2],
-                                   below[w - 2], below[w - 1], below[w - 2], sharp_weight, limit),
-                peak);
-        }
+    McdCasStripeCtx c;
+    c.src          = src;
+    c.dst          = dst;
+    c.sharp_weight = -1.0f / (16.0f + sharpness * (5.0f - 16.0f));
+    c.peak         = (1 << bitdepth) - 1;
+    c.limit        = (1 << (bitdepth + 1)) - 1;
+    if (workers && h >= 64u) {
+        svt_mcd_pool_parallel_for(workers, h, 32u, mcd_cas_row_worker, &c);
     } else {
-        const uint16_t* sp = (const uint16_t*)src->data;
-        uint16_t*       dp = (uint16_t*)dst->data;
-        for (uint32_t y = 0; y < h; ++y) {
-            const uint16_t* cur   = sp + (size_t)y * src->stride;
-            const uint16_t* above = (y == 0) ? (cur + src->stride) : (cur - src->stride);
-            const uint16_t* below = (y + 1 == h) ? (cur - src->stride) : (cur + src->stride);
-            uint16_t*       out   = dp + (size_t)y * dst->stride;
-
-            out[0] = (uint16_t)cas_round_clamp(
-                cas_sharpen_scalar(above[1], above[0], above[1], cur[1], cur[0], cur[1], below[1], below[0], below[1],
-                                   sharp_weight, limit),
-                peak);
-            svt_mcd_simd_cas_row_u16(above, cur, below, out, w, sharp_weight, limit, peak);
-            out[w - 1] = (uint16_t)cas_round_clamp(
-                cas_sharpen_scalar(above[w - 2], above[w - 1], above[w - 2], cur[w - 2], cur[w - 1], cur[w - 2],
-                                   below[w - 2], below[w - 1], below[w - 2], sharp_weight, limit),
-                peak);
-        }
+        mcd_cas_row_worker(&c, 0u, h, 0u);
     }
-
     return MCD_SUCCESS;
+}
+
+int svt_mcd_cas_plane(const McdPlane* src, McdPlane* dst, float sharpness, uint32_t bitdepth) {
+    return svt_mcd_cas_plane_pool(src, dst, sharpness, bitdepth, NULL);
 }

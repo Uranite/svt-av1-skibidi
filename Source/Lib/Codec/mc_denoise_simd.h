@@ -29,6 +29,15 @@ int svt_mcd_avx2_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPl
                                         uint32_t bitdepth);
 int mcd_avx512_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
                                       uint32_t bitdepth);
+void svt_mcd_simd_dfttest_band_c(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw,
+                                 uint32_t ph, int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start,
+                                 uint32_t y_end, float* acc, float* fft_buf);
+void mcd_avx2_dfttest_band(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph,
+                           int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end, float* acc,
+                           float* fft_buf);
+void mcd_avx512_dfttest_band(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph,
+                             int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end, float* acc,
+                             float* fft_buf);
 
 uint64_t svt_mcd_simd_sad_u8u8_c(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                                  uint64_t bound);

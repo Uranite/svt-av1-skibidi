@@ -24,12 +24,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "mc_denoise_internal.h"
 #include "mc_denoise_tbilateral.h"
 #include "common_dsp_rtcd.h"
 
-#define TBIL_MINS 0.00000000000001
-#define TBIL_MAX_DIAMETER 31
-#define TBIL_MAX_WINDOW (TBIL_MAX_DIAMETER * TBIL_MAX_DIAMETER)
+#define TBIL_SYMM_MAX_DIAM 15
 
 enum TbilKernel {
     TBIL_ANDREWS_WAVE = 0,
@@ -522,6 +521,42 @@ void svt_mcd_simd_tbil_mean_row_u8_c(const uint8_t* src_top, const uint8_t* src_
                                      const double* diff_w_center, bool d2) {
     const int32_t radius = diameter >> 1;
     const int32_t mid_p  = (int32_t)width - radius;
+    const int32_t win    = diameter * diameter;
+
+    if (d2 && diameter <= TBIL_SYMM_MAX_DIAM) {
+        const int32_t mid = win >> 1;
+        for (int32_t x = radius; x < mid_p; ++x) {
+            double        wt_buf[(TBIL_SYMM_MAX_DIAM * TBIL_SYMM_MAX_DIAM + 1) / 2];
+            double        wsum = 0.0;
+            double        sumw = 0.0;
+            const int32_t cp   = (int32_t)src_cur[x] << 1;
+            int32_t       widx = 0;
+            for (int32_t u = 0; u <= radius; ++u) {
+                const uint8_t* r1   = src_top + (size_t)u * stride + (x - radius);
+                const uint8_t* r2   = src_top + (size_t)(diameter - 1 - u) * stride + (x - radius);
+                const int32_t  vmax = (u < radius) ? diameter : (radius + 1);
+                for (int32_t v = 0; v < vmax; ++v, ++widx) {
+                    const int32_t diff = cp - (int32_t)r1[v] - (int32_t)r2[diameter - 1 - v];
+                    const double  wt   = spatial_w[widx] * diff_w_center[diff];
+                    wt_buf[widx]       = wt;
+                    wsum += (double)r1[v] * wt;
+                    sumw += wt;
+                }
+            }
+            for (int32_t u = radius; u < diameter; ++u) {
+                const uint8_t* r1     = src_top + (size_t)u * stride + (x - radius);
+                const int32_t  vstart = (u == radius) ? (radius + 1) : 0;
+                for (int32_t v = vstart; v < diameter; ++v, ++widx) {
+                    const double wt = wt_buf[win - 1 - widx];
+                    wsum += (double)r1[v] * wt;
+                    sumw += wt;
+                }
+            }
+            (void)mid;
+            dst[x] = (sumw >= TBIL_MINS) ? (uint8_t)(int32_t)((wsum / sumw) + 0.5) : src_cur[x];
+        }
+        return;
+    }
 
     for (int32_t x = radius; x < mid_p; ++x) {
         double        wsum = 0.0;
@@ -547,6 +582,40 @@ void svt_mcd_simd_tbil_mean_row_u16_c(const uint16_t* src_top, const uint16_t* s
                                       const double* diff_w_center, bool d2) {
     const int32_t radius = diameter >> 1;
     const int32_t mid_p  = (int32_t)width - radius;
+    const int32_t win    = diameter * diameter;
+
+    if (d2 && diameter <= TBIL_SYMM_MAX_DIAM) {
+        for (int32_t x = radius; x < mid_p; ++x) {
+            double        wt_buf[(TBIL_SYMM_MAX_DIAM * TBIL_SYMM_MAX_DIAM + 1) / 2];
+            double        wsum = 0.0;
+            double        sumw = 0.0;
+            const int32_t cp   = (int32_t)src_cur[x] << 1;
+            int32_t       widx = 0;
+            for (int32_t u = 0; u <= radius; ++u) {
+                const uint16_t* r1   = src_top + (size_t)u * stride + (x - radius);
+                const uint16_t* r2   = src_top + (size_t)(diameter - 1 - u) * stride + (x - radius);
+                const int32_t   vmax = (u < radius) ? diameter : (radius + 1);
+                for (int32_t v = 0; v < vmax; ++v, ++widx) {
+                    const int32_t diff = cp - (int32_t)r1[v] - (int32_t)r2[diameter - 1 - v];
+                    const double  wt   = spatial_w[widx] * diff_w_center[diff];
+                    wt_buf[widx]       = wt;
+                    wsum += (double)r1[v] * wt;
+                    sumw += wt;
+                }
+            }
+            for (int32_t u = radius; u < diameter; ++u) {
+                const uint16_t* r1     = src_top + (size_t)u * stride + (x - radius);
+                const int32_t   vstart = (u == radius) ? (radius + 1) : 0;
+                for (int32_t v = vstart; v < diameter; ++v, ++widx) {
+                    const double wt = wt_buf[win - 1 - widx];
+                    wsum += (double)r1[v] * wt;
+                    sumw += wt;
+                }
+            }
+            dst[x] = (sumw >= TBIL_MINS) ? (uint16_t)(int32_t)((wsum / sumw) + 0.5) : src_cur[x];
+        }
+        return;
+    }
 
     for (int32_t x = radius; x < mid_p; ++x) {
         double        wsum = 0.0;
@@ -609,6 +678,143 @@ void svt_mcd_simd_tbil_med3_row_u16_c(const uint16_t* src_top, const uint16_t* s
     }
 }
 
+void svt_mcd_simd_tbil_med_row_u8_c(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+                                    uint32_t width, int32_t diameter, const double* spatial_w,
+                                    const double* diff_w_center, bool d2, bool cw, double cw_weight, double* hist) {
+    const int32_t radius = diameter >> 1;
+    const int32_t mid_p  = (int32_t)width - radius;
+    const int32_t win    = diameter * diameter;
+    double        local_hist[256];
+    double*       use_hist = hist ? hist : local_hist;
+
+    for (int32_t x = radius; x < mid_p; ++x) {
+        int32_t       vals[TBIL_MAX_WINDOW];
+        double        wts[TBIL_MAX_WINDOW];
+        const int32_t c0 = (int32_t)src_cur[x];
+        const int32_t cp = d2 ? (c0 << 1) : c0;
+
+        if (d2) {
+            int32_t widx = 0;
+            for (int32_t u = 0; u <= radius; ++u) {
+                const uint8_t* r1   = src_top + (size_t)u * stride + (x - radius);
+                const uint8_t* r2   = src_top + (size_t)(diameter - 1 - u) * stride + (x - radius);
+                const int32_t  vmax = (u < radius) ? diameter : (radius + 1);
+                for (int32_t v = 0; v < vmax; ++v, ++widx) {
+                    const int32_t sv1  = (int32_t)r1[v];
+                    const int32_t sv2  = (int32_t)r2[diameter - 1 - v];
+                    const int32_t diff = cp - sv1 - sv2;
+                    const double  wt   = spatial_w[widx] * diff_w_center[diff];
+                    const int32_t sym  = win - 1 - widx;
+                    vals[widx]         = sv1;
+                    wts[widx]          = wt;
+                    vals[sym]          = sv2;
+                    wts[sym]           = wt;
+                }
+            }
+        } else {
+            int32_t widx = 0;
+            for (int32_t u = 0; u < diameter; ++u) {
+                const uint8_t* r1 = src_top + (size_t)u * stride + (x - radius);
+                for (int32_t v = 0; v < diameter; ++v, ++widx) {
+                    const int32_t sv   = (int32_t)r1[v];
+                    const int32_t diff = cp - sv;
+                    vals[widx]         = sv;
+                    wts[widx]          = spatial_w[widx] * diff_w_center[diff];
+                }
+            }
+        }
+        dst[x] = (uint8_t)mcd_tbil_wmed_bitmask(vals, wts, win, c0, cw, c0, cw_weight, use_hist);
+    }
+}
+
+void svt_mcd_simd_tbil_med_row_u16_c(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+                                     uint32_t width, int32_t diameter, const double* spatial_w,
+                                     const double* diff_w_center, bool d2, bool cw, double cw_weight, int32_t pixel_max,
+                                     double* hist) {
+    const int32_t radius = diameter >> 1;
+    const int32_t mid_p  = (int32_t)width - radius;
+    const int32_t win    = diameter * diameter;
+
+    if (!hist || pixel_max > 4095) {
+        for (int32_t x = radius; x < mid_p; ++x) {
+            TbilTap       taps[TBIL_MAX_WINDOW + 1];
+            const int32_t c0 = (int32_t)src_cur[x];
+            const int32_t cp = d2 ? (c0 << 1) : c0;
+            if (d2) {
+                int32_t widx = 0;
+                for (int32_t u = 0; u <= radius; ++u) {
+                    const uint16_t* r1   = src_top + (size_t)u * stride + (x - radius);
+                    const uint16_t* r2   = src_top + (size_t)(diameter - 1 - u) * stride + (x - radius);
+                    const int32_t   vmax = (u < radius) ? diameter : (radius + 1);
+                    for (int32_t v = 0; v < vmax; ++v, ++widx) {
+                        const int32_t sv1  = (int32_t)r1[v];
+                        const int32_t sv2  = (int32_t)r2[diameter - 1 - v];
+                        const int32_t diff = cp - sv1 - sv2;
+                        const double  wt   = spatial_w[widx] * diff_w_center[diff];
+                        const int32_t sym  = win - 1 - widx;
+                        taps[widx].val     = sv1;
+                        taps[widx].w       = wt;
+                        taps[sym].val      = sv2;
+                        taps[sym].w        = wt;
+                    }
+                }
+            } else {
+                int32_t widx = 0;
+                for (int32_t u = 0; u < diameter; ++u) {
+                    const uint16_t* r1 = src_top + (size_t)u * stride + (x - radius);
+                    for (int32_t v = 0; v < diameter; ++v, ++widx) {
+                        const int32_t sv   = (int32_t)r1[v];
+                        const int32_t diff = cp - sv;
+                        taps[widx].val     = sv;
+                        taps[widx].w       = spatial_w[widx] * diff_w_center[diff];
+                    }
+                }
+            }
+            dst[x] = (uint16_t)tbil_weighted_median(taps, win, c0, cw, c0, cw_weight);
+        }
+        return;
+    }
+
+    for (int32_t x = radius; x < mid_p; ++x) {
+        int32_t       vals[TBIL_MAX_WINDOW];
+        double        wts[TBIL_MAX_WINDOW];
+        const int32_t c0 = (int32_t)src_cur[x];
+        const int32_t cp = d2 ? (c0 << 1) : c0;
+
+        if (d2) {
+            int32_t widx = 0;
+            for (int32_t u = 0; u <= radius; ++u) {
+                const uint16_t* r1   = src_top + (size_t)u * stride + (x - radius);
+                const uint16_t* r2   = src_top + (size_t)(diameter - 1 - u) * stride + (x - radius);
+                const int32_t   vmax = (u < radius) ? diameter : (radius + 1);
+                for (int32_t v = 0; v < vmax; ++v, ++widx) {
+                    const int32_t sv1  = (int32_t)r1[v];
+                    const int32_t sv2  = (int32_t)r2[diameter - 1 - v];
+                    const int32_t diff = cp - sv1 - sv2;
+                    const double  wt   = spatial_w[widx] * diff_w_center[diff];
+                    const int32_t sym  = win - 1 - widx;
+                    vals[widx]         = sv1;
+                    wts[widx]          = wt;
+                    vals[sym]          = sv2;
+                    wts[sym]           = wt;
+                }
+            }
+        } else {
+            int32_t widx = 0;
+            for (int32_t u = 0; u < diameter; ++u) {
+                const uint16_t* r1 = src_top + (size_t)u * stride + (x - radius);
+                for (int32_t v = 0; v < diameter; ++v, ++widx) {
+                    const int32_t sv   = (int32_t)r1[v];
+                    const int32_t diff = cp - sv;
+                    vals[widx]         = sv;
+                    wts[widx]          = spatial_w[widx] * diff_w_center[diff];
+                }
+            }
+        }
+        dst[x] = (uint16_t)mcd_tbil_wmed_bitmask(vals, wts, win, c0, cw, c0, cw_weight, hist);
+    }
+}
+
 static inline int32_t tbil_load(const McdPlane* p, int32_t x, int32_t y) {
     return p->highbd ? (int32_t)((const uint16_t*)p->data)[(size_t)y * p->stride + (uint32_t)x]
                      : (int32_t)((const uint8_t*)p->data)[(size_t)y * p->stride + (uint32_t)x];
@@ -624,7 +830,7 @@ static inline void tbil_store(McdPlane* p, int32_t x, int32_t y, int32_t v) {
 
 static int32_t tbil_eval_pixel(const McdPlane* src, int32_t x, int32_t y, int32_t diameter, const double* spatial_w,
                                const double* diff_w_center, bool d2, int32_t restype, double cw_weight,
-                               int32_t pixel_max) {
+                               int32_t pixel_max, double* hist) {
     const int32_t radius   = diameter >> 1;
     const int32_t w        = (int32_t)src->w;
     const int32_t h        = (int32_t)src->h;
@@ -657,6 +863,24 @@ static int32_t tbil_eval_pixel(const McdPlane* src, int32_t x, int32_t y, int32_
     }
 
     if (restype == TBIL_MEDIAN || restype == TBIL_CWMEDIAN) {
+        if (hist && pixel_max <= 4095) {
+            int32_t vals[TBIL_MAX_WINDOW];
+            double  wts[TBIL_MAX_WINDOW];
+            int32_t n = 0;
+            for (int32_t u = starty; u <= stopy; ++u) {
+                const int32_t wy = (cy + (u - starty)) * diameter;
+                for (int32_t v = startx; v <= stopx; ++v) {
+                    const int32_t wx   = cx + (v - startx);
+                    const int32_t sv   = tbil_load(src, v, u);
+                    const int32_t diff = use_d2 ? ((c0 << 1) - sv - tbil_load(src, 2 * x - v, 2 * y - u))
+                                                : (d2 ? ((c0 - sv) << 1) : (c0 - sv));
+                    vals[n]            = sv;
+                    wts[n]             = spatial_w[wy + wx] * diff_w_center[diff];
+                    ++n;
+                }
+            }
+            return mcd_tbil_wmed_bitmask(vals, wts, n, c0, restype == TBIL_CWMEDIAN, c0, cw_weight, hist);
+        }
         TbilTap taps[TBIL_MAX_WINDOW + 1];
         int32_t n = 0;
         for (int32_t u = starty; u <= stopy; ++u) {
@@ -697,39 +921,54 @@ static int32_t tbil_eval_pixel(const McdPlane* src, int32_t x, int32_t y, int32_
     return tbil_mlr_solve(pixels, weights, stopx - startx + 1, stopy - starty + 1, cx, cy, radius, diameter, pixel_max);
 }
 
-int svt_mcd_tbil_plane_with_ctx(const McdTbilCtx* ctx, uint32_t plane_idx, const McdPlane* src, McdPlane* dst) {
-    if (!ctx || plane_idx >= 3 || !src || !dst || !src->data || !dst->data || src->w != dst->w || src->h != dst->h ||
-        src->highbd != dst->highbd) {
-        return MCD_ERR_PARAM;
-    }
-    const int32_t w        = (int32_t)src->w;
-    const int32_t h        = (int32_t)src->h;
-    const int32_t diameter = ctx->cfg.diameter[plane_idx];
-    const int32_t radius   = diameter >> 1;
+typedef struct TbilStripeCtx {
+    const McdPlane* src;
+    McdPlane*       dst;
+    int32_t         w;
+    int32_t         h;
+    int32_t         diameter;
+    int32_t         radius;
+    const double*   sw;
+    const double*   dw_ctr;
+    double          cw_w;
+    bool            d2;
+    int32_t         rt;
+    int32_t         pmax;
+} TbilStripeCtx;
 
-    if (w < diameter || h < diameter) {
-        const size_t esz = src->highbd ? sizeof(uint16_t) : sizeof(uint8_t);
-        for (int32_t y = 0; y < h; ++y) {
-            memcpy((uint8_t*)dst->data + (size_t)y * dst->stride * esz,
-                   (const uint8_t*)src->data + (size_t)y * src->stride * esz,
-                   (size_t)w * esz);
+static void tbil_row_stripe_worker(void* arg, uint32_t y_start, uint32_t y_end, uint32_t worker_id) {
+    (void)worker_id;
+    const TbilStripeCtx* c        = (const TbilStripeCtx*)arg;
+    const McdPlane*      src      = c->src;
+    McdPlane*            dst      = c->dst;
+    const int32_t        w        = c->w;
+    const int32_t        h        = c->h;
+    const int32_t        diameter = c->diameter;
+    const int32_t        radius   = c->radius;
+    const double*        sw       = c->sw;
+    const double*        dw_ctr   = c->dw_ctr;
+    const double         cw_w     = c->cw_w;
+    const bool           d2       = c->d2;
+    const int32_t        rt       = c->rt;
+    const int32_t        pmax     = c->pmax;
+
+    double  hist_stack[1024];
+    double* hist_heap = NULL;
+    double* hist      = NULL;
+    if (rt == TBIL_MEDIAN || rt == TBIL_CWMEDIAN) {
+        if (pmax <= 1023) {
+            hist = hist_stack;
+        } else if (pmax <= 4095) {
+            hist_heap = (double*)malloc(4096u * sizeof(double));
+            hist      = hist_heap;
         }
-        return MCD_SUCCESS;
     }
 
-    const double* sw      = ctx->spatial_weights[plane_idx];
-    const int32_t dw_half = ctx->pixel_max * (ctx->cfg.d2 ? 2 : 1);
-    const double* dw_ctr  = ctx->diff_weights[plane_idx] + dw_half;
-    const double  cw_w    = ctx->cw_weight[plane_idx];
-    const bool    d2      = ctx->cfg.d2;
-    const int32_t rt      = ctx->cfg.restype;
-    const int32_t pmax    = ctx->pixel_max;
-
-    for (int32_t y = 0; y < h; ++y) {
+    for (int32_t y = (int32_t)y_start; y < (int32_t)y_end; ++y) {
         const bool y_inner = (y >= radius && y < h - radius);
         if (y_inner && rt == TBIL_MEAN) {
             for (int32_t x = 0; x < radius; ++x) {
-                tbil_store(dst, x, y, tbil_eval_pixel(src, x, y, diameter, sw, dw_ctr, d2, rt, cw_w, pmax));
+                tbil_store(dst, x, y, tbil_eval_pixel(src, x, y, diameter, sw, dw_ctr, d2, rt, cw_w, pmax, NULL));
             }
             if (!src->highbd) {
                 const uint8_t* sp = (const uint8_t*)src->data;
@@ -757,44 +996,131 @@ int svt_mcd_tbil_plane_with_ctx(const McdTbilCtx* ctx, uint32_t plane_idx, const
                                                d2);
             }
             for (int32_t x = w - radius; x < w; ++x) {
-                tbil_store(dst, x, y, tbil_eval_pixel(src, x, y, diameter, sw, dw_ctr, d2, rt, cw_w, pmax));
+                tbil_store(dst, x, y, tbil_eval_pixel(src, x, y, diameter, sw, dw_ctr, d2, rt, cw_w, pmax, NULL));
             }
-        } else if (y_inner && diameter == 3 && (rt == TBIL_MEDIAN || rt == TBIL_CWMEDIAN)) {
-            tbil_store(dst, 0, y, tbil_eval_pixel(src, 0, y, diameter, sw, dw_ctr, d2, rt, cw_w, pmax));
-            if (!src->highbd) {
-                const uint8_t* sp = (const uint8_t*)src->data;
-                uint8_t*       dp = (uint8_t*)dst->data;
-                svt_mcd_simd_tbil_med3_row_u8(sp + (size_t)(y - 1) * src->stride,
-                                              sp + (size_t)y * src->stride,
-                                              dp + (size_t)y * dst->stride,
-                                              src->stride,
-                                              src->w,
-                                              sw,
-                                              dw_ctr,
-                                              d2,
-                                              rt == TBIL_CWMEDIAN,
-                                              cw_w);
+        } else if (y_inner && (rt == TBIL_MEDIAN || rt == TBIL_CWMEDIAN)) {
+            if (diameter == 3) {
+                tbil_store(dst, 0, y, tbil_eval_pixel(src, 0, y, diameter, sw, dw_ctr, d2, rt, cw_w, pmax, hist));
+                if (!src->highbd) {
+                    const uint8_t* sp = (const uint8_t*)src->data;
+                    uint8_t*       dp = (uint8_t*)dst->data;
+                    svt_mcd_simd_tbil_med3_row_u8(sp + (size_t)(y - 1) * src->stride,
+                                                  sp + (size_t)y * src->stride,
+                                                  dp + (size_t)y * dst->stride,
+                                                  src->stride,
+                                                  src->w,
+                                                  sw,
+                                                  dw_ctr,
+                                                  d2,
+                                                  rt == TBIL_CWMEDIAN,
+                                                  cw_w);
+                } else {
+                    const uint16_t* sp = (const uint16_t*)src->data;
+                    uint16_t*       dp = (uint16_t*)dst->data;
+                    svt_mcd_simd_tbil_med3_row_u16(sp + (size_t)(y - 1) * src->stride,
+                                                   sp + (size_t)y * src->stride,
+                                                   dp + (size_t)y * dst->stride,
+                                                   src->stride,
+                                                   src->w,
+                                                   sw,
+                                                   dw_ctr,
+                                                   d2,
+                                                   rt == TBIL_CWMEDIAN,
+                                                   cw_w);
+                }
+                tbil_store(
+                    dst, w - 1, y, tbil_eval_pixel(src, w - 1, y, diameter, sw, dw_ctr, d2, rt, cw_w, pmax, hist));
             } else {
-                const uint16_t* sp = (const uint16_t*)src->data;
-                uint16_t*       dp = (uint16_t*)dst->data;
-                svt_mcd_simd_tbil_med3_row_u16(sp + (size_t)(y - 1) * src->stride,
-                                               sp + (size_t)y * src->stride,
-                                               dp + (size_t)y * dst->stride,
-                                               src->stride,
-                                               src->w,
-                                               sw,
-                                               dw_ctr,
-                                               d2,
-                                               rt == TBIL_CWMEDIAN,
-                                               cw_w);
+                for (int32_t x = 0; x < radius; ++x) {
+                    tbil_store(dst, x, y, tbil_eval_pixel(src, x, y, diameter, sw, dw_ctr, d2, rt, cw_w, pmax, hist));
+                }
+                if (!src->highbd) {
+                    const uint8_t* sp = (const uint8_t*)src->data;
+                    uint8_t*       dp = (uint8_t*)dst->data;
+                    svt_mcd_simd_tbil_med_row_u8(sp + (size_t)(y - radius) * src->stride,
+                                                 sp + (size_t)y * src->stride,
+                                                 dp + (size_t)y * dst->stride,
+                                                 src->stride,
+                                                 src->w,
+                                                 diameter,
+                                                 sw,
+                                                 dw_ctr,
+                                                 d2,
+                                                 rt == TBIL_CWMEDIAN,
+                                                 cw_w,
+                                                 hist);
+                } else {
+                    const uint16_t* sp = (const uint16_t*)src->data;
+                    uint16_t*       dp = (uint16_t*)dst->data;
+                    svt_mcd_simd_tbil_med_row_u16(sp + (size_t)(y - radius) * src->stride,
+                                                  sp + (size_t)y * src->stride,
+                                                  dp + (size_t)y * dst->stride,
+                                                  src->stride,
+                                                  src->w,
+                                                  diameter,
+                                                  sw,
+                                                  dw_ctr,
+                                                  d2,
+                                                  rt == TBIL_CWMEDIAN,
+                                                  cw_w,
+                                                  pmax,
+                                                  hist);
+                }
+                for (int32_t x = w - radius; x < w; ++x) {
+                    tbil_store(dst, x, y, tbil_eval_pixel(src, x, y, diameter, sw, dw_ctr, d2, rt, cw_w, pmax, hist));
+                }
             }
-            tbil_store(dst, w - 1, y, tbil_eval_pixel(src, w - 1, y, diameter, sw, dw_ctr, d2, rt, cw_w, pmax));
         } else {
             for (int32_t x = 0; x < w; ++x) {
-                tbil_store(dst, x, y, tbil_eval_pixel(src, x, y, diameter, sw, dw_ctr, d2, rt, cw_w, pmax));
+                tbil_store(dst, x, y, tbil_eval_pixel(src, x, y, diameter, sw, dw_ctr, d2, rt, cw_w, pmax, hist));
             }
         }
     }
 
+    free(hist_heap);
+}
+
+int svt_mcd_tbil_plane_with_ctx_pool(const McdTbilCtx* ctx, uint32_t plane_idx, const McdPlane* src, McdPlane* dst,
+                                     McdPool* workers) {
+    if (!ctx || plane_idx >= 3 || !src || !dst || !src->data || !dst->data || src->w != dst->w || src->h != dst->h ||
+        src->highbd != dst->highbd) {
+        return MCD_ERR_PARAM;
+    }
+    const int32_t w        = (int32_t)src->w;
+    const int32_t h        = (int32_t)src->h;
+    const int32_t diameter = ctx->cfg.diameter[plane_idx];
+    const int32_t radius   = diameter >> 1;
+
+    if (w < diameter || h < diameter) {
+        const size_t esz = src->highbd ? sizeof(uint16_t) : sizeof(uint8_t);
+        for (int32_t y = 0; y < h; ++y) {
+            memcpy((uint8_t*)dst->data + (size_t)y * dst->stride * esz,
+                   (const uint8_t*)src->data + (size_t)y * src->stride * esz,
+                   (size_t)w * esz);
+        }
+        return MCD_SUCCESS;
+    }
+
+    const int32_t dw_half = ctx->pixel_max * (ctx->cfg.d2 ? 2 : 1);
+    TbilStripeCtx sc;
+    sc.src      = src;
+    sc.dst      = dst;
+    sc.w        = w;
+    sc.h        = h;
+    sc.diameter = diameter;
+    sc.radius   = radius;
+    sc.sw       = ctx->spatial_weights[plane_idx];
+    sc.dw_ctr   = ctx->diff_weights[plane_idx] + dw_half;
+    sc.cw_w     = ctx->cw_weight[plane_idx];
+    sc.d2       = ctx->cfg.d2;
+    sc.rt       = ctx->cfg.restype;
+    sc.pmax     = ctx->pixel_max;
+
+    const uint32_t grain = (diameter >= 7 || sc.rt == TBIL_MLR) ? 8u : 16u;
+    svt_mcd_pool_parallel_for(workers, (uint32_t)h, grain, tbil_row_stripe_worker, &sc);
     return MCD_SUCCESS;
+}
+
+int svt_mcd_tbil_plane_with_ctx(const McdTbilCtx* ctx, uint32_t plane_idx, const McdPlane* src, McdPlane* dst) {
+    return svt_mcd_tbil_plane_with_ctx_pool(ctx, plane_idx, src, dst, NULL);
 }

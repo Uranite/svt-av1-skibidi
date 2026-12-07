@@ -102,6 +102,9 @@ RTCD_EXTERN int(*svt_mcd_simd_mask_merge)(const McdPlane* src_planes, const McdP
                             uint32_t chroma_loc);
 RTCD_EXTERN int(*svt_mcd_simd_dfttest_plane_with_ctx)(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
                                         uint32_t bitdepth);
+RTCD_EXTERN void(*svt_mcd_simd_dfttest_band)(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw,
+                                 uint32_t ph, int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start,
+                                 uint32_t y_end, float* acc, float* fft_buf);
 RTCD_EXTERN void(*svt_mcd_simd_cas_row_u8)(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst,
                                 uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
 RTCD_EXTERN void(*svt_mcd_simd_cas_row_u16)(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
@@ -118,6 +121,13 @@ RTCD_EXTERN void(*svt_mcd_simd_tbil_med3_row_u8)(const uint8_t* src_top, const u
 RTCD_EXTERN void(*svt_mcd_simd_tbil_med3_row_u16)(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst,
                                        uint32_t stride, uint32_t width, const double* spatial_w,
                                        const double* diff_w_center, bool d2, bool cw, double cw_weight);
+RTCD_EXTERN void(*svt_mcd_simd_tbil_med_row_u8)(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst,
+                                      uint32_t stride, uint32_t width, int32_t diameter, const double* spatial_w,
+                                      const double* diff_w_center, bool d2, bool cw, double cw_weight, double* hist);
+RTCD_EXTERN void(*svt_mcd_simd_tbil_med_row_u16)(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst,
+                                       uint32_t stride, uint32_t width, int32_t diameter, const double* spatial_w,
+                                       const double* diff_w_center, bool d2, bool cw, double cw_weight,
+                                       int32_t pixel_max, double* hist);
 #endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 
 

@@ -116,6 +116,12 @@ void mcd_avx512_halfpel_v_u16(const uint16_t* src, uint32_t sstride, uint32_t w,
                                 uint16_t* dst, uint32_t dstride, uint32_t maxval);
 int mcd_avx512_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
                                         uint32_t bitdepth);
+void mcd_avx2_dfttest_band(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph,
+                           int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end, float* acc,
+                           float* fft_buf);
+void mcd_avx512_dfttest_band(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph,
+                             int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end, float* acc,
+                             float* fft_buf);
 void mcd_avx2_cas_row_u8(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width,
                          float sharp_weight, int32_t limit, int32_t peak);
 void mcd_avx2_cas_row_u16(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst,
@@ -148,6 +154,18 @@ void mcd_avx512_tbil_med3_row_u8(const uint8_t* src_top, const uint8_t* src_cur,
 void mcd_avx512_tbil_med3_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
                                   uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2,
                                   bool cw, double cw_weight);
+void mcd_avx2_tbil_med_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+                              uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
+                              bool d2, bool cw, double cw_weight, double* hist);
+void mcd_avx2_tbil_med_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+                               uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
+                               bool d2, bool cw, double cw_weight, int32_t pixel_max, double* hist);
+void mcd_avx512_tbil_med_row_u8(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
+                                uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
+                                bool d2, bool cw, double cw_weight, double* hist);
+void mcd_avx512_tbil_med_row_u16(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride,
+                                 uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center,
+                                 bool d2, bool cw, double cw_weight, int32_t pixel_max, double* hist);
 #endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 #if defined ARCH_X86_64
 #define AOM_ARCH_X86_64 ARCH_X86_64
@@ -792,22 +810,32 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
 #if defined(ARCH_X86_64) && EN_AVX512_SUPPORT
     if (mcd_no_simd) {
         SET_ONLY_C(svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c);
+        SET_ONLY_C(svt_mcd_simd_dfttest_band, svt_mcd_simd_dfttest_band_c);
     } else {
         SET_AVX2_AVX512(svt_mcd_simd_dfttest_plane_with_ctx,
                         svt_mcd_simd_dfttest_plane_with_ctx_c,
                         svt_mcd_avx2_dfttest_plane_with_ctx,
                         mcd_avx512_dfttest_plane_with_ctx);
+        SET_AVX2_AVX512(svt_mcd_simd_dfttest_band,
+                        svt_mcd_simd_dfttest_band_c,
+                        mcd_avx2_dfttest_band,
+                        mcd_avx512_dfttest_band);
     }
 #elif defined(ARCH_X86_64)
     if (mcd_no_simd) {
         SET_ONLY_C(svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c);
+        SET_ONLY_C(svt_mcd_simd_dfttest_band, svt_mcd_simd_dfttest_band_c);
     } else {
         SET_AVX2(svt_mcd_simd_dfttest_plane_with_ctx,
                  svt_mcd_simd_dfttest_plane_with_ctx_c,
                  svt_mcd_avx2_dfttest_plane_with_ctx);
+        SET_AVX2(svt_mcd_simd_dfttest_band,
+                 svt_mcd_simd_dfttest_band_c,
+                 mcd_avx2_dfttest_band);
     }
 #else
     SET_ONLY_C(svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c);
+    SET_ONLY_C(svt_mcd_simd_dfttest_band, svt_mcd_simd_dfttest_band_c);
 #endif
 #if defined(ARCH_X86_64) && EN_AVX512_SUPPORT
     if (mcd_no_simd) {
@@ -836,6 +864,8 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
         SET_ONLY_C(svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c);
         SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c);
         SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c);
+        SET_ONLY_C(svt_mcd_simd_tbil_med_row_u8, svt_mcd_simd_tbil_med_row_u8_c);
+        SET_ONLY_C(svt_mcd_simd_tbil_med_row_u16, svt_mcd_simd_tbil_med_row_u16_c);
     } else {
         SET_AVX2_AVX512(svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c, mcd_avx2_tbil_mean_row_u8,
                         mcd_avx512_tbil_mean_row_u8);
@@ -845,6 +875,10 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
                         mcd_avx512_tbil_med3_row_u8);
         SET_AVX2_AVX512(svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c, mcd_avx2_tbil_med3_row_u16,
                         mcd_avx512_tbil_med3_row_u16);
+        SET_AVX2_AVX512(svt_mcd_simd_tbil_med_row_u8, svt_mcd_simd_tbil_med_row_u8_c, mcd_avx2_tbil_med_row_u8,
+                        mcd_avx512_tbil_med_row_u8);
+        SET_AVX2_AVX512(svt_mcd_simd_tbil_med_row_u16, svt_mcd_simd_tbil_med_row_u16_c, mcd_avx2_tbil_med_row_u16,
+                        mcd_avx512_tbil_med_row_u16);
     }
 #elif defined(ARCH_X86_64)
     if (mcd_no_simd) {
@@ -852,17 +886,23 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
         SET_ONLY_C(svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c);
         SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c);
         SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c);
+        SET_ONLY_C(svt_mcd_simd_tbil_med_row_u8, svt_mcd_simd_tbil_med_row_u8_c);
+        SET_ONLY_C(svt_mcd_simd_tbil_med_row_u16, svt_mcd_simd_tbil_med_row_u16_c);
     } else {
         SET_AVX2(svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c, mcd_avx2_tbil_mean_row_u8);
         SET_AVX2(svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c, mcd_avx2_tbil_mean_row_u16);
         SET_AVX2(svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c, mcd_avx2_tbil_med3_row_u8);
         SET_AVX2(svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c, mcd_avx2_tbil_med3_row_u16);
+        SET_AVX2(svt_mcd_simd_tbil_med_row_u8, svt_mcd_simd_tbil_med_row_u8_c, mcd_avx2_tbil_med_row_u8);
+        SET_AVX2(svt_mcd_simd_tbil_med_row_u16, svt_mcd_simd_tbil_med_row_u16_c, mcd_avx2_tbil_med_row_u16);
     }
 #else
     SET_ONLY_C(svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c);
     SET_ONLY_C(svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c);
     SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c);
     SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c);
+    SET_ONLY_C(svt_mcd_simd_tbil_med_row_u8, svt_mcd_simd_tbil_med_row_u8_c);
+    SET_ONLY_C(svt_mcd_simd_tbil_med_row_u16, svt_mcd_simd_tbil_med_row_u16_c);
 #endif
 #endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 
