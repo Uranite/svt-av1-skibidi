@@ -18,6 +18,15 @@ extern "C" {
 
 namespace {
 
+static EbCpuFlags mcd_test_hw_cpu_flags() {
+#if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
+    return svt_aom_get_cpu_flags_to_use();
+#else
+    return 0;
+#endif
+}
+
+
 static uint32_t lcg_next(uint32_t& s) {
     s = s * 1664525u + 1013904223u;
     return s;
@@ -134,8 +143,8 @@ struct PaddedFrame {
 };
 
 struct RtcdGuard {
-    RtcdGuard() { svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags()); }
-    ~RtcdGuard() { svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags()); }
+    RtcdGuard() { svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags()); }
+    ~RtcdGuard() { svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags()); }
 };
 
 TEST(McDenoiseMeTest, SadAndSatdAvx2MatchesScalarExact) {
@@ -167,7 +176,7 @@ TEST(McDenoiseMeTest, SadAndSatdAvx2MatchesScalarExact) {
         const uint64_t sad8_c  = svt_mcd_simd_sad_u8u8(a8.data(), cs, b8.data(), rs, w, h, 0);
         const uint64_t sad16_c = svt_mcd_simd_sad_u16u16(a16.data(), cs, b16.data(), rs, w, h, 0);
 
-        svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+        svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
         const uint64_t sad8_a  = svt_mcd_simd_sad_u8u8(a8.data(), cs, b8.data(), rs, w, h, 0);
         const uint64_t sad16_a = svt_mcd_simd_sad_u16u16(a16.data(), cs, b16.data(), rs, w, h, 0);
         EXPECT_EQ(sad8_a, sad8_c) << "sad_u8u8 " << w << "x" << h;
@@ -192,7 +201,7 @@ TEST(McDenoiseMeTest, SadAndSatdAvx2MatchesScalarExact) {
             const uint64_t satd8_c  = svt_mcd_simd_satd_u8u8(a8.data(), cs, b8.data(), rs, w, h, 0);
             const uint64_t satd12_c = svt_mcd_simd_satd_u16u16(a12.data(), cs, b12.data(), rs, w, h, 0);
 
-            svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+            svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
             const uint64_t satd8_a  = svt_mcd_simd_satd_u8u8(a8.data(), cs, b8.data(), rs, w, h, 0);
             const uint64_t satd12_a = svt_mcd_simd_satd_u16u16(a12.data(), cs, b12.data(), rs, w, h, 0);
             EXPECT_EQ(satd8_a, satd8_c) << "satd_u8u8 " << w << "x" << h;
@@ -368,7 +377,7 @@ TEST(McDenoiseMeTest, AnalyseAndRecalcAvx2MatchesScalarBitExact) {
                   MCD_SUCCESS);
         ASSERT_EQ(svt_mcd_me_recalculate_cfg(&cur.fr, &ref.fr, &rc, &pipe.degrain, nullptr, res_c), MCD_SUCCESS);
 
-        svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+        svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
         McdMeResult* res_a = nullptr;
         ASSERT_EQ(svt_mcd_me_analyze_cfg(&cur.fr, &ref.fr, 1, &pipe.analyse, &pipe.degrain, nullptr, &res_a),
                   MCD_SUCCESS);
@@ -503,7 +512,7 @@ TEST(McDenoiseMeTest, CoarseGridUsesAlignedDimensionNotRoundedUpPyramidAndMatche
     svt_aom_setup_common_rtcd_internal(0);
     ASSERT_EQ(svt_mcd_me_analyze_cfg(&cur.fr, &ref.fr, 1, &pipe.analyse, &pipe.degrain, nullptr, &res_c),
               MCD_SUCCESS);
-    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+    svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
 
     ASSERT_EQ(res_simd->n_blks_x, res_c->n_blks_x);
     ASSERT_EQ(res_simd->n_blks_y, res_c->n_blks_y);

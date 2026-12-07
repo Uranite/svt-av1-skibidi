@@ -13,6 +13,19 @@
 
 namespace {
 
+static EbCpuFlags mcd_test_hw_cpu_flags() {
+#if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
+    return svt_aom_get_cpu_flags_to_use();
+#else
+    return 0;
+#endif
+}
+
+struct ScopedRtcdRestore {
+    ~ScopedRtcdRestore() { svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags()); }
+};
+
+
 static uint32_t lcg(uint32_t* s) {
     *s = (*s) * 1664525u + 1013904223u;
     return *s;
@@ -41,7 +54,7 @@ TEST(McDenoiseCasTest, Avx2MatchesScalarBitExactAcrossDepthsAndWidths) {
                 for (float sh : sharps) {
                     svt_aom_setup_common_rtcd_internal(0);
                     ASSERT_EQ(svt_mcd_cas_plane(&ps, &pdc, sh, bd), MCD_SUCCESS);
-                    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+                    svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
                     ASSERT_EQ(svt_mcd_cas_plane(&ps, &pds, sh, bd), MCD_SUCCESS);
                     EXPECT_EQ(dst_c, dst_simd) << "bd=" << bd << " w=" << w << " sh=" << sh;
                 }
@@ -57,7 +70,7 @@ TEST(McDenoiseCasTest, Avx2MatchesScalarBitExactAcrossDepthsAndWidths) {
                 for (float sh : sharps) {
                     svt_aom_setup_common_rtcd_internal(0);
                     ASSERT_EQ(svt_mcd_cas_plane(&ps, &pdc, sh, bd), MCD_SUCCESS);
-                    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+                    svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
                     ASSERT_EQ(svt_mcd_cas_plane(&ps, &pds, sh, bd), MCD_SUCCESS);
                     EXPECT_EQ(dst_c, dst_simd) << "bd=" << bd << " w=" << w << " sh=" << sh;
                 }
@@ -72,7 +85,7 @@ TEST(McDenoiseCasTest, ConstantPlaneIsUnchangedAndZeroStaysZero) {
         std::vector<uint8_t> src(w * h, val), dst(w * h, 42);
         McdPlane             ps{w, h, w, false, src.data()};
         McdPlane             pd{w, h, w, false, dst.data()};
-        svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+        svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
         ASSERT_EQ(svt_mcd_cas_plane(&ps, &pd, 0.5f, 8), MCD_SUCCESS);
         EXPECT_EQ(src, dst) << "val=" << int(val);
     }
@@ -88,7 +101,7 @@ TEST(McDenoiseCasTest, IncreasesLocalContrastOnEdge) {
     }
     McdPlane ps{w, h, w, false, src.data()};
     McdPlane pd{w, h, w, false, dst.data()};
-    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+    svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
     ASSERT_EQ(svt_mcd_cas_plane(&ps, &pd, 1.0f, 8), MCD_SUCCESS);
     // x=8 step: dark 64 | bright 180; x=7 (64) adj 110 -> cas pushes down/held
     EXPECT_LE(dst[8 * w + 7], src[8 * w + 7]);
@@ -106,6 +119,7 @@ TEST(McDenoiseCasTest, RejectsNanSharpness) {
 }
 
 TEST(McDenoiseCasTest, AllSimdTiersMatchScalarBitExact) {
+    ScopedRtcdRestore rtcd_restore;
     struct Tier {
         EbCpuFlags  flags;
         const char* name;

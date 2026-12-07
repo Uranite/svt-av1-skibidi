@@ -18,6 +18,15 @@ extern "C" {
 
 namespace {
 
+static EbCpuFlags mcd_test_hw_cpu_flags() {
+#if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
+    return svt_aom_get_cpu_flags_to_use();
+#else
+    return 0;
+#endif
+}
+
+
 static uint32_t lcg_next(uint32_t& s) {
     s = s * 1664525u + 1013904223u;
     return s;
@@ -135,8 +144,8 @@ struct TestFrame {
 };
 
 struct RtcdGuard {
-    RtcdGuard() { svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags()); }
-    ~RtcdGuard() { svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags()); }
+    RtcdGuard() { svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags()); }
+    ~RtcdGuard() { svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags()); }
 };
 
 TEST(McDenoiseDegrainTest, Avx2MatchesScalarBitExactAcrossTrOverlapLimitAndDepths) {
@@ -220,7 +229,7 @@ TEST(McDenoiseDegrainTest, Avx2MatchesScalarBitExactAcrossTrOverlapLimitAndDepth
                                             &pipe.degrain, pl_c),
                   MCD_SUCCESS);
 
-        svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+        svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
         ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs.data(), results.data(), deltas.data(), n_refs,
                                             &pipe.degrain, pl_a),
                   MCD_SUCCESS);
@@ -550,7 +559,7 @@ TEST(McDenoiseDegrainTest, FractionalLimitRoundingToZeroClampsToSource) {
             }
 
             for (int use_simd : {0, 1}) {
-                svt_aom_setup_common_rtcd_internal(use_simd ? svt_aom_get_cpu_flags() : 0);
+                svt_aom_setup_common_rtcd_internal(use_simd ? mcd_test_hw_cpu_flags() : 0);
                 ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs, results, deltas, 1, &pipe.degrain, dst),
                           MCD_SUCCESS);
                 for (uint32_t p = 0; p < 3; ++p) {

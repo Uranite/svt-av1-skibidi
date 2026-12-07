@@ -12,6 +12,19 @@
 
 namespace {
 
+static EbCpuFlags mcd_test_hw_cpu_flags() {
+#if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
+    return svt_aom_get_cpu_flags_to_use();
+#else
+    return 0;
+#endif
+}
+
+struct ScopedRtcdRestore {
+    ~ScopedRtcdRestore() { svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags()); }
+};
+
+
 static uint32_t lcg(uint32_t* s) {
     *s = (*s) * 1664525u + 1013904223u;
     return *s;
@@ -83,7 +96,7 @@ TEST(McDenoiseDfttestTest, Avx2MatchesScalarBitExactAcrossAllFilterTypesAndSteps
         McdPlane             p8v{w, h, w, false, d8_s.data()};
         svt_aom_setup_common_rtcd_internal(0);
         ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p8s, &p8c, 8), MCD_SUCCESS);
-        svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+        svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
         ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p8s, &p8v, 8), MCD_SUCCESS);
         EXPECT_EQ(d8_c, d8_s) << "8-bit ftype=" << tc.ftype << " f0beta=" << tc.f0beta << " sosize=" << tc.sosize;
 
@@ -93,7 +106,7 @@ TEST(McDenoiseDfttestTest, Avx2MatchesScalarBitExactAcrossAllFilterTypesAndSteps
         McdPlane              p10v{w, h, w, true, d10_s.data()};
         svt_aom_setup_common_rtcd_internal(0);
         ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p10s, &p10c, 10), MCD_SUCCESS);
-        svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+        svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
         ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p10s, &p10v, 10), MCD_SUCCESS);
         EXPECT_EQ(d10_c, d10_s) << "10-bit ftype=" << tc.ftype << " f0beta=" << tc.f0beta;
 
@@ -120,7 +133,7 @@ TEST(McDenoiseDfttestTest, UnityGainWhenSigmaZeroAcrossBlockSizesAndWindows) {
         std::vector<uint8_t> dst(w * h, 0);
         McdPlane             ps{w, h, w, false, src.data()};
         McdPlane             pd{w, h, w, false, dst.data()};
-        svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+        svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
         ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &ps, &pd, 8), MCD_SUCCESS);
         EXPECT_EQ(src, dst) << "sbsize=" << sb;
         svt_mcd_dfttest_ctx_destroy(&ctx);
@@ -156,7 +169,7 @@ TEST(McDenoiseDfttestTest, ConstantSlocationMatchesScalarSigmaBitExact) {
     McdPlane             ps{w, h, w, false, src.data()};
     McdPlane             p_scalar{w, h, w, false, dst_scalar.data()};
     McdPlane             p_sloc{w, h, w, false, dst_sloc.data()};
-    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+    svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
     ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx_scalar, &ps, &p_scalar, 8), MCD_SUCCESS);
     ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx_sloc, &ps, &p_sloc, 8), MCD_SUCCESS);
     EXPECT_EQ(dst_scalar, dst_sloc);
@@ -192,7 +205,7 @@ TEST(McDenoiseDfttestTest, CenteredTilePhaseAndWholeSampleReflectionAcrossNonMod
         McdPlane pv{w, h, w, false, d_s.data()};
         svt_aom_setup_common_rtcd_internal(0);
         ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &ps, &pc, 8), MCD_SUCCESS);
-        svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+        svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
         ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &ps, &pv, 8), MCD_SUCCESS);
         EXPECT_EQ(d_c, d_s) << "dim=" << w << "x" << h;
     }
@@ -253,6 +266,7 @@ TEST(McDenoiseDfttestTest, RejectsNonDivisorHighOverlapAndValidatesFullRangePref
 }
 
 TEST(McDenoiseDfttestTest, AllSimdTiersMatchScalarBitExact) {
+    ScopedRtcdRestore rtcd_restore;
     struct Tier {
         EbCpuFlags  flags;
         const char* name;

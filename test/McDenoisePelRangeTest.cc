@@ -29,16 +29,22 @@ namespace {
 
 using svt_av1_test_tool::SVTRandom;
 
+static EbCpuFlags get_hw_cpu_flags() {
+#if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
+    return svt_aom_get_cpu_flags_to_use();
+#else
+    return 0;
+#endif
+}
+
 /* pelset/dfttest/mask-merge reach simd via RTCD; test env must init them (see test/TestEnv.c) */
 class McDenoiseSimdTest : public ::testing::Test {
   protected:
     void SetUp() override {
-#if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
-        EbCpuFlags cpu_flags = svt_aom_get_cpu_flags_to_use();
-#else
-        EbCpuFlags cpu_flags = 0;
-#endif
-        svt_aom_setup_common_rtcd_internal(cpu_flags);
+        svt_aom_setup_common_rtcd_internal(get_hw_cpu_flags());
+    }
+    void TearDown() override {
+        svt_aom_setup_common_rtcd_internal(get_hw_cpu_flags());
     }
 };
 
@@ -259,23 +265,20 @@ void compare_dft_scalar_and_avx2(uint32_t w, uint32_t h, uint32_t bitdepth,
 }
 
 TEST_F(McDenoiseSimdTest, Avx2DftMatchesScalarAcrossDepthsAndTails) {
-    if (svt_mcd_simd_disabled()) {
-        GTEST_SKIP() << "MCD_NO_SIMD is set";
-    }
-    const EbCpuFlags available = svt_aom_get_cpu_flags_to_use();
+    const EbCpuFlags available = get_hw_cpu_flags();
     if (!(available & EB_CPU_FLAGS_AVX2)) {
         GTEST_SKIP() << "AVX2 is unavailable on this host";
     }
 
     struct RestoreRtcd {
         ~RestoreRtcd() {
-            svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+            svt_aom_setup_common_rtcd_internal(get_hw_cpu_flags());
         }
     } restore;
 #if EN_AVX512_SUPPORT
     if (available & EB_CPU_FLAGS_AVX512F) {
         svt_aom_setup_common_rtcd_internal(available);
-        ASSERT_EQ(mcd_avx512_dfttest_plane_with_ctx,
+        ASSERT_EQ(svt_mcd_simd_dfttest_plane_with_ctx_avx512,
                   svt_mcd_simd_dfttest_plane_with_ctx);
     }
 #endif
@@ -286,7 +289,7 @@ TEST_F(McDenoiseSimdTest, Avx2DftMatchesScalarAcrossDepthsAndTails) {
               svt_mcd_simd_dfttest_plane_with_ctx);
 #endif
     svt_aom_setup_common_rtcd_internal(EB_CPU_FLAGS_AVX2);
-    ASSERT_EQ(svt_mcd_avx2_dfttest_plane_with_ctx,
+    ASSERT_EQ(svt_mcd_simd_dfttest_plane_with_ctx_avx2,
               svt_mcd_simd_dfttest_plane_with_ctx);
 
     struct FrameSize {
@@ -366,7 +369,7 @@ TEST_F(McDenoiseSimdTest, InPlaceMatchesOutOfPlace) {
 
 TEST_F(McDenoiseSimdTest, MaskMergeDispatchMatchesScalar) {
 #if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
-    const EbCpuFlags cpu_flags = svt_aom_get_cpu_flags_to_use();
+    const EbCpuFlags cpu_flags = get_hw_cpu_flags();
 #else
     const EbCpuFlags cpu_flags = 0;
 #endif
@@ -434,7 +437,7 @@ TEST_F(McDenoiseSimdTest, MixedDepthSadCDispatchDoesNotRecurse) {
 #endif
 
 #if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
-    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+    svt_aom_setup_common_rtcd_internal(get_hw_cpu_flags());
 #else
     svt_aom_setup_common_rtcd_internal(0);
 #endif
@@ -467,13 +470,13 @@ TEST_F(McDenoiseSimdTest, PyramidRfilterAvx2MatchesScalarBitExact) {
                 McdPyramid* pyr_simd = nullptr;
                 McdPyramid* pyr_c = nullptr;
 #if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
-                svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+                svt_aom_setup_common_rtcd_internal(get_hw_cpu_flags());
 #endif
                 ASSERT_EQ(MCD_SUCCESS, svt_mcd_pyramid_create_ex(&src, 1, 16, 8, 4, rf, &pyr_simd));
                 svt_aom_setup_common_rtcd_internal(0);
                 ASSERT_EQ(MCD_SUCCESS, svt_mcd_pyramid_create_ex(&src, 1, 16, 8, 4, rf, &pyr_c));
 #if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
-                svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+                svt_aom_setup_common_rtcd_internal(get_hw_cpu_flags());
 #endif
                 ASSERT_EQ(svt_mcd_pyramid_levels(pyr_c), svt_mcd_pyramid_levels(pyr_simd));
                 for (uint32_t l = 1; l < svt_mcd_pyramid_levels(pyr_c); ++l) {
@@ -519,13 +522,13 @@ TEST_F(McDenoiseSimdTest, PelSetSharpAndPel124Avx2MatchesScalarBitExact) {
                 McdPelSet* ps_simd = nullptr;
                 McdPelSet* ps_c = nullptr;
 #if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
-                svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+                svt_aom_setup_common_rtcd_internal(get_hw_cpu_flags());
 #endif
                 ASSERT_EQ(MCD_SUCCESS, svt_mcd_pelset_create_ex(&src, 1, bd, 12, 8, pel, sharp, nullptr, &ps_simd));
                 svt_aom_setup_common_rtcd_internal(0);
                 ASSERT_EQ(MCD_SUCCESS, svt_mcd_pelset_create_ex(&src, 1, bd, 12, 8, pel, sharp, nullptr, &ps_c));
 #if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
-                svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+                svt_aom_setup_common_rtcd_internal(get_hw_cpu_flags());
 #endif
                 EXPECT_EQ(pel, svt_mcd_pelset_pel(ps_simd));
                 std::vector<uint16_t> out_simd((size_t)w * h);
@@ -602,7 +605,7 @@ TEST_F(McDenoiseSimdTest, HalfPelBicubicAndWienerBordersMatchMvutensilsAcrossSim
                     std::fill(dst_c.begin(), dst_c.end(), 0x5A);
                     std::fill(dst_s.begin(), dst_s.end(), 0x5A);
                     svt_mcd_simd_pel_refine_u8_c(src.data(), stride, tw, th, dst_c.data(), stride, maxval, mode);
-                    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+                    svt_aom_setup_common_rtcd_internal(get_hw_cpu_flags());
                     svt_mcd_simd_pel_refine_u8(src.data(), stride, tw, th, dst_s.data(), stride, maxval, mode);
                     EXPECT_EQ(dst_c, dst_s) << "bd=8 tw=" << tw << " th=" << th << " mode=" << mode;
                     if (tw >= 7u && (mode == MCD_PEL_WIENER_H || mode == MCD_PEL_BICUB_H)) {
@@ -637,7 +640,7 @@ TEST_F(McDenoiseSimdTest, HalfPelBicubicAndWienerBordersMatchMvutensilsAcrossSim
                     std::fill(dst_c.begin(), dst_c.end(), 0x123);
                     std::fill(dst_s.begin(), dst_s.end(), 0x123);
                     svt_mcd_simd_pel_refine_u16_c(src.data(), stride, tw, th, dst_c.data(), stride, maxval, mode);
-                    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+                    svt_aom_setup_common_rtcd_internal(get_hw_cpu_flags());
                     svt_mcd_simd_pel_refine_u16(src.data(), stride, tw, th, dst_s.data(), stride, maxval, mode);
                     EXPECT_EQ(dst_c, dst_s) << "bd=" << bd << " tw=" << tw << " th=" << th << " mode=" << mode;
                     if (tw >= 7u && mode == MCD_PEL_WIENER_H) {
@@ -653,7 +656,7 @@ TEST_F(McDenoiseSimdTest, HalfPelBicubicAndWienerBordersMatchMvutensilsAcrossSim
 
 TEST_F(McDenoiseSimdTest, MaskMergeFullRangeAndChromaLocMatchesScalar) {
 #if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
-    const EbCpuFlags cpu_flags = svt_aom_get_cpu_flags_to_use();
+    const EbCpuFlags cpu_flags = get_hw_cpu_flags();
 #else
     const EbCpuFlags cpu_flags = 0;
 #endif
@@ -733,7 +736,7 @@ TEST_F(McDenoiseSimdTest, AllSimdTiersMatchScalarBitExact) {
         {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_SSSE3 | EB_CPU_FLAGS_SSE4_1 | EB_CPU_FLAGS_AVX2 | EB_CPU_FLAGS_AVX512F,
          "AVX512"},
     };
-    const EbCpuFlags hw_flags = svt_aom_get_cpu_flags_to_use();
+    const EbCpuFlags hw_flags = get_hw_cpu_flags();
 #elif defined(ARCH_AARCH64)
     const Tier tiers[] = {
         {EB_CPU_FLAGS_NEON, "NEON"},
@@ -744,7 +747,7 @@ TEST_F(McDenoiseSimdTest, AllSimdTiersMatchScalarBitExact) {
              EB_CPU_FLAGS_SVE2,
          "SVE2"},
     };
-    const EbCpuFlags hw_flags = svt_aom_get_cpu_flags_to_use();
+    const EbCpuFlags hw_flags = get_hw_cpu_flags();
 #else
     const Tier       tiers[]  = {{0, "C"}};
     const EbCpuFlags hw_flags = 0;

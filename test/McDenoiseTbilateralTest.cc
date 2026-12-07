@@ -12,6 +12,19 @@
 
 namespace {
 
+static EbCpuFlags mcd_test_hw_cpu_flags() {
+#if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
+    return svt_aom_get_cpu_flags_to_use();
+#else
+    return 0;
+#endif
+}
+
+struct ScopedRtcdRestore {
+    ~ScopedRtcdRestore() { svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags()); }
+};
+
+
 static uint32_t lcg(uint32_t* s) {
     *s = (*s) * 1664525u + 1013904223u;
     return *s;
@@ -67,7 +80,7 @@ TEST(McDenoiseTbilateralTest, Avx2MatchesScalarBitExactAcrossModesAndDepths) {
                     McdPlane             pds{w, h, w, false, ds.data()};
                     svt_aom_setup_common_rtcd_internal(0);
                     ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pdc), MCD_SUCCESS);
-                    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+                    svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
                     ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pds), MCD_SUCCESS);
                     EXPECT_EQ(dc, ds) << "bd=" << bd << " w=" << w << " rt=" << cfg.restype << " d2=" << cfg.d2;
                 } else {
@@ -81,7 +94,7 @@ TEST(McDenoiseTbilateralTest, Avx2MatchesScalarBitExactAcrossModesAndDepths) {
                     McdPlane              pds{w, h, w, true, ds.data()};
                     svt_aom_setup_common_rtcd_internal(0);
                     ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pdc), MCD_SUCCESS);
-                    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+                    svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
                     ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pds), MCD_SUCCESS);
                     EXPECT_EQ(dc, ds) << "bd=" << bd << " w=" << w << " rt=" << cfg.restype << " d2=" << cfg.d2;
                 }
@@ -101,7 +114,7 @@ TEST(McDenoiseTbilateralTest, AllResTypesPreserveConstantPlaneAndSuppressImpulse
         std::vector<uint8_t> flat(w * h, 120), out(w * h, 0);
         McdPlane             ps{w, h, w, false, flat.data()};
         McdPlane             pd{w, h, w, false, out.data()};
-        svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+        svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
         ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pd), MCD_SUCCESS);
         EXPECT_EQ(flat, out) << "restype=" << rt;
 
@@ -130,7 +143,7 @@ TEST(McDenoiseTbilateralTest, CwMedianUsesZeroDiffWeightAndValidatesParams) {
     McdTbilCtx* ctx_cw  = nullptr;
     ASSERT_EQ(svt_mcd_tbil_ctx_create(&cfg_med, 8, &ctx_med), MCD_SUCCESS);
     ASSERT_EQ(svt_mcd_tbil_ctx_create(&cfg_cw, 8, &ctx_cw), MCD_SUCCESS);
-    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+    svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
     ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx_med, 0, &ps, &p_med), MCD_SUCCESS);
     ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx_cw, 0, &ps, &p_cw), MCD_SUCCESS);
     EXPECT_EQ(out_med[4 * w + 4], 100);
@@ -158,6 +171,7 @@ TEST(McDenoiseTbilateralTest, CwMedianUsesZeroDiffWeightAndValidatesParams) {
 }
 
 TEST(McDenoiseTbilateralTest, AllSimdTiersMatchScalarBitExact) {
+    ScopedRtcdRestore rtcd_restore;
     struct Tier {
         EbCpuFlags  flags;
         const char* name;
