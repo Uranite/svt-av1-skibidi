@@ -22,6 +22,22 @@
 #define mcd_merge_plane512 mcd_avx512_merge_plane512
 
 #if EN_AVX512_SUPPORT
+void mcd_avx512_fetch_u8_row(const uint8_t* row, uint16_t* dst, uint32_t w) {
+    uint32_t x = 0;
+    for (; x + 32u <= w; x += 32u) {
+        _mm512_storeu_si512((void*)(dst + x),
+                            _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(row + x))));
+    }
+    if (x + 16u <= w) {
+        _mm256_storeu_si256((__m256i*)(void*)(dst + x),
+                            _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(const void*)(row + x))));
+        x += 16u;
+    }
+    for (; x < w; ++x) {
+        dst[x] = (uint16_t)row[x];
+    }
+}
+
 static void mcd_merge_mask_row512(const McdPlane* yl, uint32_t ly, uint32_t* dst, const uint16_t* lut, uint32_t pmax) {
     if (yl->highbd) {
         const uint16_t* row = (const uint16_t*)yl->data + (size_t)ly * yl->stride;

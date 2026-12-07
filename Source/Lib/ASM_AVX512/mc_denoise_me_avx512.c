@@ -33,6 +33,8 @@ uint64_t mcd_avx2_sad_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32
                            uint64_t bound);
 uint64_t mcd_avx2_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
                              uint64_t bound);
+uint64_t mcd_avx2_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+                            uint64_t bound);
 uint64_t mcd_avx2_satd_u8u8(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
                             uint64_t bound);
 uint64_t mcd_avx2_satd_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
@@ -97,6 +99,43 @@ uint64_t mcd_avx512_sad_u16u16(const uint16_t* a, int32_t sa, const uint16_t* b,
         b += sb;
     }
     return tail + (uint64_t)(uint32_t)_mm512_reduce_add_epi32(vacc);
+}
+
+uint64_t mcd_avx512_sad_u8u16(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+                              uint64_t bound) {
+    if (w < 32u || (uint64_t)w * h > 32768ull) {
+        return mcd_avx2_sad_u8u16(a, sa, b, sb, w, h, bound);
+    }
+    const __m512i z    = _mm512_setzero_si512();
+    __m512i       vacc = z;
+    uint64_t      tail = 0;
+    for (uint32_t y = 0; y < h; ++y) {
+        uint32_t x = 0;
+        for (; x + 32u <= w; x += 32u) {
+            const __m512i va = _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(a + x)));
+            const __m512i vb = _mm512_loadu_si512((const void*)(b + x));
+            const __m512i d  = _mm512_or_si512(_mm512_subs_epu16(va, vb), _mm512_subs_epu16(vb, va));
+            vacc             = _mm512_add_epi32(vacc, _mm512_unpacklo_epi16(d, z));
+            vacc             = _mm512_add_epi32(vacc, _mm512_unpackhi_epi16(d, z));
+        }
+        if (x < w) {
+            tail += mcd_avx2_sad_u8u16(a + x, sa, b + x, sb, w - x, 1u, 0);
+        }
+        if (bound && (y & 3u) == 3u) {
+            const uint64_t so_far = tail + (uint64_t)(uint32_t)_mm512_reduce_add_epi32(vacc);
+            if (so_far >= bound) {
+                return so_far;
+            }
+        }
+        a += sa;
+        b += sb;
+    }
+    return tail + (uint64_t)(uint32_t)_mm512_reduce_add_epi32(vacc);
+}
+
+uint64_t mcd_avx512_sad_u16u8(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h,
+                              uint64_t bound) {
+    return mcd_avx512_sad_u8u16(b, sb, a, sa, w, h, bound);
 }
 
 static inline __m512i satd_32x4_u8_arrange(const uint8_t* p) {
