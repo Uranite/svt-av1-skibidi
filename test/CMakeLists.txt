@@ -86,6 +86,7 @@ set(arch_neutral_files
 if(ENABLE_GPL_MVUTENSILS)
   list(APPEND arch_neutral_files
       McDenoiseCasTest.cc
+      McDenoiseArchTest.cc
       McDenoiseChainTest.cc
       McDenoiseDfttestTest.cc
       McDenoiseDegrainTest.cc

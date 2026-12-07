@@ -375,6 +375,30 @@ TEST(McDenoisePipelineApiTest, AllIntraHoldsFutureFramesForFrameZero) {
     EXPECT_NE(pkt0_tr1, pkt0_tr2);
 }
 
+static constexpr const char* kFlagshipTargetChain =
+    "pre=tbilateral(diameter=11,sdev=1.4,idev=40.0,cs=3.0,restype=2,d2=1);"
+    "comp=cas(sharpness=0.25);"
+    "super(pel=4,hpad=16,vpad=16,rfilter=2);"
+    "analyse(blksize=64,overlap=32,search=3,searchparam=2,truemotion=1);"
+    "recalc(blksize=32,overlap=16,search=3,searchparam=2);"
+    "recalc(blksize=16,overlap=8,search=3,searchparam=2);"
+    "recalc(blksize=8,overlap=4,search=3,searchparam=2);"
+    "recalc(blksize=4,overlap=2,search=3,searchparam=2);"
+    "degrain(tr=3,thsad=350,thscd1=400)";
+
+TEST(McDenoisePipelineApiTest, FlagshipTargetChainDeterminismAndSimdParity) {
+    std::vector<uint8_t> bs_lp1, bs_lp4, bs_c;
+    McDenoiseParam p_lp1{"FlagshipLp1", RANDOM_ACCESS, 10, 1, false, 10, kFlagshipTargetChain, 0, UINT64_MAX};
+    McDenoiseParam p_lp4{"FlagshipLp4", RANDOM_ACCESS, 10, 4, false, 10, kFlagshipTargetChain, 0, UINT64_MAX};
+    McDenoiseParam p_c{"FlagshipScalar", RANDOM_ACCESS, 10, 4, false, 10, kFlagshipTargetChain, 0, 0};
+
+    ASSERT_TRUE(encode_mc_denoise(p_lp1, &bs_lp1));
+    ASSERT_TRUE(encode_mc_denoise(p_lp4, &bs_lp4));
+    ASSERT_TRUE(encode_mc_denoise(p_c, &bs_c));
+    EXPECT_EQ(bs_lp1, bs_lp4);
+    EXPECT_EQ(bs_lp4, bs_c);
+}
+
 #else /* !CONFIG_ENABLE_GPL_MVUTENSILS */
 
 TEST(McDenoiseDisabledApiTest, RejectsMcDenoiseInBsdCleanBuild) {
