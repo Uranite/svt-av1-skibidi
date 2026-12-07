@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "mc_denoise.h"
+#include "mc_denoise_internal.h"
 #include "mc_denoise_simd.h"
 #include "common_dsp_rtcd.h"
 
@@ -256,14 +257,15 @@ void svt_mcd_simd_reduce_row_u16_c(const uint16_t* src, uint32_t sstride, uint32
 }
 
 struct McdPyramid {
-    uint32_t n_planes;
-    uint32_t n_levels;
-    uint32_t hpad;
-    uint32_t vpad;
-    uint32_t hpad_p[MCD_MAX_PLANES];
-    uint32_t vpad_p[MCD_MAX_PLANES];
-    McdPlane planes[MCD_MAX_PLANES][MCD_PYR_MAX_LEVELS];
-    void*    bufs[MCD_MAX_PLANES][MCD_PYR_MAX_LEVELS]; // null at level 0
+    uint32_t    n_planes;
+    uint32_t    n_levels;
+    uint32_t    hpad;
+    uint32_t    vpad;
+    uint32_t    hpad_p[MCD_MAX_PLANES];
+    uint32_t    vpad_p[MCD_MAX_PLANES];
+    McdPlane    planes[MCD_MAX_PLANES][MCD_PYR_MAX_LEVELS];
+    void*       bufs[MCD_MAX_PLANES][MCD_PYR_MAX_LEVELS]; // null at level 0
+    McdBufPool* pool;
 };
 
 static inline uint32_t mcd_plane_dim_luma(uint32_t num_pixels, uint32_t ratio_uv, uint32_t pad) {
@@ -272,14 +274,72 @@ static inline uint32_t mcd_plane_dim_luma(uint32_t num_pixels, uint32_t ratio_uv
     return res > 0u ? res : 1u;
 }
 
+typedef struct McdPyrReduceCtx {
+    const McdPlane* sp;
+    void*           vis;
+    uint32_t        stride;
+    uint32_t        w2;
+    uint32_t        h2;
+    int32_t         rfilter;
+    size_t          sw2;
+    McdBufPool*     buf_pool;
+} McdPyrReduceCtx;
+
+static void mcd_pyr_reduce_worker(void* arg, uint32_t y_start, uint32_t y_end, uint32_t worker_id) {
+    (void)worker_id;
+    const McdPyrReduceCtx* c   = (const McdPyrReduceCtx*)arg;
+    const McdPlane*        sp  = c->sp;
+    uint16_t               tmp_stack[4096];
+    void*                  tmp_heap = NULL;
+    void*                  tmp      = tmp_stack;
+    if (c->sw2 > 4096u) {
+        tmp_heap = svt_mcd_buf_pool_acquire(c->buf_pool, c->sw2 * sizeof(uint16_t));
+        tmp      = tmp_heap;
+    }
+    if (!tmp) {
+        return;
+    }
+
+    if (!sp->highbd) {
+        uint8_t* vis = (uint8_t*)c->vis;
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            svt_mcd_simd_reduce_row_u8((const uint8_t*)sp->data,
+                                       sp->stride,
+                                       sp->w,
+                                       sp->h,
+                                       y,
+                                       c->w2,
+                                       c->h2,
+                                       c->rfilter,
+                                       vis + (size_t)y * c->stride,
+                                       (uint8_t*)tmp);
+        }
+    } else {
+        uint16_t* vis = (uint16_t*)c->vis;
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            svt_mcd_simd_reduce_row_u16((const uint16_t*)sp->data,
+                                        sp->stride,
+                                        sp->w,
+                                        sp->h,
+                                        y,
+                                        c->w2,
+                                        c->h2,
+                                        c->rfilter,
+                                        vis + (size_t)y * c->stride,
+                                        (uint16_t*)tmp);
+        }
+    }
+
+    svt_mcd_buf_pool_release(c->buf_pool, tmp_heap);
+}
+
 static int mcd_pyramid_create_internal(const McdPlane* src_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss,
                                        uint32_t blk_w, uint32_t blk_h, uint32_t hpad, uint32_t vpad,
-                                       uint32_t max_levels, int32_t rfilter, bool mvu_mode, McdPyramid** out) {
+                                       uint32_t max_levels, int32_t rfilter, bool mvu_mode, McdBufPool* buf_pool,
+                                       McdPool* workers, McdPyramid** out) {
     McdPyramid* p;
     uint32_t    i, level, n_levels;
     uint32_t    cur_w, cur_h;
-    size_t      max_row_tmp;
-    void*       scratch = NULL;
 
     if (!out) {
         return MCD_ERR_PARAM;
@@ -309,6 +369,7 @@ static int mcd_pyramid_create_internal(const McdPlane* src_planes, uint32_t n_pl
     p->n_planes = n_planes;
     p->hpad     = hpad;
     p->vpad     = vpad;
+    p->pool     = buf_pool;
 
     const uint32_t x_ratio = (mvu_mode && n_planes > 1u) ? (1u << x_ss) : 1u;
     const uint32_t y_ratio = (mvu_mode && n_planes > 1u) ? (1u << y_ss) : 1u;
@@ -350,21 +411,6 @@ static int mcd_pyramid_create_internal(const McdPlane* src_planes, uint32_t n_pl
         p->planes[i][0] = src_planes[i];
     }
 
-    if (n_levels > 1) {
-        max_row_tmp = 0;
-        for (i = 0; i < n_planes; ++i) {
-            const size_t sw2 = (size_t)src_planes[i].w + 64u;
-            if (sw2 > max_row_tmp) {
-                max_row_tmp = sw2;
-            }
-        }
-        scratch = malloc(max_row_tmp * sizeof(uint16_t));
-        if (!scratch) {
-            svt_mcd_pyramid_destroy(&p);
-            return MCD_ERR_NOMEM;
-        }
-    }
-
     for (level = 1; level < n_levels; ++level) {
         for (i = 0; i < n_planes; ++i) {
             const McdPlane* sp     = &p->planes[i][level - 1u];
@@ -374,11 +420,10 @@ static int mcd_pyramid_create_internal(const McdPlane* src_planes, uint32_t n_pl
             const uint32_t  h2     = mvu_mode ? mcd_plane_dim_luma(sp->h, y_ratio, pvpad) : ((sp->h + 1u) >> 1);
             const uint32_t  stride = mcd_align_stride(w2 + 2u * phpad);
             const uint32_t  rows   = h2 + 2u * pvpad;
-            uint8_t*        buf    = (uint8_t*)malloc(mcd_plane_bytes(stride, rows, sp->highbd));
+            uint8_t*        buf    = (uint8_t*)svt_mcd_buf_pool_acquire(buf_pool, mcd_plane_bytes(stride, rows, sp->highbd));
             McdPlane*       dp;
 
             if (!buf) {
-                free(scratch);
                 svt_mcd_pyramid_destroy(&p);
                 return MCD_ERR_NOMEM;
             }
@@ -391,55 +436,63 @@ static int mcd_pyramid_create_internal(const McdPlane* src_planes, uint32_t n_pl
                                            : (void*)(buf + (size_t)pvpad * stride + phpad);
             p->bufs[i][level] = buf;
 
+            McdPyrReduceCtx rctx;
+            rctx.sp       = sp;
+            rctx.vis      = dp->data;
+            rctx.stride   = stride;
+            rctx.w2       = w2;
+            rctx.h2       = h2;
+            rctx.rfilter  = rfilter;
+            rctx.sw2      = (size_t)sp->w + 64u;
+            rctx.buf_pool = buf_pool;
+
+            if (workers && svt_mcd_pool_num_threads(workers) > 0u && h2 >= 64u) {
+                svt_mcd_pool_parallel_for(workers, h2, 32u, mcd_pyr_reduce_worker, &rctx);
+            } else {
+                mcd_pyr_reduce_worker(&rctx, 0u, h2, 0u);
+            }
+
             if (!sp->highbd) {
-                uint8_t* vis = buf + (size_t)pvpad * stride + phpad;
-                for (uint32_t y = 0; y < h2; ++y) {
-                    svt_mcd_simd_reduce_row_u8((const uint8_t*)sp->data,
-                                               sp->stride,
-                                               sp->w,
-                                               sp->h,
-                                               y,
-                                               w2,
-                                               h2,
-                                               rfilter,
-                                               vis + (size_t)y * stride,
-                                               (uint8_t*)scratch);
-                }
                 mcd_pad_fill_u8(buf, stride, w2, h2, phpad, pvpad);
             } else {
-                uint16_t* vis = (uint16_t*)buf + (size_t)pvpad * stride + phpad;
-                for (uint32_t y = 0; y < h2; ++y) {
-                    svt_mcd_simd_reduce_row_u16((const uint16_t*)sp->data,
-                                                sp->stride,
-                                                sp->w,
-                                                sp->h,
-                                                y,
-                                                w2,
-                                                h2,
-                                                rfilter,
-                                                vis + (size_t)y * stride,
-                                                (uint16_t*)scratch);
-                }
                 mcd_pad_fill_u16((uint16_t*)buf, stride, w2, h2, phpad, pvpad);
             }
         }
     }
-    free(scratch);
     *out = p;
     return MCD_SUCCESS;
 }
 
 int svt_mcd_pyramid_create_ex(const McdPlane* src_planes, uint32_t n_planes, uint32_t hpad, uint32_t vpad,
                               uint32_t max_levels, int32_t rfilter, McdPyramid** out) {
+    return mcd_pyramid_create_internal(src_planes,
+                                       n_planes,
+                                       0u,
+                                       0u,
+                                       MCD_PYR_MIN_DIM,
+                                       MCD_PYR_MIN_DIM,
+                                       hpad,
+                                       vpad,
+                                       max_levels,
+                                       rfilter,
+                                       false,
+                                       NULL,
+                                       NULL,
+                                       out);
+}
+
+int svt_mcd_pyramid_create_mvu_ex(const McdPlane* src_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss,
+                                  uint32_t blk_w, uint32_t blk_h, uint32_t hpad, uint32_t vpad, uint32_t max_levels,
+                                  int32_t rfilter, McdBufPool* buf_pool, McdPool* workers, McdPyramid** out) {
     return mcd_pyramid_create_internal(
-        src_planes, n_planes, 0u, 0u, MCD_PYR_MIN_DIM, MCD_PYR_MIN_DIM, hpad, vpad, max_levels, rfilter, false, out);
+        src_planes, n_planes, x_ss, y_ss, blk_w, blk_h, hpad, vpad, max_levels, rfilter, true, buf_pool, workers, out);
 }
 
 int svt_mcd_pyramid_create_mvu(const McdPlane* src_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss,
                                uint32_t blk_w, uint32_t blk_h, uint32_t hpad, uint32_t vpad, uint32_t max_levels,
                                int32_t rfilter, McdPyramid** out) {
-    return mcd_pyramid_create_internal(
-        src_planes, n_planes, x_ss, y_ss, blk_w, blk_h, hpad, vpad, max_levels, rfilter, true, out);
+    return svt_mcd_pyramid_create_mvu_ex(
+        src_planes, n_planes, x_ss, y_ss, blk_w, blk_h, hpad, vpad, max_levels, rfilter, NULL, NULL, out);
 }
 
 int svt_mcd_pyramid_create(const McdPlane* src_planes, uint32_t n_planes, uint32_t pad, uint32_t max_levels,
@@ -451,9 +504,10 @@ void svt_mcd_pyramid_destroy(McdPyramid** p) {
     if (!p || !*p) {
         return;
     }
+    McdBufPool* pool = (*p)->pool;
     for (uint32_t i = 0; i < (*p)->n_planes; ++i) {
         for (uint32_t l = 1; l < (*p)->n_levels; ++l) {
-            free((*p)->bufs[i][l]);
+            svt_mcd_buf_pool_release(pool, (*p)->bufs[i][l]);
         }
     }
     free(*p);
@@ -923,19 +977,21 @@ void svt_mcd_simd_halfpel_v_u16_c(const uint16_t* src, uint32_t sstride, uint32_
 }
 
 struct McdPelSet {
-    uint32_t n_planes;
-    uint32_t pel;
-    uint32_t log_pel;
-    uint32_t hpad;
-    uint32_t vpad;
-    uint32_t hpad_p[MCD_MAX_PLANES];
-    uint32_t vpad_p[MCD_MAX_PLANES];
-    McdPlane ph[MCD_MAX_PLANES][16];
-    void*    bufs[MCD_MAX_PLANES];
+    uint32_t    n_planes;
+    uint32_t    pel;
+    uint32_t    log_pel;
+    uint32_t    hpad;
+    uint32_t    vpad;
+    uint32_t    hpad_p[MCD_MAX_PLANES];
+    uint32_t    vpad_p[MCD_MAX_PLANES];
+    McdPlane    ph[MCD_MAX_PLANES][16];
+    void*       bufs[MCD_MAX_PLANES];
+    void*       phase0_buf[MCD_MAX_PLANES]; // adopted borrowed phase-0 slabs
+    McdBufPool* pool;
 };
 
-static int mcd_pelset_build_plane(McdPelSet* s, uint32_t i, const McdPlane* src, uint32_t hpad, uint32_t vpad,
-                                  uint32_t pel, int32_t sharp, uint32_t maxval, const McdPlane* borrow) {
+static int mcd_pelset_alloc_plane(McdPelSet* s, uint32_t i, const McdPlane* src, uint32_t hpad, uint32_t vpad,
+                                  uint32_t pel, const McdPlane* borrow, bool adopt_borrow) {
     const uint32_t w        = src->w;
     const uint32_t h        = src->h;
     const uint32_t tw       = w + 2u * hpad;
@@ -953,28 +1009,24 @@ static int mcd_pelset_build_plane(McdPelSet* s, uint32_t i, const McdPlane* src,
         }
         src0             = (uint8_t*)borrow->data - ((size_t)vpad * stride + hpad) * esz;
         s->ph[i][0].data = src0;
+        if (adopt_borrow) {
+            s->phase0_buf[i] = src0;
+        }
         if (n_phases > 1u) {
-            buf = (uint8_t*)malloc(pb * (n_phases - 1u));
+            buf = (uint8_t*)svt_mcd_buf_pool_acquire(s->pool, pb * (n_phases - 1u));
             if (!buf) {
                 return MCD_ERR_NOMEM;
             }
         }
         s->bufs[i] = buf;
     } else {
-        buf = (uint8_t*)malloc(pb * n_phases);
+        buf = (uint8_t*)svt_mcd_buf_pool_acquire(s->pool, pb * n_phases);
         if (!buf) {
             return MCD_ERR_NOMEM;
         }
         s->bufs[i]       = buf;
         s->ph[i][0].data = buf;
-        if (!src->highbd) {
-            mcd_plane_copy_in_u8((const uint8_t*)src->data, src->stride, w, h, buf, stride, hpad, vpad);
-            mcd_pad_fill_u8(buf, stride, w, h, hpad, vpad);
-        } else {
-            mcd_plane_copy_in_u16((const uint16_t*)src->data, src->stride, w, h, (uint16_t*)buf, stride, hpad, vpad);
-            mcd_pad_fill_u16((uint16_t*)buf, stride, w, h, hpad, vpad);
-        }
-        src0 = buf;
+        src0             = buf;
     }
 
     const size_t wbase = borrow ? 0u : pb;
@@ -988,10 +1040,34 @@ static int mcd_pelset_build_plane(McdPelSet* s, uint32_t i, const McdPlane* src,
             ph->data = buf + (size_t)(k - 1u) * pb + wbase;
         }
     }
+    return MCD_SUCCESS;
+}
 
-    if (pel == 1u) {
-        return MCD_SUCCESS;
+static void mcd_pelset_copy_pad_plane(McdPelSet* s, uint32_t i, const McdPlane* src) {
+    const uint32_t w      = src->w;
+    const uint32_t h      = src->h;
+    const uint32_t phpad  = s->hpad_p[i];
+    const uint32_t pvpad  = s->vpad_p[i];
+    const uint32_t stride = s->ph[i][0].stride;
+    uint8_t*       buf    = (uint8_t*)s->ph[i][0].data;
+    if (!src->highbd) {
+        mcd_plane_copy_in_u8((const uint8_t*)src->data, src->stride, w, h, buf, stride, phpad, pvpad);
+        mcd_pad_fill_u8(buf, stride, w, h, phpad, pvpad);
+    } else {
+        mcd_plane_copy_in_u16((const uint16_t*)src->data, src->stride, w, h, (uint16_t*)buf, stride, phpad, pvpad);
+        mcd_pad_fill_u16((uint16_t*)buf, stride, w, h, phpad, pvpad);
     }
+}
+
+static void mcd_pelset_refine_stage(McdPelSet* s, uint32_t i, int32_t sharp, uint32_t maxval, int stage) {
+    const uint32_t pel    = s->pel;
+    const uint32_t tw     = s->ph[i][0].w + 2u * s->hpad_p[i];
+    const uint32_t th     = s->ph[i][0].h + 2u * s->vpad_p[i];
+    const uint32_t stride = s->ph[i][0].stride;
+    const bool     highbd = s->ph[i][0].highbd;
+    const uint32_t idx_h  = (pel == 2u) ? 1u : 2u;
+    const uint32_t idx_v  = (pel == 2u) ? 2u : 8u;
+    const uint32_t idx_xy = (pel == 2u) ? 3u : 10u;
 
     int32_t mode_h, mode_v, mode_xy;
     if (sharp == 0) {
@@ -1008,39 +1084,40 @@ static int mcd_pelset_build_plane(McdPelSet* s, uint32_t i, const McdPlane* src,
         mode_xy = MCD_PEL_WIENER_H;
     }
 
-    const uint32_t idx_h  = (pel == 2u) ? 1u : 2u;
-    const uint32_t idx_v  = (pel == 2u) ? 2u : 8u;
-    const uint32_t idx_xy = (pel == 2u) ? 3u : 10u;
-
-    if (!src->highbd) {
-        uint8_t*       ph_h  = (uint8_t*)s->ph[i][idx_h].data;
-        uint8_t*       ph_v  = (uint8_t*)s->ph[i][idx_v].data;
-        uint8_t*       ph_xy = (uint8_t*)s->ph[i][idx_xy].data;
-        const uint8_t* xy_in = (sharp == 0) ? (const uint8_t*)src0 : (const uint8_t*)ph_v;
-
-        svt_mcd_simd_pel_refine_u8(src0, stride, tw, th, ph_h, stride, maxval, mode_h);
-        svt_mcd_simd_pel_refine_u8(src0, stride, tw, th, ph_v, stride, maxval, mode_v);
-        svt_mcd_simd_pel_refine_u8(xy_in, stride, tw, th, ph_xy, stride, maxval, mode_xy);
-
-        if (pel == 4u) {
+    if (stage == 0) {
+        if (!highbd) {
+            svt_mcd_simd_pel_refine_u8((const uint8_t*)s->ph[i][0].data, stride, tw, th, (uint8_t*)s->ph[i][idx_h].data,
+                                       stride, maxval, mode_h);
+        } else {
+            svt_mcd_simd_pel_refine_u16((const uint16_t*)s->ph[i][0].data, stride, tw, th,
+                                        (uint16_t*)s->ph[i][idx_h].data, stride, maxval, mode_h);
+        }
+    } else if (stage == 1) {
+        if (!highbd) {
+            svt_mcd_simd_pel_refine_u8((const uint8_t*)s->ph[i][0].data, stride, tw, th, (uint8_t*)s->ph[i][idx_v].data,
+                                       stride, maxval, mode_v);
+        } else {
+            svt_mcd_simd_pel_refine_u16((const uint16_t*)s->ph[i][0].data, stride, tw, th,
+                                        (uint16_t*)s->ph[i][idx_v].data, stride, maxval, mode_v);
+        }
+    } else if (stage == 2) {
+        if (!highbd) {
+            const uint8_t* xy_in = (sharp == 0) ? (const uint8_t*)s->ph[i][0].data
+                                                : (const uint8_t*)s->ph[i][idx_v].data;
+            svt_mcd_simd_pel_refine_u8(xy_in, stride, tw, th, (uint8_t*)s->ph[i][idx_xy].data, stride, maxval, mode_xy);
+        } else {
+            const uint16_t* xy_in = (sharp == 0) ? (const uint16_t*)s->ph[i][0].data
+                                                 : (const uint16_t*)s->ph[i][idx_v].data;
+            svt_mcd_simd_pel_refine_u16(xy_in, stride, tw, th, (uint16_t*)s->ph[i][idx_xy].data, stride, maxval, mode_xy);
+        }
+    } else if (stage == 3 && pel == 4u) {
+        if (!highbd) {
             uint8_t* ptrs[16];
             for (uint32_t k = 0; k < 16u; ++k) {
                 ptrs[k] = (uint8_t*)s->ph[i][k].data;
             }
             svt_mcd_simd_pel_quarters_u8(ptrs, stride, tw, th);
-        }
-    } else {
-        const uint16_t* s0    = (const uint16_t*)src0;
-        uint16_t*       ph_h  = (uint16_t*)s->ph[i][idx_h].data;
-        uint16_t*       ph_v  = (uint16_t*)s->ph[i][idx_v].data;
-        uint16_t*       ph_xy = (uint16_t*)s->ph[i][idx_xy].data;
-        const uint16_t* xy_in = (sharp == 0) ? s0 : (const uint16_t*)ph_v;
-
-        svt_mcd_simd_pel_refine_u16(s0, stride, tw, th, ph_h, stride, maxval, mode_h);
-        svt_mcd_simd_pel_refine_u16(s0, stride, tw, th, ph_v, stride, maxval, mode_v);
-        svt_mcd_simd_pel_refine_u16(xy_in, stride, tw, th, ph_xy, stride, maxval, mode_xy);
-
-        if (pel == 4u) {
+        } else {
             uint16_t* ptrs[16];
             for (uint32_t k = 0; k < 16u; ++k) {
                 ptrs[k] = (uint16_t*)s->ph[i][k].data;
@@ -1048,13 +1125,54 @@ static int mcd_pelset_build_plane(McdPelSet* s, uint32_t i, const McdPlane* src,
             svt_mcd_simd_pel_quarters_u16(ptrs, stride, tw, th);
         }
     }
+}
 
-    return MCD_SUCCESS;
+typedef struct McdPelParCtx {
+    McdPelSet*      s;
+    const McdPlane* src_planes;
+    bool            borrowed[MCD_MAX_PLANES];
+    int32_t         sharp;
+    uint32_t        maxval;
+} McdPelParCtx;
+
+static void mcd_pel_copy_worker(void* arg, uint32_t start, uint32_t end, uint32_t worker_id) {
+    (void)worker_id;
+    McdPelParCtx* c = (McdPelParCtx*)arg;
+    for (uint32_t i = start; i < end; ++i) {
+        if (!c->borrowed[i]) {
+            mcd_pelset_copy_pad_plane(c->s, i, &c->src_planes[i]);
+        }
+    }
+}
+
+static void mcd_pel_hv_worker(void* arg, uint32_t start, uint32_t end, uint32_t worker_id) {
+    (void)worker_id;
+    McdPelParCtx* c = (McdPelParCtx*)arg;
+    for (uint32_t task = start; task < end; ++task) {
+        mcd_pelset_refine_stage(c->s, task >> 1, c->sharp, c->maxval, (int)(task & 1u));
+    }
+}
+
+static void mcd_pel_xy_worker(void* arg, uint32_t start, uint32_t end, uint32_t worker_id) {
+    (void)worker_id;
+    McdPelParCtx* c = (McdPelParCtx*)arg;
+    for (uint32_t i = start; i < end; ++i) {
+        mcd_pelset_refine_stage(c->s, i, c->sharp, c->maxval, 2);
+    }
+}
+
+static void mcd_pel_q_worker(void* arg, uint32_t start, uint32_t end, uint32_t worker_id) {
+    (void)worker_id;
+    McdPelParCtx* c = (McdPelParCtx*)arg;
+    for (uint32_t i = start; i < end; ++i) {
+        mcd_pelset_refine_stage(c->s, i, c->sharp, c->maxval, 3);
+    }
 }
 
 static int mcd_pelset_create_internal(const McdPlane* src_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss,
                                       uint32_t bitdepth, uint32_t hpad, uint32_t vpad, uint32_t pel, int32_t sharp,
-                                      const McdPlane* borrow_planes, bool borrow_all, bool mvu_mode, McdPelSet** out) {
+                                      const McdPlane* borrow_planes, bool borrow_all, bool adopt_borrow, bool mvu_mode,
+                                      McdBufPool* buf_pool, McdPool* workers, McdPelSet** out) {
     McdPelSet* s;
     uint32_t   maxval;
 
@@ -1077,17 +1195,9 @@ static int mcd_pelset_create_internal(const McdPlane* src_planes, uint32_t n_pla
         return MCD_ERR_PARAM;
     }
 
-    maxval = (1u << bitdepth) - 1u;
-    s      = (McdPelSet*)calloc(1, sizeof(*s));
-    if (!s) {
-        return MCD_ERR_NOMEM;
-    }
-    s->n_planes = n_planes;
-    s->pel      = pel;
-    s->log_pel  = (pel == 1u) ? 0u : ((pel == 2u) ? 1u : 2u);
-    s->hpad     = hpad;
-    s->vpad     = vpad;
-
+    const McdPlane* br_arr[MCD_MAX_PLANES] = {NULL, NULL, NULL};
+    uint32_t        phpad_arr[MCD_MAX_PLANES];
+    uint32_t        pvpad_arr[MCD_MAX_PLANES];
     for (uint32_t i = 0; i < n_planes; ++i) {
         uint32_t phpad = hpad;
         uint32_t pvpad = vpad;
@@ -1097,23 +1207,111 @@ static int mcd_pelset_create_internal(const McdPlane* src_planes, uint32_t n_pla
             phpad             = ch > 0u ? ch : 1u;
             pvpad             = cv > 0u ? cv : 1u;
         }
-        s->hpad_p[i] = phpad;
-        s->vpad_p[i] = pvpad;
-
-        const McdPlane* br = NULL;
+        phpad_arr[i] = phpad;
+        pvpad_arr[i] = pvpad;
         if (borrow_planes) {
             if (borrow_all) {
-                br = borrow_planes[i].data ? &borrow_planes[i] : NULL;
+                br_arr[i] = borrow_planes[i].data ? &borrow_planes[i] : NULL;
             } else if (i == 0u) {
-                br = borrow_planes;
+                br_arr[i] = borrow_planes;
             }
         }
-        const int rc = mcd_pelset_build_plane(s, i, &src_planes[i], phpad, pvpad, pel, sharp, maxval, br);
+        if (br_arr[i]) {
+            const uint32_t stride = mcd_align_stride(src_planes[i].w + 2u * phpad);
+            if (br_arr[i]->w != src_planes[i].w || br_arr[i]->h != src_planes[i].h || br_arr[i]->stride != stride ||
+                br_arr[i]->highbd != src_planes[i].highbd) {
+                return MCD_ERR_PARAM;
+            }
+        }
+    }
+
+    maxval = (1u << bitdepth) - 1u;
+    s      = (McdPelSet*)calloc(1, sizeof(*s));
+    if (!s) {
+        if (adopt_borrow) {
+            for (uint32_t i = 0; i < n_planes; ++i) {
+                if (br_arr[i]) {
+                    const uint32_t stride = mcd_align_stride(src_planes[i].w + 2u * phpad_arr[i]);
+                    const size_t   esz    = src_planes[i].highbd ? 2u : 1u;
+                    svt_mcd_buf_pool_release(
+                        buf_pool, (uint8_t*)br_arr[i]->data - ((size_t)pvpad_arr[i] * stride + phpad_arr[i]) * esz);
+                }
+            }
+        }
+        return MCD_ERR_NOMEM;
+    }
+    s->n_planes = n_planes;
+    s->pel      = pel;
+    s->log_pel  = (pel == 1u) ? 0u : ((pel == 2u) ? 1u : 2u);
+    s->hpad     = hpad;
+    s->vpad     = vpad;
+    s->pool     = buf_pool;
+
+    // Adopt all borrowed phase-0 slabs up front before any fallible allocation so partial OOM never leaks
+    if (adopt_borrow) {
+        for (uint32_t i = 0; i < n_planes; ++i) {
+            s->hpad_p[i] = phpad_arr[i];
+            s->vpad_p[i] = pvpad_arr[i];
+            if (br_arr[i]) {
+                const uint32_t stride = mcd_align_stride(src_planes[i].w + 2u * phpad_arr[i]);
+                const size_t   esz    = src_planes[i].highbd ? 2u : 1u;
+                s->phase0_buf[i]      = (uint8_t*)br_arr[i]->data - ((size_t)pvpad_arr[i] * stride + phpad_arr[i]) * esz;
+            }
+        }
+    }
+
+    McdPelParCtx pctx;
+    memset(&pctx, 0, sizeof(pctx));
+    pctx.s          = s;
+    pctx.src_planes = src_planes;
+    pctx.sharp      = sharp;
+    pctx.maxval     = maxval;
+
+    for (uint32_t i = 0; i < n_planes; ++i) {
+        s->hpad_p[i]     = phpad_arr[i];
+        s->vpad_p[i]     = pvpad_arr[i];
+        pctx.borrowed[i] = (br_arr[i] != NULL);
+        const int rc = mcd_pelset_alloc_plane(s, i, &src_planes[i], phpad_arr[i], pvpad_arr[i], pel, br_arr[i], adopt_borrow);
         if (rc != MCD_SUCCESS) {
             svt_mcd_pelset_destroy(&s);
             return rc;
         }
     }
+
+    const bool use_par = (workers && svt_mcd_pool_num_threads(workers) > 0u);
+    if (use_par && n_planes > 1u) {
+        svt_mcd_pool_parallel_for(workers, n_planes, 1u, mcd_pel_copy_worker, &pctx);
+    } else {
+        mcd_pel_copy_worker(&pctx, 0u, n_planes, 0u);
+    }
+
+    if (pel > 1u) {
+        if (use_par) {
+            svt_mcd_pool_parallel_for(workers, n_planes * 2u, 1u, mcd_pel_hv_worker, &pctx);
+            if (n_planes > 1u) {
+                svt_mcd_pool_parallel_for(workers, n_planes, 1u, mcd_pel_xy_worker, &pctx);
+            } else {
+                mcd_pelset_refine_stage(s, 0u, sharp, maxval, 2);
+            }
+            if (pel == 4u) {
+                if (n_planes > 1u) {
+                    svt_mcd_pool_parallel_for(workers, n_planes, 1u, mcd_pel_q_worker, &pctx);
+                } else {
+                    mcd_pelset_refine_stage(s, 0u, sharp, maxval, 3);
+                }
+            }
+        } else {
+            for (uint32_t i = 0; i < n_planes; ++i) {
+                mcd_pelset_refine_stage(s, i, sharp, maxval, 0);
+                mcd_pelset_refine_stage(s, i, sharp, maxval, 1);
+                mcd_pelset_refine_stage(s, i, sharp, maxval, 2);
+                if (pel == 4u) {
+                    mcd_pelset_refine_stage(s, i, sharp, maxval, 3);
+                }
+            }
+        }
+    }
+
     *out = s;
     return MCD_SUCCESS;
 }
@@ -1121,14 +1319,36 @@ static int mcd_pelset_create_internal(const McdPlane* src_planes, uint32_t n_pla
 int svt_mcd_pelset_create_ex(const McdPlane* src_planes, uint32_t n_planes, uint32_t bitdepth, uint32_t hpad,
                              uint32_t vpad, uint32_t pel, int32_t sharp, const McdPlane* borrow0, McdPelSet** out) {
     return mcd_pelset_create_internal(
-        src_planes, n_planes, 0u, 0u, bitdepth, hpad, vpad, pel, sharp, borrow0, false, false, out);
+        src_planes, n_planes, 0u, 0u, bitdepth, hpad, vpad, pel, sharp, borrow0, false, false, false, NULL, NULL, out);
+}
+
+int svt_mcd_pelset_create_mvu_ex(const McdPlane* src_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss,
+                                 uint32_t bitdepth, uint32_t hpad, uint32_t vpad, uint32_t pel, int32_t sharp,
+                                 const McdPlane* borrow_planes, bool adopt_borrow, McdBufPool* buf_pool,
+                                 McdPool* workers, McdPelSet** out) {
+    return mcd_pelset_create_internal(src_planes,
+                                      n_planes,
+                                      x_ss,
+                                      y_ss,
+                                      bitdepth,
+                                      hpad,
+                                      vpad,
+                                      pel,
+                                      sharp,
+                                      borrow_planes,
+                                      true,
+                                      adopt_borrow,
+                                      true,
+                                      buf_pool,
+                                      workers,
+                                      out);
 }
 
 int svt_mcd_pelset_create_mvu(const McdPlane* src_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss,
                               uint32_t bitdepth, uint32_t hpad, uint32_t vpad, uint32_t pel, int32_t sharp,
                               const McdPlane* borrow_planes, McdPelSet** out) {
-    return mcd_pelset_create_internal(
-        src_planes, n_planes, x_ss, y_ss, bitdepth, hpad, vpad, pel, sharp, borrow_planes, true, true, out);
+    return svt_mcd_pelset_create_mvu_ex(
+        src_planes, n_planes, x_ss, y_ss, bitdepth, hpad, vpad, pel, sharp, borrow_planes, false, NULL, NULL, out);
 }
 
 int svt_mcd_pelset_create(const McdPlane* src_planes, uint32_t n_planes, uint32_t bitdepth, uint32_t pad,
@@ -1145,11 +1365,36 @@ void svt_mcd_pelset_destroy(McdPelSet** p) {
     if (!p || !*p) {
         return;
     }
+    McdBufPool* pool = (*p)->pool;
     for (uint32_t i = 0; i < (*p)->n_planes; ++i) {
-        free((*p)->bufs[i]);
+        svt_mcd_buf_pool_release(pool, (*p)->bufs[i]);
+        svt_mcd_buf_pool_release(pool, (*p)->phase0_buf[i]);
     }
     free(*p);
     *p = NULL;
+}
+
+bool svt_mcd_pelset_get_view(const McdPelSet* s, uint32_t plane, McdPelView* out) {
+    if (!s || !out || plane >= s->n_planes) {
+        return false;
+    }
+    const uint32_t n_phases = s->pel * s->pel;
+    for (uint32_t k = 0; k < n_phases; ++k) {
+        out->ph_data[k] = s->ph[plane][k].data;
+    }
+    for (uint32_t k = n_phases; k < 16u; ++k) {
+        out->ph_data[k] = NULL;
+    }
+    out->stride  = s->ph[plane][0].stride;
+    out->w       = s->ph[plane][0].w;
+    out->h       = s->ph[plane][0].h;
+    out->hpad    = s->hpad_p[plane];
+    out->vpad    = s->vpad_p[plane];
+    out->pel     = s->pel;
+    out->log_pel = s->log_pel;
+    out->fmask   = s->pel - 1u;
+    out->highbd  = s->ph[plane][0].highbd;
+    return true;
 }
 
 uint32_t svt_mcd_pelset_pel(const McdPelSet* s) {
