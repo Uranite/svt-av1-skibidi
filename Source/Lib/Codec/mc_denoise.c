@@ -445,27 +445,30 @@ typedef struct McdGeom {
     bool     has_chroma;
 } McdGeom;
 
-static void mcd_geom_from_pic(McdGeom* g, const EbPictureBufferDesc* pic) {
-    g->bitdepth   = pic->bit_depth;
-    g->highbd     = pic->bit_depth > 8;
-    g->x_ss       = (pic->color_format == EB_YUV444) ? 0 : 1;
-    g->y_ss       = (pic->color_format == EB_YUV444 || pic->color_format == EB_YUV422) ? 0 : 1;
-    g->w[0]       = pic->width;
-    g->h[0]       = pic->height;
-    g->has_chroma = (pic->u_buffer != NULL && pic->v_buffer != NULL);
-    g->w[1]       = pic->width >> g->x_ss;
-    g->h[1]       = pic->height >> g->y_ss;
-    g->w[2]       = g->w[1];
-    g->h[2]       = g->h[1];
+static void mcd_geom_from_pic(McdGeom* g, const EbPictureBufferDesc* pic, const SequenceControlSet* scs) {
+    const uint32_t vis_w = (scs && pic->width > scs->pad_right) ? (pic->width - scs->pad_right) : pic->width;
+    const uint32_t vis_h = (scs && pic->height > scs->pad_bottom) ? (pic->height - scs->pad_bottom) : pic->height;
+    g->bitdepth          = pic->bit_depth;
+    g->highbd            = pic->bit_depth > 8;
+    g->x_ss              = (pic->color_format == EB_YUV444) ? 0 : 1;
+    g->y_ss              = (pic->color_format == EB_YUV444 || pic->color_format == EB_YUV422) ? 0 : 1;
+    g->w[0]              = vis_w;
+    g->h[0]              = vis_h;
+    g->has_chroma        = (pic->u_buffer != NULL && pic->v_buffer != NULL);
+    g->w[1]              = (vis_w + g->x_ss) >> g->x_ss;
+    g->h[1]              = (vis_h + g->y_ss) >> g->y_ss;
+    g->w[2]              = g->w[1];
+    g->h[2]              = g->h[1];
 }
 
 // runs outside the state mutex; pool buffers pre-taken under it (10-bit pack costly)
-static int mcd_bufs_copy_pixels(SvtMcdState* s, McdBufs* b, const EbPictureBufferDesc* pic) {
+static int mcd_bufs_copy_pixels(SvtMcdState* s, McdBufs* b, const EbPictureBufferDesc* pic,
+                                const SequenceControlSet* scs) {
     // invalidate first: mid-copy OOM must not leave stale picture_number over dangling planes
     (void)s;
     b->valid = false;
     McdGeom g;
-    mcd_geom_from_pic(&g, pic);
+    mcd_geom_from_pic(&g, pic, scs);
 
     mcd_bufs_free_caches(b);
 
@@ -511,14 +514,43 @@ static int mcd_bufs_copy_pixels(SvtMcdState* s, McdBufs* b, const EbPictureBuffe
                 memcpy((uint8_t*)b->pix_buf[p] + (size_t)y * w, src + (size_t)y * src_stride, w);
             }
         } else {
-            svt_aom_compressed_pack_sb(pic->buffer[p],
-                                       pic->stride[p],
-                                       pic->buffer_bit_inc[p],
-                                       pic->stride_bit_inc[p] >> 2,
-                                       (uint16_t*)b->pix_buf[p],
-                                       w,
-                                       w,
-                                       h);
+            const uint32_t w_m4       = w & ~3u;
+            const uint32_t h_even     = h & ~1u;
+            const uint32_t inc_stride = pic->stride_bit_inc[p] >> 2;
+            if (w_m4 > 0u && h_even > 0u) {
+                // compressed_packmsb_32x2h (AVX2/SSE4.1/NEON) processes 2 rows per step and requires w % 4 == 0
+                svt_aom_compressed_pack_sb(pic->buffer[p],
+                                           pic->stride[p],
+                                           pic->buffer_bit_inc[p],
+                                           inc_stride,
+                                           (uint16_t*)b->pix_buf[p],
+                                           w,
+                                           w_m4,
+                                           h_even);
+            }
+            if (w > w_m4 && h_even > 0u) {
+                const uint32_t k_idx = w_m4 >> 2;
+                for (uint32_t y = 0; y < h_even; ++y) {
+                    const uint8_t* row8   = pic->buffer[p] + (size_t)y * pic->stride[p];
+                    const uint8_t  four2b = pic->buffer_bit_inc[p][(size_t)y * inc_stride + k_idx];
+                    uint16_t*      dst16  = (uint16_t*)b->pix_buf[p] + (size_t)y * w;
+                    for (uint32_t r = 0; r < w - w_m4; ++r) {
+                        const uint8_t lsb2 = (uint8_t)((four2b >> (6u - 2u * r)) & 3u);
+                        dst16[w_m4 + r]    = (uint16_t)(((uint16_t)row8[w_m4 + r] << 2) | lsb2);
+                    }
+                }
+            }
+            if (h > h_even) {
+                const uint32_t y     = h_even;
+                const uint8_t* row8  = pic->buffer[p] + (size_t)y * pic->stride[p];
+                const uint8_t* row2b = pic->buffer_bit_inc[p] + (size_t)y * inc_stride;
+                uint16_t*      dst16 = (uint16_t*)b->pix_buf[p] + (size_t)y * w;
+                for (uint32_t x = 0; x < w; ++x) {
+                    const uint8_t four2b = row2b[x >> 2];
+                    const uint8_t lsb2   = (uint8_t)((four2b >> (6u - 2u * (x & 3u))) & 3u);
+                    dst16[x]             = (uint16_t)(((uint16_t)row8[x] << 2) | lsb2);
+                }
+            }
         }
     }
     return MCD_SUCCESS;
@@ -829,19 +861,20 @@ static int mcd_bufs_build_search_locked(SvtMcdState* s, McdBufs* b) {
     }
 
     if (!fr->pyr_valid) {
-        const uint32_t max_levels = s->pipe.super_search.onelevel ? 1u : 12u;
-        const int32_t  abh        = s->pipe.analyse.blksizev > 0 ? s->pipe.analyse.blksizev : s->pipe.analyse.blksize;
-        rc                        = svt_mcd_pyramid_create_mvu(fr->fplanes,
-                                                               fr->num_planes,
-                                                               fr->x_ss,
-                                                               fr->y_ss,
-                                                               (uint32_t)s->pipe.analyse.blksize,
-                                                               (uint32_t)abh,
-                                                               s->pad_search_h,
-                                                               s->pad_search_v,
-                                                               max_levels,
-                                                               s->pipe.super_search.rfilter,
-                                                               (McdPyramid**)&fr->pyr);
+        const uint32_t max_levels   = s->pipe.super_search.onelevel ? 1u : 12u;
+        const int32_t  abh          = s->pipe.analyse.blksizev > 0 ? s->pipe.analyse.blksizev : s->pipe.analyse.blksize;
+        const uint32_t n_planes_pyr = (s->pipe.super_search.chroma && fr->num_planes == 3u) ? 3u : 1u;
+        rc                          = svt_mcd_pyramid_create_mvu(fr->fplanes,
+                                                                 n_planes_pyr,
+                                                                 fr->x_ss,
+                                                                 fr->y_ss,
+                                                                 (uint32_t)s->pipe.analyse.blksize,
+                                                                 (uint32_t)abh,
+                                                                 s->pad_search_h,
+                                                                 s->pad_search_v,
+                                                                 max_levels,
+                                                                 s->pipe.super_search.rfilter,
+                                                                 (McdPyramid**)&fr->pyr);
         if (rc) {
             return rc;
         }
@@ -1588,7 +1621,7 @@ uint32_t svt_mcd_pa_arrival(void* state, struct PictureParentControlSet* pcs, Eb
         {
             McdGeom      g;
             const size_t esz = pcs->enhanced_pic->bit_depth > 8 ? sizeof(uint16_t) : sizeof(uint8_t);
-            mcd_geom_from_pic(&g, pcs->enhanced_pic);
+            mcd_geom_from_pic(&g, pcs->enhanced_pic, scs);
             const uint32_t np = g.has_chroma ? 3 : 1;
             for (uint32_t p = 0; p < np; ++p) {
                 if (b->pix_buf[p] && b->pix_bytes[p] == (size_t)g.w[p] * g.h[p] * esz) {
@@ -1602,11 +1635,11 @@ uint32_t svt_mcd_pa_arrival(void* state, struct PictureParentControlSet* pcs, Eb
         // hold mode copies outside state lock; no-hold keeps the copy under it
         int copy_rc;
         if (no_hold) {
-            copy_rc = mcd_bufs_copy_pixels(s, b, pcs->enhanced_pic);
+            copy_rc = mcd_bufs_copy_pixels(s, b, pcs->enhanced_pic, scs);
         } else {
             ++s->in_copy;
             mcd_unlock(s);
-            copy_rc = mcd_bufs_copy_pixels(s, b, pcs->enhanced_pic);
+            copy_rc = mcd_bufs_copy_pixels(s, b, pcs->enhanced_pic, scs);
             mcd_lock(s);
             if (--s->in_copy == 0 && s->closing) {
                 mcd_signal_wm(s);
