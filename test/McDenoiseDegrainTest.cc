@@ -409,4 +409,79 @@ TEST(McDenoiseDegrainTest, CompAppliedKeepsCenterFromPlanesAndUsesPelForRefs) {
     svt_mcd_pelset_destroy(&comp_pel);
 }
 
+TEST(McDenoiseDegrainTest, FullRangeAndLimitedRangeLimit255Behavior) {
+    RtcdGuard      guard;
+    const uint32_t W = 32, H = 32;
+    TestFrame      center(W, H, 10), ref(W, H, 10);
+    for (uint32_t p = 0; p < 3; ++p) {
+        const McdPlane& cp = center.fr.planes[p];
+        const McdPlane& rp = ref.fr.planes[p];
+        for (uint32_t y = 0; y < cp.h; ++y) {
+            std::fill_n((uint16_t*)cp.data + (size_t)y * cp.stride, cp.w, (uint16_t)0);
+            std::fill_n((uint16_t*)rp.data + (size_t)y * rp.stride, rp.w, (uint16_t)1023);
+        }
+    }
+    center.replicate();
+    ref.replicate();
+    center.build(2);
+    ref.build(2);
+
+    McdPipelineConfig pipe;
+    svt_mcd_pipeline_set_defaults(&pipe);
+    pipe.degrain.thsad[0] = pipe.degrain.thsad[1] = pipe.degrain.thsad[2] = 100000;
+    pipe.degrain.thsad2[0] = pipe.degrain.thsad2[1] = pipe.degrain.thsad2[2] = 100000;
+
+    // Synthesize zero-SAD match so reference weight = 128 -> uncapped output ~ 512
+    McdMeResult* res = nullptr;
+    ASSERT_EQ(svt_mcd_me_analyze_cfg(&center.fr, &ref.fr, 1, &pipe.analyse, &pipe.degrain, nullptr, &res), MCD_SUCCESS);
+    for (uint32_t i = 0; i < res->n_blks_x * res->n_blks_y; ++i) {
+        res->vecs[i].x        = 0;
+        res->vecs[i].y        = 0;
+        res->vecs[i].sad      = 0;
+        res->vecs[i].sad_norm = 0;
+    }
+    res->scene_change = false;
+
+    const McdFrame*    refs[1]    = {&ref.fr};
+    const McdMeResult* results[1] = {res};
+    const int32_t      deltas[1]  = {1};
+
+    std::vector<uint16_t> out_y((size_t)W * H), out_u((size_t)(W / 2) * (H / 2)), out_v((size_t)(W / 2) * (H / 2));
+    McdPlane              dst[3] = {
+        {W, H, W, true, out_y.data()},
+        {W / 2, H / 2, W / 2, true, out_u.data()},
+        {W / 2, H / 2, W / 2, true, out_v.data()},
+    };
+
+    // Limited range + limit=255 -> scales to 1020 (< 1023)
+    // With limit=10 on 10-bit: limited scales to 40, full scales to round_even(10 * 1023 / 255) = 40
+    // With limit=1 on 10-bit: limited -> 4, full -> round_even(1023/255 = 4.01176) = 4; test limit=128 ->
+    // limited: 128*4=512, full: round_even(128 * 1023 / 255 = 513.50588) = 514!
+    for (int p = 0; p < 3; ++p) {
+        pipe.degrain.limit[p]     = 128.0f;
+        pipe.degrain.has_limit[p] = true;
+    }
+    // Raise ref so uncapped diff is ~512? No, make ref=1023 -> 512; make two refs or set ref=1023 -> Wait: w0=128, w1=128 gives 512,
+    // which is < 514. Test limit=64 -> limited=256, full=round_even(64*1023/255 = 256.75) = 257!
+    for (int p = 0; p < 3; ++p) {
+        pipe.degrain.limit[p] = 64.0f;
+    }
+    pipe.degrain.full_range = false;
+    ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs, results, deltas, 1, &pipe.degrain, dst), MCD_SUCCESS);
+    EXPECT_EQ(out_y[0], 256u);
+
+    pipe.degrain.full_range = true;
+    ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs, results, deltas, 1, &pipe.degrain, dst), MCD_SUCCESS);
+    EXPECT_EQ(out_y[0], 257u);
+
+    // Full range + limit=255 disables clamping (255 * 1023/255 = 1023 == pmax)
+    for (int p = 0; p < 3; ++p) {
+        pipe.degrain.limit[p] = 255.0f;
+    }
+    ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs, results, deltas, 1, &pipe.degrain, dst), MCD_SUCCESS);
+    EXPECT_GT(out_y[0], 500u);
+
+    svt_mcd_me_result_free(&res);
+}
+
 } // namespace

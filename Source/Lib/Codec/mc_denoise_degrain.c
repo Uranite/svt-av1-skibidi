@@ -43,6 +43,16 @@ static inline int32_t mcd_floor_shr(int32_t v, uint32_t s) {
     return (v >= 0) ? (v >> s) : -((m - v) >> s);
 }
 
+static inline int32_t mcd_round_even(double v) {
+    const double f = floor(v);
+    const double d = v - f;
+    int64_t      i = (int64_t)f;
+    if (d > 0.5 || (d == 0.5 && (i & 1) != 0)) {
+        ++i;
+    }
+    return (int32_t)i;
+}
+
 static inline uint32_t mcd_minu(uint32_t a, uint32_t b) {
     return a < b ? a : b;
 }
@@ -487,7 +497,6 @@ int svt_mcd_degrain_frame_cfg_cached(const McdFrame* center, const McdFrame* con
     }
 
     for (uint32_t p = 0; p < n_planes; ++p) {
-        McdPlane        tmp_sp;
         const McdPlane* sp = &center->planes[p];
         McdPlane*       dp = &dst_planes[p];
 
@@ -515,10 +524,13 @@ int svt_mcd_degrain_frame_cfg_cached(const McdFrame* center, const McdFrame* con
         const uint32_t step_x_l = blk_w - ov_x;
         const uint32_t step_y_l = blk_h - ov_y;
 
-        int32_t lim_p =
-            dcfg->has_limit[p] ? (int32_t)((double)dcfg->limit[p] * (double)(1u << (bd - 8u)) + 0.5) : 0;
-        if (lim_p >= (int32_t)pmax) {
-            lim_p = 0;
+        int32_t lim_p = 0;
+        if (dcfg->has_limit[p]) {
+            const double scale = dcfg->full_range ? ((double)pmax / 255.0) : (double)(1u << (bd - 8u));
+            lim_p              = mcd_round_even((double)dcfg->limit[p] * scale);
+            if (lim_p >= (int32_t)pmax) {
+                lim_p = 0;
+            }
         }
 
         const uint16_t* wtable = weights[weight_set[p]];
@@ -825,7 +837,7 @@ int svt_mcd_degrain_frame(const McdFrame* center, const McdFrame* const* refs, c
         dcfg.thsad[p]     = (int32_t)cfg->thsad;
         dcfg.thsad2[p]    = (int32_t)cfg->thsad;
         dcfg.limit[p]     = (float)cfg->limit;
-        dcfg.has_limit[p] = (cfg->limit > 0u && cfg->limit < 255u);
+        dcfg.has_limit[p] = (cfg->limit > 0u && cfg->limit <= 255u);
     }
     dcfg.thscd1 = (int32_t)cfg->thscd1;
     dcfg.thscd2 = (float)cfg->thscd2_pct;

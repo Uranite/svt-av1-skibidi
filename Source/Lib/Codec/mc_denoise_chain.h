@@ -157,6 +157,7 @@ typedef struct McdDegrainCfg {
     bool    has_limit[3];
     int32_t thscd1;
     float   thscd2;
+    bool    full_range;
 } McdDegrainCfg;
 
 typedef struct McdPipelineConfig {

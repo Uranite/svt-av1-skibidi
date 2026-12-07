@@ -213,4 +213,26 @@ TEST(McDenoiseChainTest, DfttestDefaultsMatchVsDfttest2) {
     EXPECT_FLOAT_EQ(d.sloc_val[1], 9.0f);
 }
 
+TEST(McDenoiseChainTest, ValidatesThscd1MaxAndLimit255AndNonSquareOverlap) {
+    McdPipelineConfig pipe;
+    char              err[256] = {0};
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    EXPECT_EQ(svt_mcd_chain_parse("degrain(thscd1=16320,limit=255)", &pipe, err, sizeof(err)), EB_ErrorNone) << err;
+    EXPECT_EQ(pipe.degrain.thscd1, 16320);
+    EXPECT_TRUE(pipe.degrain.has_limit[0]);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    EXPECT_EQ(svt_mcd_chain_parse("degrain(thscd1=16321)", &pipe, err, sizeof(err)), EB_ErrorBadParameter);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    ASSERT_EQ(svt_mcd_chain_parse("analyse(blksize=16|8);recalc(blksize=8|4)", &pipe, err, sizeof(err)),
+              EB_ErrorNone)
+        << err;
+    EXPECT_EQ(pipe.analyse.overlap, 8);
+    EXPECT_EQ(pipe.analyse.overlapv, 4);
+    EXPECT_EQ(pipe.recalc[0].overlap, 4);
+    EXPECT_EQ(pipe.recalc[0].overlapv, 2);
+}
+
 }  // namespace

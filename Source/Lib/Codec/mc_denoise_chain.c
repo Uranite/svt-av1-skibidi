@@ -1187,7 +1187,7 @@ static EbErrorType mcd_kv_degrain(void* ctx, const char* key, const char* val, u
         }
         for (int i = 0; i < 3; ++i) {
             d->limit[i]     = v[i];
-            d->has_limit[i] = (v[i] > 0.0f && v[i] < 255.0f);
+            d->has_limit[i] = (v[i] > 0.0f && v[i] <= 255.0f);
         }
         return EB_ErrorNone;
     }
@@ -1198,12 +1198,12 @@ static EbErrorType mcd_kv_degrain(void* ctx, const char* key, const char* val, u
             return EB_ErrorBadParameter;
         }
         d->limit[1] = d->limit[2] = v;
-        d->has_limit[1] = d->has_limit[2] = (v > 0.0f && v < 255.0f);
+        d->has_limit[1] = d->has_limit[2] = (v > 0.0f && v <= 255.0f);
         return EB_ErrorNone;
     }
     if (mcd_streq_ci(key, "thscd1")) {
-        if (!mcd_parse_i32(val, &d->thscd1) || d->thscd1 < 0) {
-            mcd_set_err(errbuf, errbuf_sz, "degrain: invalid thscd1 '%s'", val);
+        if (!mcd_parse_i32(val, &d->thscd1) || d->thscd1 < 0 || d->thscd1 > 16320) {
+            mcd_set_err(errbuf, errbuf_sz, "degrain: thscd1 '%s' must be in [0, 16320]", val);
             return EB_ErrorBadParameter;
         }
         return EB_ErrorNone;
@@ -1662,6 +1662,7 @@ EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPip
         return EB_ErrorBadParameter;
     }
     svt_mcd_pipeline_set_defaults(out);
+    out->degrain.full_range = (cfg->color_range == EB_CR_FULL_RANGE);
 
     const bool has_chain = cfg->mc_denoise_chain && cfg->mc_denoise_chain[0] != '\0';
 
@@ -1722,7 +1723,7 @@ EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPip
         out->degrain.thscd2     = 51.0f;
         for (int i = 0; i < 3; ++i) {
             out->degrain.limit[i]     = cfg->mc_denoise_limit;
-            out->degrain.has_limit[i] = (cfg->mc_denoise_limit > 0.0f && cfg->mc_denoise_limit < 255.0f);
+            out->degrain.has_limit[i] = (cfg->mc_denoise_limit > 0.0f && cfg->mc_denoise_limit <= 255.0f);
         }
     }
 
