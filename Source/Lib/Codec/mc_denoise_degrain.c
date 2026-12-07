@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "mc_denoise.h"
+#include "mc_denoise_internal.h"
 #include "mc_denoise_simd.h"
 #include "common_dsp_rtcd.h"
 #include "svt_threads.h"
@@ -34,6 +35,30 @@ struct McdOverlapCache {
     McdOverlapEntry entries[MCD_OV_CACHE_SLOTS];
     uint32_t        count;
 };
+
+struct McdDegrainScratch {
+    uint16_t* weights[MCD_MAX_PLANES];
+    size_t    weights_cap[MCD_MAX_PLANES];
+};
+
+int svt_mcd_degrain_scratch_create(McdDegrainScratch** out) {
+    if (!out) {
+        return MCD_ERR_PARAM;
+    }
+    *out = (McdDegrainScratch*)calloc(1, sizeof(McdDegrainScratch));
+    return *out ? MCD_SUCCESS : MCD_ERR_NOMEM;
+}
+
+void svt_mcd_degrain_scratch_destroy(McdDegrainScratch** s) {
+    if (!s || !*s) {
+        return;
+    }
+    for (uint32_t p = 0; p < MCD_MAX_PLANES; ++p) {
+        free((*s)->weights[p]);
+    }
+    free(*s);
+    *s = NULL;
+}
 
 static inline int32_t mcd_floor_shr(int32_t v, uint32_t s) {
     if (s == 0u) {
@@ -327,15 +352,422 @@ static void mcd_limit_copy_u16(uint16_t* dst, int32_t dst_stride, const uint16_t
     }
 }
 
-int svt_mcd_degrain_frame_cfg_cached(const McdFrame* center, const McdFrame* const* refs,
-                                     const McdMeResult* const* results, const int32_t* ref_deltas, uint32_t n_refs,
-                                     const McdDegrainCfg* dcfg, McdOverlapCache* ov_cache, McdPlane* dst_planes) {
+typedef struct McdWeightJobCtx {
+    uint16_t*                 out;
+    const McdMeResult* const* results;
+    const bool*               ref_sc;
+    const int64_t*            thsad_r_p;
+    double                    thscd_scale;
+    uint32_t                  n_refs;
+    uint32_t                  n_weights;
+} McdWeightJobCtx;
+
+static void mcd_compute_weights_range(void* ctx_ptr, uint32_t start, uint32_t end, uint32_t worker_id) {
+    (void)worker_id;
+    const McdWeightJobCtx* ctx       = (const McdWeightJobCtx*)ctx_ptr;
+    const uint32_t         n_refs    = ctx->n_refs;
+    const uint32_t         n_weights = ctx->n_weights;
+    uint16_t*              out       = ctx->out + (size_t)start * n_weights;
+    for (uint32_t b = start; b < end; ++b, out += n_weights) {
+        for (uint32_t r = 0; r < n_refs; ++r) {
+            const McdMeResult* g = ctx->results[r];
+            if (ctx->ref_sc[r]) {
+                out[1u + r] = 0u;
+            } else {
+                const McdVector* v    = &g->vecs[b];
+                int64_t          bsad = v->sad;
+                if (bsad == 0 && v->sad_norm > 0) {
+                    bsad = (int64_t)((double)v->sad_norm * ctx->thscd_scale + 0.5);
+                }
+                out[1u + r] = mcd_mvu_degrain_weight(ctx->thsad_r_p[r], bsad);
+            }
+        }
+        mcd_mvu_normalise_weights(&out[0], out + 1u, n_refs);
+    }
+}
+
+typedef struct McdDegrainPlaneCtx {
+    const McdPlane* sp;
+    McdPlane*       dp;
+    const uint16_t* wtable;
+    const int16_t*  over_win;
+    uint32_t        ssx, ssy;
+    uint32_t        bw_p, bh_p, ox_p, oy_p;
+    uint32_t        step_x_p, step_y_p, step_x_l, step_y_l;
+    uint32_t        strip_stride;
+    uint32_t        active_nby;
+    int32_t         lim_p;
+} McdDegrainPlaneCtx;
+
+typedef struct McdDegrainStripe {
+    uint32_t p;
+    uint32_t by_start;
+    uint32_t by_end;
+} McdDegrainStripe;
+
+typedef struct McdDegrainShared {
+    const McdFrame*           center;
+    const McdMeResult* const* results;
+    const McdPelView        (*ref_views)[MCD_MAX_PLANES];
+    const uint32_t*           ref_pel_val;
+    const uint32_t*           ref_lpel;
+    const uint32_t*           ref_vpel;
+    const McdDegrainPlaneCtx* planes;
+    const McdDegrainStripe*   stripes;
+    uint32_t                  n_refs;
+    uint32_t                  n_weights;
+    uint32_t                  blk_w;
+    uint32_t                  blk_h;
+    uint32_t                  nbx;
+    uint32_t                  nby;
+    uint32_t                  pmax;
+    bool                      highbd;
+    size_t                    esz;
+    size_t                    acc_esz;
+    McdBufPool*               buf_pool;
+    int                       err;
+} McdDegrainShared;
+
+static inline uint32_t mcd_compact_refs(const McdDegrainShared* sh, uint32_t p, size_t bidx, uint32_t x0_l,
+                                        uint32_t y0_l, uint32_t valid_w, uint32_t valid_h, uint32_t ssx, uint32_t ssy,
+                                        const uint16_t* w, const void** act_ptrs, int32_t* act_strides, uint16_t* act_w) {
+    uint32_t n_act = 0u;
+    for (uint32_t r = 0; r < sh->n_refs; ++r) {
+        if (!w[1u + r]) {
+            continue;
+        }
+        const McdVector*  v  = &sh->results[r]->vecs[bidx];
+        const int32_t     vx = (sh->ref_vpel[r] == sh->ref_pel_val[r])
+            ? v->x
+            : (v->x * (int32_t)sh->ref_pel_val[r]) / (int32_t)sh->ref_vpel[r];
+        const int32_t     vy = (sh->ref_vpel[r] == sh->ref_pel_val[r])
+            ? v->y
+            : (v->y * (int32_t)sh->ref_pel_val[r]) / (int32_t)sh->ref_vpel[r];
+        const int32_t     fx = mcd_floor_shr(((int32_t)x0_l << sh->ref_lpel[r]) + vx, ssx);
+        const int32_t     fy = mcd_floor_shr(((int32_t)y0_l << sh->ref_lpel[r]) + vy, ssy);
+        const McdPelView* pv = &sh->ref_views[r][p];
+        act_ptrs[n_act]      = mcd_pelview_locate(pv, fx, fy, valid_w, valid_h, pv->hpad, pv->vpad, &act_strides[n_act]);
+        act_w[n_act]         = w[1u + r];
+        ++n_act;
+    }
+    return n_act;
+}
+
+static void mcd_degrain_overlap_block_row(const McdDegrainShared* sh, const McdDegrainPlaneCtx* pc, uint32_t by,
+                                          void* tmp_blk, void* strip) {
+    const uint32_t nbx        = sh->nbx;
+    const uint32_t nby        = sh->nby;
+    const uint32_t y0_p       = by * pc->step_y_p;
+    const uint32_t y0_l       = by * pc->step_y_l;
+    const uint32_t valid_h    = mcd_minu(pc->bh_p, pc->sp->h - y0_p);
+    const uint32_t wby        = (by == 0u) ? 0u : ((by == nby - 1u) ? 6u : 3u);
+    const size_t   win_stride = (size_t)pc->bw_p * pc->bh_p;
+    const uint32_t p          = (uint32_t)(pc - sh->planes);
+
+    for (uint32_t bx = 0; bx < nbx; ++bx) {
+        const uint32_t x0_p = bx * pc->step_x_p;
+        if (x0_p >= pc->sp->w) {
+            break;
+        }
+        const uint32_t  x0_l    = bx * pc->step_x_l;
+        const uint32_t  valid_w = mcd_minu(pc->bw_p, pc->sp->w - x0_p);
+        const uint32_t  wbx     = (bx == 0u) ? 0u : ((bx == nbx - 1u) ? 2u : 1u);
+        const int16_t*  win_ptr = pc->over_win + (size_t)(wby + wbx) * win_stride;
+        const size_t    bidx    = (size_t)by * nbx + bx;
+        const uint16_t* w       = pc->wtable + bidx * sh->n_weights;
+
+        const void* act_ptrs[MCD_MAX_REFS];
+        int32_t     act_strides[MCD_MAX_REFS];
+        uint16_t    act_w[MCD_MAX_REFS];
+        const uint32_t n_act = mcd_compact_refs(
+            sh, p, bidx, x0_l, y0_l, valid_w, valid_h, pc->ssx, pc->ssy, w, act_ptrs, act_strides, act_w);
+
+        if (!sh->highbd) {
+            const uint8_t* sptr = (const uint8_t*)pc->sp->data + (size_t)y0_p * pc->sp->stride + x0_p;
+            if (n_act == 0u) {
+                svt_mcd_simd_overlap_add_u8((uint16_t*)strip + x0_p,
+                                            (int32_t)pc->strip_stride,
+                                            sptr,
+                                            (int32_t)pc->sp->stride,
+                                            win_ptr,
+                                            (int32_t)pc->bw_p,
+                                            valid_w,
+                                            valid_h);
+            } else {
+                svt_mcd_simd_degrain_blk_u8((uint8_t*)tmp_blk,
+                                            (int32_t)pc->bw_p,
+                                            sptr,
+                                            (int32_t)pc->sp->stride,
+                                            (const uint8_t* const*)act_ptrs,
+                                            act_strides,
+                                            n_act,
+                                            w[0],
+                                            act_w,
+                                            valid_w,
+                                            valid_h);
+                svt_mcd_simd_overlap_add_u8((uint16_t*)strip + x0_p,
+                                            (int32_t)pc->strip_stride,
+                                            (const uint8_t*)tmp_blk,
+                                            (int32_t)pc->bw_p,
+                                            win_ptr,
+                                            (int32_t)pc->bw_p,
+                                            valid_w,
+                                            valid_h);
+            }
+        } else {
+            const uint16_t* sptr = (const uint16_t*)pc->sp->data + (size_t)y0_p * pc->sp->stride + x0_p;
+            if (n_act == 0u) {
+                svt_mcd_simd_overlap_add_u16((uint32_t*)strip + x0_p,
+                                             (int32_t)pc->strip_stride,
+                                             sptr,
+                                             (int32_t)pc->sp->stride,
+                                             win_ptr,
+                                             (int32_t)pc->bw_p,
+                                             valid_w,
+                                             valid_h);
+            } else {
+                svt_mcd_simd_degrain_blk_u16((uint16_t*)tmp_blk,
+                                             (int32_t)pc->bw_p,
+                                             sptr,
+                                             (int32_t)pc->sp->stride,
+                                             (const uint16_t* const*)act_ptrs,
+                                             act_strides,
+                                             n_act,
+                                             w[0],
+                                             act_w,
+                                             valid_w,
+                                             valid_h);
+                svt_mcd_simd_overlap_add_u16((uint32_t*)strip + x0_p,
+                                             (int32_t)pc->strip_stride,
+                                             (const uint16_t*)tmp_blk,
+                                             (int32_t)pc->bw_p,
+                                             win_ptr,
+                                             (int32_t)pc->bw_p,
+                                             valid_w,
+                                             valid_h);
+            }
+        }
+    }
+}
+
+static void mcd_degrain_stripe_job(void* ctx_ptr, uint32_t start, uint32_t end, uint32_t worker_id) {
+    (void)worker_id;
+    McdDegrainShared* sh = (McdDegrainShared*)ctx_ptr;
+    uint8_t           tmp_stack[8192];
+    const size_t      tmp_bytes = (size_t)sh->blk_w * sh->blk_h * sh->esz;
+    void*             tmp_heap  = NULL;
+    void*             tmp_blk   = tmp_stack;
+    if (tmp_bytes > sizeof(tmp_stack)) {
+        tmp_heap = svt_mcd_buf_pool_acquire(sh->buf_pool, tmp_bytes);
+        if (!tmp_heap) {
+            sh->err = MCD_ERR_NOMEM;
+            return;
+        }
+        tmp_blk = tmp_heap;
+    }
+
+    void*  strip     = NULL;
+    size_t strip_cap = 0;
+
+    for (uint32_t si = start; si < end; ++si) {
+        const McdDegrainStripe*   st = &sh->stripes[si];
+        const McdDegrainPlaneCtx* pc = &sh->planes[st->p];
+
+        if (pc->ox_p == 0u && pc->oy_p == 0u) {
+            for (uint32_t by = st->by_start; by < st->by_end; ++by) {
+                const uint32_t y0_p    = by * pc->step_y_p;
+                const uint32_t y0_l    = by * pc->step_y_l;
+                const uint32_t valid_h = mcd_minu(pc->bh_p, pc->sp->h - y0_p);
+
+                for (uint32_t bx = 0; bx < sh->nbx; ++bx) {
+                    const uint32_t x0_p = bx * pc->step_x_p;
+                    if (x0_p >= pc->sp->w) {
+                        break;
+                    }
+                    const uint32_t  x0_l    = bx * pc->step_x_l;
+                    const uint32_t  valid_w = mcd_minu(pc->bw_p, pc->sp->w - x0_p);
+                    const size_t    bidx    = (size_t)by * sh->nbx + bx;
+                    const uint16_t* w       = pc->wtable + bidx * sh->n_weights;
+
+                    const void* act_ptrs[MCD_MAX_REFS];
+                    int32_t     act_strides[MCD_MAX_REFS];
+                    uint16_t    act_w[MCD_MAX_REFS];
+                    const uint32_t n_act = mcd_compact_refs(
+                        sh, st->p, bidx, x0_l, y0_l, valid_w, valid_h, pc->ssx, pc->ssy, w, act_ptrs, act_strides, act_w);
+
+                    if (!sh->highbd) {
+                        const uint8_t* sptr = (const uint8_t*)pc->sp->data + (size_t)y0_p * pc->sp->stride + x0_p;
+                        uint8_t*       dptr = (uint8_t*)pc->dp->data + (size_t)y0_p * pc->dp->stride + x0_p;
+                        if (n_act == 0u) {
+                            for (uint32_t y = 0; y < valid_h; ++y) {
+                                memcpy(dptr + (size_t)y * pc->dp->stride, sptr + (size_t)y * pc->sp->stride, valid_w);
+                            }
+                        } else if (pc->lim_p < 0) {
+                            svt_mcd_simd_degrain_blk_u8(dptr,
+                                                        (int32_t)pc->dp->stride,
+                                                        sptr,
+                                                        (int32_t)pc->sp->stride,
+                                                        (const uint8_t* const*)act_ptrs,
+                                                        act_strides,
+                                                        n_act,
+                                                        w[0],
+                                                        act_w,
+                                                        valid_w,
+                                                        valid_h);
+                        } else {
+                            svt_mcd_simd_degrain_blk_u8((uint8_t*)tmp_blk,
+                                                        (int32_t)pc->bw_p,
+                                                        sptr,
+                                                        (int32_t)pc->sp->stride,
+                                                        (const uint8_t* const*)act_ptrs,
+                                                        act_strides,
+                                                        n_act,
+                                                        w[0],
+                                                        act_w,
+                                                        valid_w,
+                                                        valid_h);
+                            mcd_limit_copy_u8(dptr,
+                                              (int32_t)pc->dp->stride,
+                                              (const uint8_t*)tmp_blk,
+                                              (int32_t)pc->bw_p,
+                                              sptr,
+                                              (int32_t)pc->sp->stride,
+                                              valid_w,
+                                              valid_h,
+                                              sh->pmax,
+                                              pc->lim_p);
+                        }
+                    } else {
+                        const uint16_t* sptr = (const uint16_t*)pc->sp->data + (size_t)y0_p * pc->sp->stride + x0_p;
+                        uint16_t*       dptr = (uint16_t*)pc->dp->data + (size_t)y0_p * pc->dp->stride + x0_p;
+                        if (n_act == 0u) {
+                            for (uint32_t y = 0; y < valid_h; ++y) {
+                                memcpy(dptr + (size_t)y * pc->dp->stride,
+                                       sptr + (size_t)y * pc->sp->stride,
+                                       (size_t)valid_w * sizeof(uint16_t));
+                            }
+                        } else if (pc->lim_p < 0) {
+                            svt_mcd_simd_degrain_blk_u16(dptr,
+                                                         (int32_t)pc->dp->stride,
+                                                         sptr,
+                                                         (int32_t)pc->sp->stride,
+                                                         (const uint16_t* const*)act_ptrs,
+                                                         act_strides,
+                                                         n_act,
+                                                         w[0],
+                                                         act_w,
+                                                         valid_w,
+                                                         valid_h);
+                        } else {
+                            svt_mcd_simd_degrain_blk_u16((uint16_t*)tmp_blk,
+                                                         (int32_t)pc->bw_p,
+                                                         sptr,
+                                                         (int32_t)pc->sp->stride,
+                                                         (const uint16_t* const*)act_ptrs,
+                                                         act_strides,
+                                                         n_act,
+                                                         w[0],
+                                                         act_w,
+                                                         valid_w,
+                                                         valid_h);
+                            mcd_limit_copy_u16(dptr,
+                                               (int32_t)pc->dp->stride,
+                                               (const uint16_t*)tmp_blk,
+                                               (int32_t)pc->bw_p,
+                                               sptr,
+                                               (int32_t)pc->sp->stride,
+                                               valid_w,
+                                               valid_h,
+                                               sh->pmax,
+                                               pc->lim_p);
+                        }
+                    }
+                }
+            }
+        } else {
+            const size_t need_strip = (size_t)pc->strip_stride * pc->bh_p * sh->acc_esz;
+            if (need_strip > strip_cap) {
+                svt_mcd_buf_pool_release(sh->buf_pool, strip);
+                strip = svt_mcd_buf_pool_acquire(sh->buf_pool, need_strip);
+                if (!strip) {
+                    sh->err = MCD_ERR_NOMEM;
+                    break;
+                }
+                strip_cap = need_strip;
+            }
+            memset(strip, 0, need_strip);
+
+            if (st->by_start > 0u && pc->oy_p > 0u) {
+                const uint32_t seed_rows = (pc->oy_p + pc->step_y_p - 1u) / pc->step_y_p;
+                const uint32_t s_start   = (st->by_start > seed_rows) ? (st->by_start - seed_rows) : 0u;
+                for (uint32_t sby = s_start; sby < st->by_start; ++sby) {
+                    if (sby > s_start) {
+                        memset((uint8_t*)strip + (size_t)pc->oy_p * pc->strip_stride * sh->acc_esz,
+                               0,
+                               (size_t)pc->step_y_p * pc->strip_stride * sh->acc_esz);
+                    }
+                    mcd_degrain_overlap_block_row(sh, pc, sby, tmp_blk, strip);
+                    memmove(strip,
+                            (const uint8_t*)strip + (size_t)pc->step_y_p * pc->strip_stride * sh->acc_esz,
+                            (size_t)pc->oy_p * pc->strip_stride * sh->acc_esz);
+                }
+                memset((uint8_t*)strip + (size_t)pc->oy_p * pc->strip_stride * sh->acc_esz,
+                       0,
+                       (size_t)pc->step_y_p * pc->strip_stride * sh->acc_esz);
+            }
+
+            for (uint32_t by = st->by_start; by < st->by_end; ++by) {
+                const uint32_t y0_p = by * pc->step_y_p;
+                if (by > st->by_start) {
+                    memset((uint8_t*)strip + (size_t)pc->oy_p * pc->strip_stride * sh->acc_esz,
+                           0,
+                           (size_t)pc->step_y_p * pc->strip_stride * sh->acc_esz);
+                }
+                mcd_degrain_overlap_block_row(sh, pc, by, tmp_blk, strip);
+
+                const uint32_t rows_out = (by == sh->nby - 1u) ? pc->bh_p : pc->step_y_p;
+                const uint32_t out_h    = mcd_minu(rows_out, pc->sp->h - y0_p);
+                for (uint32_t ry = 0; ry < out_h; ++ry) {
+                    const uint32_t y = y0_p + ry;
+                    if (!sh->highbd) {
+                        svt_mcd_simd_to_pixels_u8((uint8_t*)pc->dp->data + (size_t)y * pc->dp->stride,
+                                                  (const uint16_t*)strip + (size_t)ry * pc->strip_stride,
+                                                  (const uint8_t*)pc->sp->data + (size_t)y * pc->sp->stride,
+                                                  pc->sp->w,
+                                                  sh->pmax,
+                                                  pc->lim_p);
+                    } else {
+                        svt_mcd_simd_to_pixels_u16((uint16_t*)pc->dp->data + (size_t)y * pc->dp->stride,
+                                                   (const uint32_t*)strip + (size_t)ry * pc->strip_stride,
+                                                   (const uint16_t*)pc->sp->data + (size_t)y * pc->sp->stride,
+                                                   pc->sp->w,
+                                                   sh->pmax,
+                                                   pc->lim_p);
+                    }
+                }
+
+                if (by + 1u < st->by_end && pc->oy_p > 0u) {
+                    memmove(strip,
+                            (const uint8_t*)strip + (size_t)pc->step_y_p * pc->strip_stride * sh->acc_esz,
+                            (size_t)pc->oy_p * pc->strip_stride * sh->acc_esz);
+                }
+            }
+        }
+    }
+
+    svt_mcd_buf_pool_release(sh->buf_pool, strip);
+    svt_mcd_buf_pool_release(sh->buf_pool, tmp_heap);
+}
+
+int svt_mcd_degrain_frame_cfg_ex(const McdFrame* center, const McdFrame* const* refs, const McdMeResult* const* results,
+                                 const int32_t* ref_deltas, uint32_t n_refs, const McdDegrainCfg* dcfg,
+                                 McdOverlapCache* ov_cache, McdDegrainScratch* scratch, McdBufPool* buf_pool,
+                                 McdPool* workers, McdPlane* dst_planes) {
     uint32_t       blk_w = 0, blk_h = 0, ov_x = 0, ov_y = 0, nbx = 0, nby = 0;
     uint16_t*      weights[MCD_MAX_PLANES]      = {NULL, NULL, NULL};
+    uint16_t*      weights_own[MCD_MAX_PLANES]  = {NULL, NULL, NULL};
     int16_t*       over_win_own[MCD_MAX_PLANES] = {NULL, NULL, NULL};
     const int16_t* over_win[MCD_MAX_PLANES]     = {NULL, NULL, NULL};
-    void*          tmp_blk                      = NULL;
-    void*          strip                        = NULL;
     int            ret                          = MCD_SUCCESS;
 
     if (!center || !dcfg || !dst_planes || n_refs > MCD_MAX_REFS) {
@@ -472,58 +904,69 @@ int svt_mcd_degrain_frame_cfg_cached(const McdFrame* center, const McdFrame* con
             }
         }
         if (weight_set[p] == p) {
-            weights[p] = (uint16_t*)malloc(n_blks * n_weights * sizeof(uint16_t));
-            if (!weights[p]) {
-                ret = MCD_ERR_NOMEM;
-                goto cleanup;
-            }
-            uint16_t* out = weights[p];
-            for (size_t b = 0; b < n_blks; ++b, out += n_weights) {
-                for (uint32_t r = 0; r < n_refs; ++r) {
-                    const McdMeResult* g = results[r];
-                    if (ref_sc[r]) {
-                        out[1u + r] = 0u;
-                    } else {
-                        const McdVector* v    = &g->vecs[b];
-                        int64_t          bsad = v->sad;
-                        if (bsad == 0 && v->sad_norm > 0) {
-                            bsad = (int64_t)((double)v->sad_norm * thscd_scale + 0.5);
-                        }
-                        out[1u + r] = mcd_mvu_degrain_weight(thsad_r[r][p], bsad);
+            const size_t wbytes = n_blks * n_weights * sizeof(uint16_t);
+            if (scratch) {
+                if (wbytes > scratch->weights_cap[p]) {
+                    uint16_t* grown = (uint16_t*)realloc(scratch->weights[p], wbytes);
+                    if (!grown) {
+                        ret = MCD_ERR_NOMEM;
+                        goto cleanup;
                     }
+                    scratch->weights[p]     = grown;
+                    scratch->weights_cap[p] = wbytes;
                 }
-                mcd_mvu_normalise_weights(&out[0], out + 1u, n_refs);
+                weights[p] = scratch->weights[p];
+            } else {
+                weights_own[p] = (uint16_t*)malloc(wbytes);
+                if (!weights_own[p]) {
+                    ret = MCD_ERR_NOMEM;
+                    goto cleanup;
+                }
+                weights[p] = weights_own[p];
+            }
+            int64_t thsad_r_p_buf[MCD_MAX_REFS];
+            for (uint32_t r = 0; r < n_refs; ++r) {
+                thsad_r_p_buf[r] = thsad_r[r][p];
+            }
+            McdWeightJobCtx wctx = {
+                weights[p],
+                results,
+                ref_sc,
+                thsad_r_p_buf,
+                thscd_scale,
+                n_refs,
+                n_weights,
+            };
+            if (workers && n_blks >= 8192u && svt_mcd_pool_num_threads(workers) > 0u) {
+                svt_mcd_pool_parallel_for(workers, (uint32_t)n_blks, 1024u, mcd_compute_weights_range, &wctx);
+            } else {
+                mcd_compute_weights_range(&wctx, 0u, (uint32_t)n_blks, 0u);
             }
         }
     }
 
-    const size_t esz = highbd ? sizeof(uint16_t) : sizeof(uint8_t);
-    tmp_blk          = malloc((size_t)blk_w * blk_h * esz);
-    if (!tmp_blk) {
-        ret = MCD_ERR_NOMEM;
-        goto cleanup;
-    }
+    const size_t esz     = highbd ? sizeof(uint16_t) : sizeof(uint8_t);
+    const size_t acc_esz = highbd ? sizeof(uint32_t) : sizeof(uint16_t);
 
-    const uint32_t max_strip_w = ((center->planes[0].w + blk_w + 15u) & ~15u);
-    const size_t   acc_esz     = highbd ? sizeof(uint32_t) : sizeof(uint16_t);
-    if (ov_x > 0u || ov_y > 0u) {
-        strip = malloc((size_t)max_strip_w * blk_h * acc_esz);
-        if (!strip) {
-            ret = MCD_ERR_NOMEM;
-            goto cleanup;
-        }
-    }
-
-    uint32_t ref_pel_val[MCD_MAX_REFS];
-    uint32_t ref_lpel[MCD_MAX_REFS];
-    uint32_t ref_vpel[MCD_MAX_REFS];
+    uint32_t   ref_pel_val[MCD_MAX_REFS];
+    uint32_t   ref_lpel[MCD_MAX_REFS];
+    uint32_t   ref_vpel[MCD_MAX_REFS];
+    McdPelView ref_views[MCD_MAX_REFS][MCD_MAX_PLANES];
     for (uint32_t r = 0; r < n_refs; ++r) {
         const McdPelSet* ps = (const McdPelSet*)refs[r]->pel;
         ref_pel_val[r]      = svt_mcd_pelset_pel(ps);
         ref_lpel[r]         = (ref_pel_val[r] == 1u) ? 0u : ((ref_pel_val[r] == 2u) ? 1u : 2u);
         ref_vpel[r] =
             (results[r]->pel == 1u || results[r]->pel == 2u || results[r]->pel == 4u) ? results[r]->pel : ref_pel_val[r];
+        for (uint32_t p = 0; p < n_planes; ++p) {
+            svt_mcd_pelset_get_view(ps, p, &ref_views[r][p]);
+        }
     }
+
+    McdDegrainPlaneCtx pctx[MCD_MAX_PLANES];
+    memset(pctx, 0, sizeof(pctx));
+    uint32_t active_planes[MCD_MAX_PLANES];
+    uint32_t n_act_p = 0u;
 
     for (uint32_t p = 0; p < n_planes; ++p) {
         const McdPlane* sp = &center->planes[p];
@@ -534,14 +977,6 @@ int svt_mcd_degrain_frame_cfg_cached(const McdFrame* center, const McdFrame* con
             continue;
         }
 
-        uint32_t ref_hpad[MCD_MAX_REFS];
-        uint32_t ref_vpad[MCD_MAX_REFS];
-        for (uint32_t r = 0; r < n_refs; ++r) {
-            const McdPelSet* ps = (const McdPelSet*)refs[r]->pel;
-            ref_hpad[r]         = svt_mcd_pelset_plane_hpad(ps, p);
-            ref_vpad[r]         = svt_mcd_pelset_plane_vpad(ps, p);
-        }
-
         const uint32_t ssx      = p ? center->x_ss : 0u;
         const uint32_t ssy      = p ? center->y_ss : 0u;
         const uint32_t bw_p     = (blk_w >> ssx) > 0u ? (blk_w >> ssx) : 1u;
@@ -550,8 +985,6 @@ int svt_mcd_degrain_frame_cfg_cached(const McdFrame* center, const McdFrame* con
         const uint32_t oy_p     = (nby > 1u) ? (ov_y >> ssy) : 0u;
         const uint32_t step_x_p = bw_p - ox_p;
         const uint32_t step_y_p = bh_p - oy_p;
-        const uint32_t step_x_l = blk_w - ov_x;
-        const uint32_t step_y_l = blk_h - ov_y;
 
         int32_t lim_p = -1;
         if (dcfg->has_limit[p]) {
@@ -564,138 +997,9 @@ int svt_mcd_degrain_frame_cfg_cached(const McdFrame* center, const McdFrame* con
             }
         }
 
-        const uint16_t* wtable = weights[weight_set[p]];
-
-        if (ox_p == 0u && oy_p == 0u) {
-            for (uint32_t by = 0; by < nby; ++by) {
-                const uint32_t y0_p = by * step_y_p;
-                if (y0_p >= sp->h) {
-                    break;
-                }
-                const uint32_t y0_l    = by * step_y_l;
-                const uint32_t valid_h = mcd_minu(bh_p, sp->h - y0_p);
-
-                for (uint32_t bx = 0; bx < nbx; ++bx) {
-                    const uint32_t x0_p = bx * step_x_p;
-                    if (x0_p >= sp->w) {
-                        break;
-                    }
-                    const uint32_t  x0_l    = bx * step_x_l;
-                    const uint32_t  valid_w = mcd_minu(bw_p, sp->w - x0_p);
-                    const size_t    bidx    = (size_t)by * nbx + bx;
-                    const uint16_t* w       = wtable + bidx * n_weights;
-
-                    const void* ref_ptrs[MCD_MAX_REFS];
-                    int32_t     ref_strides[MCD_MAX_REFS];
-                    for (uint32_t r = 0; r < n_refs; ++r) {
-                        if (!w[1u + r]) {
-                            ref_ptrs[r]    = NULL;
-                            ref_strides[r] = 0;
-                            continue;
-                        }
-                        const McdVector* v  = &results[r]->vecs[bidx];
-                        const int32_t    vx = (ref_vpel[r] == ref_pel_val[r])
-                               ? v->x
-                               : (v->x * (int32_t)ref_pel_val[r]) / (int32_t)ref_vpel[r];
-                        const int32_t    vy = (ref_vpel[r] == ref_pel_val[r])
-                               ? v->y
-                               : (v->y * (int32_t)ref_pel_val[r]) / (int32_t)ref_vpel[r];
-                        const int32_t    fx = mcd_floor_shr(((int32_t)x0_l << ref_lpel[r]) + vx, ssx);
-                        const int32_t    fy = mcd_floor_shr(((int32_t)y0_l << ref_lpel[r]) + vy, ssy);
-                        svt_mcd_pelset_locate_hv((const McdPelSet*)refs[r]->pel,
-                                                 p,
-                                                 fx,
-                                                 fy,
-                                                 valid_w,
-                                                 valid_h,
-                                                 ref_hpad[r],
-                                                 ref_vpad[r],
-                                                 &ref_ptrs[r],
-                                                 &ref_strides[r]);
-                    }
-
-                    if (!highbd) {
-                        const uint8_t* sptr = (const uint8_t*)sp->data + (size_t)y0_p * sp->stride + x0_p;
-                        uint8_t*       dptr = (uint8_t*)dp->data + (size_t)y0_p * dp->stride + x0_p;
-                        if (lim_p < 0) {
-                            svt_mcd_simd_degrain_blk_u8(dptr,
-                                                        (int32_t)dp->stride,
-                                                        sptr,
-                                                        (int32_t)sp->stride,
-                                                        (const uint8_t* const*)ref_ptrs,
-                                                        ref_strides,
-                                                        n_refs,
-                                                        w[0],
-                                                        w + 1u,
-                                                        valid_w,
-                                                        valid_h);
-                        } else {
-                            svt_mcd_simd_degrain_blk_u8((uint8_t*)tmp_blk,
-                                                        (int32_t)bw_p,
-                                                        sptr,
-                                                        (int32_t)sp->stride,
-                                                        (const uint8_t* const*)ref_ptrs,
-                                                        ref_strides,
-                                                        n_refs,
-                                                        w[0],
-                                                        w + 1u,
-                                                        valid_w,
-                                                        valid_h);
-                            mcd_limit_copy_u8(dptr,
-                                              (int32_t)dp->stride,
-                                              (const uint8_t*)tmp_blk,
-                                              (int32_t)bw_p,
-                                              sptr,
-                                              (int32_t)sp->stride,
-                                              valid_w,
-                                              valid_h,
-                                              pmax,
-                                              lim_p);
-                        }
-                    } else {
-                        const uint16_t* sptr = (const uint16_t*)sp->data + (size_t)y0_p * sp->stride + x0_p;
-                        uint16_t*       dptr = (uint16_t*)dp->data + (size_t)y0_p * dp->stride + x0_p;
-                        if (lim_p < 0) {
-                            svt_mcd_simd_degrain_blk_u16(dptr,
-                                                         (int32_t)dp->stride,
-                                                         sptr,
-                                                         (int32_t)sp->stride,
-                                                         (const uint16_t* const*)ref_ptrs,
-                                                         ref_strides,
-                                                         n_refs,
-                                                         w[0],
-                                                         w + 1u,
-                                                         valid_w,
-                                                         valid_h);
-                        } else {
-                            svt_mcd_simd_degrain_blk_u16((uint16_t*)tmp_blk,
-                                                         (int32_t)bw_p,
-                                                         sptr,
-                                                         (int32_t)sp->stride,
-                                                         (const uint16_t* const*)ref_ptrs,
-                                                         ref_strides,
-                                                         n_refs,
-                                                         w[0],
-                                                         w + 1u,
-                                                         valid_w,
-                                                         valid_h);
-                            mcd_limit_copy_u16(dptr,
-                                               (int32_t)dp->stride,
-                                               (const uint16_t*)tmp_blk,
-                                               (int32_t)bw_p,
-                                               sptr,
-                                               (int32_t)sp->stride,
-                                               valid_w,
-                                               valid_h,
-                                               pmax,
-                                               lim_p);
-                        }
-                    }
-                }
-            }
-        } else {
+        if (ox_p > 0u || oy_p > 0u) {
             if (p == 2u && over_win[1]) {
-                over_win[2] = over_win[1]; // u,v share windows
+                over_win[2] = over_win[1];
             } else {
                 over_win[p] = mcd_overlap_cache_get(ov_cache, bw_p, bh_p, ox_p, oy_p, &over_win_own[p]);
                 if (!over_win[p]) {
@@ -703,150 +1007,116 @@ int svt_mcd_degrain_frame_cfg_cached(const McdFrame* center, const McdFrame* con
                     goto cleanup;
                 }
             }
+        }
 
-            const uint32_t strip_stride = ((sp->w + bw_p + 15u) & ~15u);
-            const size_t   win_stride   = (size_t)bw_p * bh_p;
-            memset(strip, 0, (size_t)strip_stride * bh_p * acc_esz);
+        uint32_t active_nby = 0u;
+        while (active_nby < nby && active_nby * step_y_p < sp->h) {
+            ++active_nby;
+        }
+        if (active_nby == 0u) {
+            continue;
+        }
 
-            for (uint32_t by = 0; by < nby; ++by) {
-                const uint32_t y0_p = by * step_y_p;
-                if (y0_p >= sp->h) {
-                    break;
+        pctx[p].sp           = sp;
+        pctx[p].dp           = dp;
+        pctx[p].wtable       = weights[weight_set[p]];
+        pctx[p].over_win     = over_win[p];
+        pctx[p].ssx          = ssx;
+        pctx[p].ssy          = ssy;
+        pctx[p].bw_p         = bw_p;
+        pctx[p].bh_p         = bh_p;
+        pctx[p].ox_p         = ox_p;
+        pctx[p].oy_p         = oy_p;
+        pctx[p].step_x_p     = step_x_p;
+        pctx[p].step_y_p     = step_y_p;
+        pctx[p].step_x_l     = blk_w - ov_x;
+        pctx[p].step_y_l     = blk_h - ov_y;
+        pctx[p].strip_stride = ((sp->w + bw_p + 15u) & ~15u);
+        pctx[p].active_nby   = active_nby;
+        pctx[p].lim_p        = lim_p;
+        active_planes[n_act_p++] = p;
+    }
+
+    if (n_act_p > 0u) {
+        McdDegrainStripe stripes[64];
+        uint32_t         n_stripes     = 0u;
+        const uint32_t   nt            = workers ? svt_mcd_pool_num_threads(workers) : 1u;
+        const uint32_t   max_per_plane = 64u / n_act_p;
+
+        for (uint32_t i = 0; i < n_act_p; ++i) {
+            const uint32_t p          = active_planes[i];
+            const uint32_t active_nby = pctx[p].active_nby;
+            uint32_t       n_st       = 1u;
+            if (workers && nt > 0u && active_nby >= 4u) {
+                n_st = active_nby / 4u;
+                if (n_st > nt * 2u) {
+                    n_st = nt * 2u;
                 }
-                const uint32_t y0_l    = by * step_y_l;
-                const uint32_t valid_h = mcd_minu(bh_p, sp->h - y0_p);
-                const uint32_t wby     = (by == 0u) ? 0u : ((by == nby - 1u) ? 6u : 3u);
-
-                if (by > 0u) {
-                    memset((uint8_t*)strip + (size_t)oy_p * strip_stride * acc_esz,
-                           0,
-                           (size_t)step_y_p * strip_stride * acc_esz);
+                if (n_st > max_per_plane) {
+                    n_st = max_per_plane;
                 }
-
-                for (uint32_t bx = 0; bx < nbx; ++bx) {
-                    const uint32_t x0_p = bx * step_x_p;
-                    if (x0_p >= sp->w) {
-                        break;
-                    }
-                    const uint32_t  x0_l    = bx * step_x_l;
-                    const uint32_t  valid_w = mcd_minu(bw_p, sp->w - x0_p);
-                    const uint32_t  wbx     = (bx == 0u) ? 0u : ((bx == nbx - 1u) ? 2u : 1u);
-                    const int16_t*  win_ptr = over_win[p] + (size_t)(wby + wbx) * win_stride;
-                    const size_t    bidx    = (size_t)by * nbx + bx;
-                    const uint16_t* w       = wtable + bidx * n_weights;
-
-                    const void* ref_ptrs[MCD_MAX_REFS];
-                    int32_t     ref_strides[MCD_MAX_REFS];
-                    for (uint32_t r = 0; r < n_refs; ++r) {
-                        if (!w[1u + r]) {
-                            ref_ptrs[r]    = NULL;
-                            ref_strides[r] = 0;
-                            continue;
-                        }
-                        const McdVector* v  = &results[r]->vecs[bidx];
-                        const int32_t    vx = (ref_vpel[r] == ref_pel_val[r])
-                               ? v->x
-                               : (v->x * (int32_t)ref_pel_val[r]) / (int32_t)ref_vpel[r];
-                        const int32_t    vy = (ref_vpel[r] == ref_pel_val[r])
-                               ? v->y
-                               : (v->y * (int32_t)ref_pel_val[r]) / (int32_t)ref_vpel[r];
-                        const int32_t    fx = mcd_floor_shr(((int32_t)x0_l << ref_lpel[r]) + vx, ssx);
-                        const int32_t    fy = mcd_floor_shr(((int32_t)y0_l << ref_lpel[r]) + vy, ssy);
-                        svt_mcd_pelset_locate_hv((const McdPelSet*)refs[r]->pel,
-                                                 p,
-                                                 fx,
-                                                 fy,
-                                                 valid_w,
-                                                 valid_h,
-                                                 ref_hpad[r],
-                                                 ref_vpad[r],
-                                                 &ref_ptrs[r],
-                                                 &ref_strides[r]);
-                    }
-
-                    if (!highbd) {
-                        const uint8_t* sptr = (const uint8_t*)sp->data + (size_t)y0_p * sp->stride + x0_p;
-                        svt_mcd_simd_degrain_blk_u8((uint8_t*)tmp_blk,
-                                                    (int32_t)bw_p,
-                                                    sptr,
-                                                    (int32_t)sp->stride,
-                                                    (const uint8_t* const*)ref_ptrs,
-                                                    ref_strides,
-                                                    n_refs,
-                                                    w[0],
-                                                    w + 1u,
-                                                    valid_w,
-                                                    valid_h);
-                        svt_mcd_simd_overlap_add_u8((uint16_t*)strip + x0_p,
-                                                    (int32_t)strip_stride,
-                                                    (const uint8_t*)tmp_blk,
-                                                    (int32_t)bw_p,
-                                                    win_ptr,
-                                                    (int32_t)bw_p,
-                                                    valid_w,
-                                                    valid_h);
-                    } else {
-                        const uint16_t* sptr = (const uint16_t*)sp->data + (size_t)y0_p * sp->stride + x0_p;
-                        svt_mcd_simd_degrain_blk_u16((uint16_t*)tmp_blk,
-                                                     (int32_t)bw_p,
-                                                     sptr,
-                                                     (int32_t)sp->stride,
-                                                     (const uint16_t* const*)ref_ptrs,
-                                                     ref_strides,
-                                                     n_refs,
-                                                     w[0],
-                                                     w + 1u,
-                                                     valid_w,
-                                                     valid_h);
-                        svt_mcd_simd_overlap_add_u16((uint32_t*)strip + x0_p,
-                                                     (int32_t)strip_stride,
-                                                     (const uint16_t*)tmp_blk,
-                                                     (int32_t)bw_p,
-                                                     win_ptr,
-                                                     (int32_t)bw_p,
-                                                     valid_w,
-                                                     valid_h);
-                    }
-                }
-
-                const uint32_t rows_out = (by == nby - 1u) ? bh_p : step_y_p;
-                const uint32_t out_h    = mcd_minu(rows_out, sp->h - y0_p);
-                for (uint32_t ry = 0; ry < out_h; ++ry) {
-                    const uint32_t y = y0_p + ry;
-                    if (!highbd) {
-                        svt_mcd_simd_to_pixels_u8((uint8_t*)dp->data + (size_t)y * dp->stride,
-                                                  (const uint16_t*)strip + (size_t)ry * strip_stride,
-                                                  (const uint8_t*)sp->data + (size_t)y * sp->stride,
-                                                  sp->w,
-                                                  pmax,
-                                                  lim_p);
-                    } else {
-                        svt_mcd_simd_to_pixels_u16((uint16_t*)dp->data + (size_t)y * dp->stride,
-                                                   (const uint32_t*)strip + (size_t)ry * strip_stride,
-                                                   (const uint16_t*)sp->data + (size_t)y * sp->stride,
-                                                   sp->w,
-                                                   pmax,
-                                                   lim_p);
-                    }
-                }
-
-                if (by + 1u < nby && oy_p > 0u) {
-                    memmove(strip,
-                            (const uint8_t*)strip + (size_t)step_y_p * strip_stride * acc_esz,
-                            (size_t)oy_p * strip_stride * acc_esz);
+                if (n_st < 1u) {
+                    n_st = 1u;
                 }
             }
+            for (uint32_t s = 0; s < n_st; ++s) {
+                const uint32_t b0 = (uint32_t)(((uint64_t)s * active_nby) / n_st);
+                const uint32_t b1 = (uint32_t)(((uint64_t)(s + 1u) * active_nby) / n_st);
+                if (b1 > b0) {
+                    stripes[n_stripes].p        = p;
+                    stripes[n_stripes].by_start = b0;
+                    stripes[n_stripes].by_end   = b1;
+                    ++n_stripes;
+                }
+            }
+        }
+
+        McdDegrainShared sh = {
+            center,
+            results,
+            ref_views,
+            ref_pel_val,
+            ref_lpel,
+            ref_vpel,
+            pctx,
+            stripes,
+            n_refs,
+            n_weights,
+            blk_w,
+            blk_h,
+            nbx,
+            nby,
+            pmax,
+            highbd,
+            esz,
+            acc_esz,
+            buf_pool,
+            MCD_SUCCESS,
+        };
+        if (workers && n_stripes > 1u && nt > 0u) {
+            svt_mcd_pool_parallel_for(workers, n_stripes, 1u, mcd_degrain_stripe_job, &sh);
+        } else {
+            mcd_degrain_stripe_job(&sh, 0u, n_stripes, 0u);
+        }
+        if (sh.err != MCD_SUCCESS) {
+            ret = sh.err;
+            goto cleanup;
         }
     }
 
 cleanup:
     for (uint32_t p = 0; p < MCD_MAX_PLANES; ++p) {
-        free(weights[p]);
+        free(weights_own[p]);
         free(over_win_own[p]);
     }
-    free(tmp_blk);
-    free(strip);
     return ret;
+}
+
+int svt_mcd_degrain_frame_cfg_cached(const McdFrame* center, const McdFrame* const* refs,
+                                     const McdMeResult* const* results, const int32_t* ref_deltas, uint32_t n_refs,
+                                     const McdDegrainCfg* dcfg, McdOverlapCache* ov_cache, McdPlane* dst_planes) {
+    return svt_mcd_degrain_frame_cfg_ex(
+        center, refs, results, ref_deltas, n_refs, dcfg, ov_cache, NULL, NULL, NULL, dst_planes);
 }
 
 int svt_mcd_degrain_frame_cfg(const McdFrame* center, const McdFrame* const* refs, const McdMeResult* const* results,
