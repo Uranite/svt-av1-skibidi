@@ -10,7 +10,7 @@
  * https://www.aomedia.org/license/patent-license.
  */
 
-/* mcd_me_scene contract is >= thscd2 pct (inclusive); was strict > before, so 100% could never fire */
+/* mcd_scene_change_decision contract matches MVUtensils strict > (sum > th2): 100% disables SCD; 0% needs >=1 block */
 
 #include <stdint.h>
 
@@ -27,34 +27,34 @@ TEST(McDenoiseSceneChange, ZeroThresholdRequiresOneChangedBlock) {
     EXPECT_EQ(1, mcd_scene_change_decision(1, 1, 0));
 }
 
-TEST(McDenoiseSceneChange, HundredPercentRequiresEveryBlock) {
+TEST(McDenoiseSceneChange, HundredPercentDisablesSceneChangeDetection) {
     EXPECT_EQ(0, mcd_scene_change_decision(99, 100, 100));
-    EXPECT_EQ(1, mcd_scene_change_decision(100, 100, 100));
+    EXPECT_EQ(0, mcd_scene_change_decision(100, 100, 100));
     EXPECT_EQ(0, mcd_scene_change_decision(0, 1, 100));
-    EXPECT_EQ(1, mcd_scene_change_decision(1, 1, 100));
+    EXPECT_EQ(0, mcd_scene_change_decision(1, 1, 100));
 }
 
-TEST(McDenoiseSceneChange, FiresAtExactPercentage) {
-    EXPECT_EQ(0, mcd_scene_change_decision(50, 100, 51));
-    EXPECT_EQ(1, mcd_scene_change_decision(51, 100, 51));
+TEST(McDenoiseSceneChange, RequiresStrictlyGreaterThanPercentage) {
+    EXPECT_EQ(0, mcd_scene_change_decision(51, 100, 51));
+    EXPECT_EQ(1, mcd_scene_change_decision(52, 100, 51));
 
-    EXPECT_EQ(0, mcd_scene_change_decision(101, 200, 51));
-    EXPECT_EQ(1, mcd_scene_change_decision(102, 200, 51));
+    EXPECT_EQ(0, mcd_scene_change_decision(102, 200, 51));
+    EXPECT_EQ(1, mcd_scene_change_decision(103, 200, 51));
 
-    EXPECT_EQ(0, mcd_scene_change_decision(49, 100, 50));
-    EXPECT_EQ(1, mcd_scene_change_decision(50, 100, 50));
+    EXPECT_EQ(0, mcd_scene_change_decision(50, 100, 50));
+    EXPECT_EQ(1, mcd_scene_change_decision(51, 100, 50));
 }
 
-TEST(McDenoiseSceneChange, NonIntegralBoundaryRoundsUp) {
-    // 51% of 3 -> 2 blocks
+TEST(McDenoiseSceneChange, NonIntegralBoundaryRequiresStrictExceed) {
+    // 51% of 3 == 1.53 -> 1 fails, 2 passes
     EXPECT_EQ(0, mcd_scene_change_decision(1, 3, 51));
     EXPECT_EQ(1, mcd_scene_change_decision(2, 3, 51));
 
-    // 1% of 3 -> 1 block suffices
+    // 1% of 3 == 0.03 -> 1 block suffices
     EXPECT_EQ(1, mcd_scene_change_decision(1, 3, 1));
 }
 
-/* default cfg 1080p grid (blksize 16, overlap 8): 239*134=32026 blocks; 51% -> 16334 required */
+/* default cfg 1080p grid (blksize 16, overlap 8): 239*134=32026 blocks; 51% = 16333.26 -> > needs 16334 */
 TEST(McDenoiseSceneChange, DefaultThresholdOn1080pGrid) {
     const uint32_t n = 239u * 134u;
     EXPECT_EQ(0, mcd_scene_change_decision(16333, n, 51));

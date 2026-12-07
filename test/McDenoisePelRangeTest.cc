@@ -548,4 +548,35 @@ TEST_F(McDenoiseSimdTest, PelSetSharpAndPel124Avx2MatchesScalarBitExact) {
     }
 }
 
+TEST_F(McDenoiseSimdTest, MvuPyramidMatchesSuperPyramidGeometryAndPadding) {
+    // 240x136 4:2:0 (matches 1080p aspect ratio L0 after BlockAlignedDimension(135, 16, 8) = 136)
+    const uint32_t w = 240, h = 136;
+    std::vector<uint8_t> ybuf((size_t)w * h, 128), ubuf((size_t)(w / 2) * (h / 2), 64), vbuf((size_t)(w / 2) * (h / 2), 192);
+    McdPlane src[3] = {
+        {w, h, w, false, ybuf.data()},
+        {w / 2, h / 2, w / 2, false, ubuf.data()},
+        {w / 2, h / 2, w / 2, false, vbuf.data()},
+    };
+    McdPyramid* pyr = nullptr;
+    ASSERT_EQ(MCD_SUCCESS, svt_mcd_pyramid_create_mvu(src, 3, 1, 1, 16, 16, 16, 16, 12, 1, &pyr));
+    EXPECT_EQ(16u, svt_mcd_pyramid_plane_hpad(pyr, 0));
+    EXPECT_EQ(8u, svt_mcd_pyramid_plane_hpad(pyr, 1));
+    EXPECT_EQ(8u, svt_mcd_pyramid_plane_vpad(pyr, 2));
+
+    // Levels stop before luma drops below blksize=16:
+    // L0: 240x136 (uv 120x68), L1: 120x68 (uv 60x34), L2: 60x34 (uv 30x18), L3: 30x18 (uv 16x10) -> L4 height (10) < 16
+    ASSERT_EQ(4u, svt_mcd_pyramid_levels(pyr));
+    EXPECT_EQ(240u, svt_mcd_pyramid_get(pyr, 0, 0)->w);
+    EXPECT_EQ(136u, svt_mcd_pyramid_get(pyr, 0, 0)->h);
+    EXPECT_EQ(120u, svt_mcd_pyramid_get(pyr, 0, 1)->w);
+    EXPECT_EQ(68u, svt_mcd_pyramid_get(pyr, 0, 1)->h);
+    EXPECT_EQ(60u, svt_mcd_pyramid_get(pyr, 0, 2)->w);
+    EXPECT_EQ(34u, svt_mcd_pyramid_get(pyr, 0, 2)->h);
+    EXPECT_EQ(30u, svt_mcd_pyramid_get(pyr, 1, 2)->w);
+    EXPECT_EQ(18u, svt_mcd_pyramid_get(pyr, 1, 2)->h);
+    EXPECT_EQ(30u, svt_mcd_pyramid_get(pyr, 0, 3)->w);
+    EXPECT_EQ(18u, svt_mcd_pyramid_get(pyr, 0, 3)->h);
+    svt_mcd_pyramid_destroy(&pyr);
+}
+
 }  // namespace

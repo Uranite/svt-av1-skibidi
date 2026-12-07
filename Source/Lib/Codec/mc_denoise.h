@@ -86,26 +86,40 @@ static inline uint32_t mcd_degrain_weight(int32_t sad_norm, uint32_t thsad) {
     return (uint32_t)((256ull * n + d / 2) / d);
 }
 
-// scene-change: changed*100 >= pct*n inclusive; pct==0 still needs >=1 changed block
+// scene-change: changed*100 > pct*n (strict > matching MVUtensils sum > th2; 100 disables SCD; pct==0 needs >=1)
 static inline bool mcd_scene_change_decision(uint32_t changed, uint32_t n, uint32_t thscd2_pct) {
-    if (!changed) {
+    if (!changed || !n) {
         return false;
     }
-    return ((uint64_t)changed * 100 >= (uint64_t)thscd2_pct * n);
+    return ((uint64_t)changed * 100 > (uint64_t)thscd2_pct * n);
+}
+
+static inline uint32_t mcd_block_aligned_dim(uint32_t dim, uint32_t blk, uint32_t ov) {
+    if (blk <= ov || dim <= blk) {
+        return blk;
+    }
+    const uint32_t step = blk - ov;
+    const uint32_t n    = (dim - ov + step - 1u) / step;
+    return ov + n * step;
 }
 
 typedef struct McdPyramid McdPyramid;
 
-// bilinear pyramid (1,3,3,1)/8; level 0 aliases src unpadded, >=1 allocated with pad margin (>=32 for ME); negative level-0 coords need src margin
+// bilinear pyramid (1,3,3,1)/8; level 0 aliases src unpadded, >=1 allocated with pad margin; _mvu aligns & subsamples padding per MVUtensils
 int             svt_mcd_pyramid_create(const McdPlane* src_planes, uint32_t n_planes, uint32_t pad, uint32_t max_levels,
                                        McdPyramid** out);
 int             svt_mcd_pyramid_create_ex(const McdPlane* src_planes, uint32_t n_planes, uint32_t hpad, uint32_t vpad,
                                           uint32_t max_levels, int32_t rfilter, McdPyramid** out);
+int             svt_mcd_pyramid_create_mvu(const McdPlane* src_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss,
+                                           uint32_t blk_w, uint32_t blk_h, uint32_t hpad, uint32_t vpad,
+                                           uint32_t max_levels, int32_t rfilter, McdPyramid** out);
 void            svt_mcd_pyramid_destroy(McdPyramid** p);
 const McdPlane* svt_mcd_pyramid_get(const McdPyramid* p, uint32_t plane, uint32_t level);
 uint32_t        svt_mcd_pyramid_levels(const McdPyramid* p);
 uint32_t        svt_mcd_pyramid_hpad(const McdPyramid* p);
 uint32_t        svt_mcd_pyramid_vpad(const McdPyramid* p);
+uint32_t        svt_mcd_pyramid_plane_hpad(const McdPyramid* p, uint32_t plane);
+uint32_t        svt_mcd_pyramid_plane_vpad(const McdPyramid* p, uint32_t plane);
 
 typedef struct McdPelSet McdPelSet;
 
@@ -114,6 +128,9 @@ int svt_mcd_pelset_create(const McdPlane* src_planes, uint32_t n_planes, uint32_
                           McdPelSet** out);
 int svt_mcd_pelset_create_ex(const McdPlane* src_planes, uint32_t n_planes, uint32_t bitdepth, uint32_t hpad,
                              uint32_t vpad, uint32_t pel, int32_t sharp, const McdPlane* borrow0, McdPelSet** out);
+int svt_mcd_pelset_create_mvu(const McdPlane* src_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss,
+                              uint32_t bitdepth, uint32_t hpad, uint32_t vpad, uint32_t pel, int32_t sharp,
+                              const McdPlane* borrow_planes, McdPelSet** out);
 
 // adopts caller's padded plane-0 integer-phase buffer; caller owns it, must outlive pelset; NULL == plain create
 int      svt_mcd_pelset_create_borrow0(const McdPlane* src_planes, uint32_t n_planes, uint32_t bitdepth, uint32_t pad,
@@ -122,6 +139,8 @@ void     svt_mcd_pelset_destroy(McdPelSet** p);
 uint32_t svt_mcd_pelset_pel(const McdPelSet* s);
 uint32_t svt_mcd_pelset_hpad(const McdPelSet* s);
 uint32_t svt_mcd_pelset_vpad(const McdPelSet* s);
+uint32_t svt_mcd_pelset_plane_hpad(const McdPelSet* s, uint32_t plane);
+uint32_t svt_mcd_pelset_plane_vpad(const McdPelSet* s, uint32_t plane);
 
 // dst = uint16_t[w*h] native-depth; (x,y) in pelset sub-pel units
 void svt_mcd_pelset_fetch(const McdPelSet* s, uint32_t plane, int32_t x_halfpel, int32_t y_halfpel, uint32_t w,

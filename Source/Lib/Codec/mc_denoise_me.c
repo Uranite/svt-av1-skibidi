@@ -30,7 +30,6 @@
 #include "mc_denoise_simd.h"
 #include "common_dsp_rtcd.h"
 
-#define MCD_ME_EDGE_PAD 32
 #define MCD_BADCOUNT_LIMIT 16
 
 typedef struct McdRawVec {
@@ -1074,9 +1073,6 @@ static bool me_is_scene_change(const McdVector* vecs, uint32_t count, uint32_t b
     if (changed == 0) {
         return false;
     }
-    if (thscd2 >= 100.0f) {
-        return changed == count;
-    }
     return ((float)changed > th2_blks);
 }
 
@@ -1171,7 +1167,8 @@ static McdPelSet* me_get_ref_pel(const McdFrame* ref, uint32_t hpad, uint32_t vp
     }
     const McdPlane* src = ref->prefiltered ? ref->fplanes : ref->planes;
     McdPelSet*      pel = NULL;
-    if (svt_mcd_pelset_create_ex(src, want_planes, ref->bitdepth, hpad, vpad, 2u, 2, NULL, &pel) != MCD_SUCCESS) {
+    if (svt_mcd_pelset_create_mvu(src, want_planes, ref->x_ss, ref->y_ss, ref->bitdepth, hpad, vpad, 2u, 2, NULL, &pel) !=
+        MCD_SUCCESS) {
         return NULL;
     }
     *own        = 1;
@@ -1276,8 +1273,10 @@ int svt_mcd_me_analyze_cfg(const McdFrame* cur, const McdFrame* ref, int32_t del
         goto fail;
     }
 
-    const uint32_t hpad_req   = (uint32_t)MCD_ME_EDGE_PAD + blk_w;
-    const uint32_t vpad_req   = (uint32_t)MCD_ME_EDGE_PAD + blk_h;
+    const uint32_t pyr_hp_y   = svt_mcd_pyramid_plane_hpad((const McdPyramid*)ref->pyr, 0u);
+    const uint32_t pyr_vp_y   = svt_mcd_pyramid_plane_vpad((const McdPyramid*)ref->pyr, 0u);
+    const uint32_t hpad_req   = pyr_hp_y > 0u ? pyr_hp_y : 16u;
+    const uint32_t vpad_req   = pyr_vp_y > 0u ? pyr_vp_y : 16u;
     bool           pel_chroma = false;
     pel = me_get_ref_pel(ref, hpad_req, vpad_req, chroma ? cur->num_planes : 1u, &pel_own, &pel_chroma);
     if (!pel) {
@@ -1307,13 +1306,16 @@ int svt_mcd_me_analyze_cfg(const McdFrame* cur, const McdFrame* ref, int32_t del
     uint32_t   prev_nbx = 0, prev_nby = 0, prev_log_pel = 0;
 
     for (int32_t lvl = (int32_t)n_levels - 1; lvl >= 0; --lvl) {
-        const bool     is_coarsest = (lvl == (int32_t)n_levels - 1);
-        const bool     is_finest   = (lvl == 0);
-        const uint32_t cur_nbx     = is_finest ? nbx : (uint32_t)me_imax(1, ((int32_t)(w_b >> lvl) - (int32_t)ov_x) / (int32_t)step_x);
-        const uint32_t cur_nby     = is_finest ? nby : (uint32_t)me_imax(1, ((int32_t)(h_b >> lvl) - (int32_t)ov_y) / (int32_t)step_y);
-        const uint32_t cur_pel     = is_finest ? pel_val : 1u;
-        const uint32_t cur_lpel    = is_finest ? log_pel : 0u;
-        const uint32_t cur_scale   = 1u << (uint32_t)lvl;
+        const bool      is_coarsest  = (lvl == (int32_t)n_levels - 1);
+        const bool      is_finest    = (lvl == 0);
+        const McdPlane* cur_luma_lvl = svt_mcd_pyramid_get((const McdPyramid*)cur->pyr, 0u, (uint32_t)lvl);
+        const uint32_t  lvl_w        = cur_luma_lvl ? cur_luma_lvl->w : (w_b >> (uint32_t)lvl);
+        const uint32_t  lvl_h        = cur_luma_lvl ? cur_luma_lvl->h : (h_b >> (uint32_t)lvl);
+        const uint32_t  cur_nbx      = is_finest ? nbx : (uint32_t)me_imax(1, ((int32_t)lvl_w - (int32_t)ov_x) / (int32_t)step_x);
+        const uint32_t  cur_nby      = is_finest ? nby : (uint32_t)me_imax(1, ((int32_t)lvl_h - (int32_t)ov_y) / (int32_t)step_y);
+        const uint32_t  cur_pel      = is_finest ? pel_val : 1u;
+        const uint32_t  cur_lpel     = is_finest ? log_pel : 0u;
+        const uint32_t  cur_scale    = 1u << (uint32_t)lvl;
 
         if (!is_coarsest) {
             if (acfg->globalmv) {
@@ -1360,16 +1362,22 @@ int svt_mcd_me_analyze_cfg(const McdFrame* cur, const McdFrame* ref, int32_t del
         lv.x_ss           = cur->x_ss;
         lv.y_ss           = cur->y_ss;
         {
-            const uint32_t avail_h = is_finest ? svt_mcd_pelset_hpad(pel) : svt_mcd_pyramid_hpad((const McdPyramid*)ref->pyr);
-            const uint32_t avail_v = is_finest ? svt_mcd_pelset_vpad(pel) : svt_mcd_pyramid_vpad((const McdPyramid*)ref->pyr);
-            const uint32_t want_h  = (uint32_t)MCD_ME_EDGE_PAD + blk_w;
-            const uint32_t want_v  = (uint32_t)MCD_ME_EDGE_PAD + blk_h;
-            const uint32_t want_hc = ((uint32_t)MCD_ME_EDGE_PAD >> cur->x_ss) + lv.bw_c;
-            const uint32_t want_vc = ((uint32_t)MCD_ME_EDGE_PAD >> cur->y_ss) + lv.bh_c;
-            lv.eff_hpad            = want_h < avail_h ? want_h : avail_h;
-            lv.eff_vpad            = want_v < avail_v ? want_v : avail_v;
-            lv.eff_hpad_c          = want_hc < avail_h ? want_hc : avail_h;
-            lv.eff_vpad_c          = want_vc < avail_v ? want_vc : avail_v;
+            const uint32_t avail_h =
+                is_finest ? svt_mcd_pelset_plane_hpad(pel, 0u) : svt_mcd_pyramid_plane_hpad((const McdPyramid*)ref->pyr, 0u);
+            const uint32_t avail_v =
+                is_finest ? svt_mcd_pelset_plane_vpad(pel, 0u) : svt_mcd_pyramid_plane_vpad((const McdPyramid*)ref->pyr, 0u);
+            lv.eff_hpad = avail_h;
+            lv.eff_vpad = avail_v;
+            if (chroma) {
+                const uint32_t avail_hc = (is_finest && pel_chroma)
+                    ? svt_mcd_pelset_plane_hpad(pel, 1u)
+                    : svt_mcd_pyramid_plane_hpad((const McdPyramid*)ref->pyr, 1u);
+                const uint32_t avail_vc = (is_finest && pel_chroma)
+                    ? svt_mcd_pelset_plane_vpad(pel, 1u)
+                    : svt_mcd_pyramid_plane_vpad((const McdPyramid*)ref->pyr, 1u);
+                lv.eff_hpad_c           = avail_hc;
+                lv.eff_vpad_c           = avail_vc;
+            }
         }
         lv.lsad           = lsad_scaled;
         lv.penalty_new    = acfg->pnew;
@@ -1398,10 +1406,10 @@ int svt_mcd_me_analyze_cfg(const McdFrame* cur, const McdFrame* ref, int32_t del
 
         const bool try_many_lvl =
             (acfg->trymany == 2) || (acfg->trymany == 1 && !is_finest);
-        const int32_t hpad_lo = me_imin((int32_t)(MCD_ME_EDGE_PAD >> (uint32_t)lvl), (int32_t)lv.eff_hpad);
-        const int32_t vpad_lo = me_imin((int32_t)(MCD_ME_EDGE_PAD >> (uint32_t)lvl), (int32_t)lv.eff_vpad);
-        const int32_t ref_w   = (int32_t)lv.refp[0]->w;
-        const int32_t ref_h   = (int32_t)lv.refp[0]->h;
+        const int32_t hpad_s = (int32_t)(lv.eff_hpad >> (uint32_t)lvl);
+        const int32_t vpad_s = (int32_t)(lv.eff_vpad >> (uint32_t)lvl);
+        const int32_t ref_w  = (int32_t)lv.refp[0]->w;
+        const int32_t ref_h  = (int32_t)lv.refp[0]->h;
 
         int32_t bad_count = 0;
         for (uint32_t blky = 0; blky < cur_nby; ++blky) {
@@ -1413,8 +1421,8 @@ int svt_mcd_me_analyze_cfg(const McdFrame* cur, const McdFrame* ref, int32_t del
                 lv.by_origin[1] = y0 >> cur->y_ss;
                 lv.by_origin[2] = y0 >> cur->y_ss;
             }
-            lv.dy_min = -((y0 + vpad_lo) << cur_lpel);
-            lv.dy_max = (ref_h + (int32_t)lv.eff_vpad - y0 - (int32_t)blk_h) << cur_lpel;
+            lv.dy_min = -((y0 + vpad_s) << cur_lpel);
+            lv.dy_max = (ref_h + vpad_s - y0 - (int32_t)blk_h) << cur_lpel;
             if (lv.dy_max <= lv.dy_min) {
                 lv.dy_max = lv.dy_min + 1;
             }
@@ -1428,8 +1436,8 @@ int svt_mcd_me_analyze_cfg(const McdFrame* cur, const McdFrame* ref, int32_t del
                     lv.bx_origin[1] = x0 >> cur->x_ss;
                     lv.bx_origin[2] = x0 >> cur->x_ss;
                 }
-                lv.dx_min = -((x0 + hpad_lo) << cur_lpel);
-                lv.dx_max = (ref_w + (int32_t)lv.eff_hpad - x0 - (int32_t)blk_w) << cur_lpel;
+                lv.dx_min = -((x0 + hpad_s) << cur_lpel);
+                lv.dx_max = (ref_w + hpad_s - x0 - (int32_t)blk_w) << cur_lpel;
                 if (lv.dx_max <= lv.dx_min) {
                     lv.dx_max = lv.dx_min + 1;
                 }
@@ -1545,8 +1553,10 @@ int svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const M
         return MCD_ERR_NOMEM;
     }
 
-    const uint32_t hpad_req   = (uint32_t)MCD_ME_EDGE_PAD + blk_w;
-    const uint32_t vpad_req   = (uint32_t)MCD_ME_EDGE_PAD + blk_h;
+    const uint32_t pyr_hp_y   = svt_mcd_pyramid_plane_hpad((const McdPyramid*)ref->pyr, 0u);
+    const uint32_t pyr_vp_y   = svt_mcd_pyramid_plane_vpad((const McdPyramid*)ref->pyr, 0u);
+    const uint32_t hpad_req   = pyr_hp_y > 0u ? pyr_hp_y : 16u;
+    const uint32_t vpad_req   = pyr_vp_y > 0u ? pyr_vp_y : 16u;
     bool           pel_chroma = false;
     pel = me_get_ref_pel(ref, hpad_req, vpad_req, chroma ? cur->num_planes : 1u, &pel_own, &pel_chroma);
     if (!pel) {
@@ -1593,25 +1603,27 @@ int svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const M
     lv.x_ss           = cur->x_ss;
     lv.y_ss           = cur->y_ss;
     {
-        const uint32_t avail_h = svt_mcd_pelset_hpad(pel);
-        const uint32_t avail_v = svt_mcd_pelset_vpad(pel);
-        const uint32_t want_h  = (uint32_t)MCD_ME_EDGE_PAD + blk_w;
-        const uint32_t want_v  = (uint32_t)MCD_ME_EDGE_PAD + blk_h;
-        const uint32_t want_hc = ((uint32_t)MCD_ME_EDGE_PAD >> cur->x_ss) + lv.bw_c;
-        const uint32_t want_vc = ((uint32_t)MCD_ME_EDGE_PAD >> cur->y_ss) + lv.bh_c;
-        lv.eff_hpad            = want_h < avail_h ? want_h : avail_h;
-        lv.eff_vpad            = want_v < avail_v ? want_v : avail_v;
-        lv.eff_hpad_c          = want_hc < avail_h ? want_hc : avail_h;
-        lv.eff_vpad_c          = want_vc < avail_v ? want_vc : avail_v;
+        const uint32_t avail_h = svt_mcd_pelset_plane_hpad(pel, 0u);
+        const uint32_t avail_v = svt_mcd_pelset_plane_vpad(pel, 0u);
+        lv.eff_hpad            = avail_h;
+        lv.eff_vpad            = avail_v;
+        if (chroma) {
+            const uint32_t avail_hc = pel_chroma ? svt_mcd_pelset_plane_hpad(pel, 1u)
+                                                 : svt_mcd_pyramid_plane_hpad((const McdPyramid*)ref->pyr, 1u);
+            const uint32_t avail_vc = pel_chroma ? svt_mcd_pelset_plane_vpad(pel, 1u)
+                                                 : svt_mcd_pyramid_plane_vpad((const McdPyramid*)ref->pyr, 1u);
+            lv.eff_hpad_c           = avail_hc;
+            lv.eff_vpad_c           = avail_vc;
+        }
     }
-    lv.penalty_new    = rcfg->pnew;
-    lv.search_type    = rcfg->search;
-    lv.search_param   = me_imax(rcfg->searchparam, 1);
+    lv.penalty_new  = rcfg->pnew;
+    lv.search_type  = rcfg->search;
+    lv.search_param = me_imax(rcfg->searchparam, 1);
 
-    const int32_t hpad_lo = me_imin((int32_t)MCD_ME_EDGE_PAD, (int32_t)lv.eff_hpad);
-    const int32_t vpad_lo = me_imin((int32_t)MCD_ME_EDGE_PAD, (int32_t)lv.eff_vpad);
-    const int32_t ref_w   = (int32_t)lv.refp[0]->w;
-    const int32_t ref_h   = (int32_t)lv.refp[0]->h;
+    const int32_t hpad_s = (int32_t)lv.eff_hpad;
+    const int32_t vpad_s = (int32_t)lv.eff_vpad;
+    const int32_t ref_w  = (int32_t)lv.refp[0]->w;
+    const int32_t ref_h  = (int32_t)lv.refp[0]->h;
 
     for (uint32_t blky = 0; blky < nby; ++blky) {
         const int32_t scan_dir  = ((blky & 1u) == 0u || !rcfg->meander) ? 1 : -1;
@@ -1622,8 +1634,8 @@ int svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const M
             lv.by_origin[1] = y0 >> cur->y_ss;
             lv.by_origin[2] = y0 >> cur->y_ss;
         }
-        lv.dy_min = -((y0 + vpad_lo) << log_pel);
-        lv.dy_max = (ref_h + (int32_t)lv.eff_vpad - y0 - (int32_t)blk_h) << log_pel;
+        lv.dy_min = -((y0 + vpad_s) << log_pel);
+        lv.dy_max = (ref_h + vpad_s - y0 - (int32_t)blk_h) << log_pel;
         if (lv.dy_max <= lv.dy_min) {
             lv.dy_max = lv.dy_min + 1;
         }
@@ -1636,8 +1648,8 @@ int svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const M
                 lv.bx_origin[1] = x0 >> cur->x_ss;
                 lv.bx_origin[2] = x0 >> cur->x_ss;
             }
-            lv.dx_min = -((x0 + hpad_lo) << log_pel);
-            lv.dx_max = (ref_w + (int32_t)lv.eff_hpad - x0 - (int32_t)blk_w) << log_pel;
+            lv.dx_min = -((x0 + hpad_s) << log_pel);
+            lv.dx_max = (ref_w + hpad_s - x0 - (int32_t)blk_w) << log_pel;
             if (lv.dx_max <= lv.dx_min) {
                 lv.dx_max = lv.dx_min + 1;
             }

@@ -389,4 +389,88 @@ TEST(McDenoiseMeTest, AnalyseAndRecalcAvx2MatchesScalarBitExact) {
     }
 }
 
+TEST(McDenoiseMeTest, EnforcesSymmetricHpadVpadSearchBounds) {
+    RtcdGuard guard;
+    const uint32_t W = 64, H = 64;
+    const uint32_t hpad = 16, vpad = 16;
+
+    std::vector<uint8_t> cur_y(W * H, 16), ref_y(W * H, 200);
+    // High-contrast vertical stripe shifted +24px right (outside +hpad=16) so an unconstrained search would reach +24
+    for (uint32_t y = 0; y < H; ++y) {
+        for (uint32_t x = 0; x < 16; ++x) {
+            cur_y[y * W + x]      = 240;
+            ref_y[y * W + x + 24] = 240;
+        }
+    }
+
+    auto make_frame = [&](const std::vector<uint8_t>& y_data, McdFrame* out_fr, std::vector<uint8_t>* buf,
+                          McdPyramid** out_pyr, McdPelSet** out_pel) {
+        std::memset(out_fr, 0, sizeof(*out_fr));
+        out_fr->num_planes = 1;
+        out_fr->bitdepth   = 8;
+        const uint32_t stride = W + 2u * hpad;
+        buf->assign((size_t)stride * (H + 2u * vpad), 0);
+        for (uint32_t y = 0; y < H; ++y) {
+            std::memcpy(buf->data() + (size_t)(vpad + y) * stride + hpad, y_data.data() + (size_t)y * W, W);
+        }
+        McdPlane pl{W, H, stride, false, buf->data() + (size_t)vpad * stride + hpad};
+        out_fr->planes[0] = out_fr->fplanes[0] = pl;
+        out_fr->prefiltered = true;
+        ASSERT_EQ(svt_mcd_pyramid_create_mvu(&pl, 1, 0, 0, 16, 16, hpad, vpad, 12, 1, out_pyr), MCD_SUCCESS);
+        ASSERT_EQ(svt_mcd_pelset_create_mvu(&pl, 1, 0, 0, 8, hpad, vpad, 2, 2, &pl, out_pel), MCD_SUCCESS);
+        out_fr->pyr = *out_pyr;
+        out_fr->pyr_valid = true;
+        out_fr->me_pel = *out_pel;
+        out_fr->me_pel_valid = true;
+    };
+
+    McdFrame             cur_fr, ref_fr;
+    std::vector<uint8_t> cur_buf, ref_buf;
+    McdPyramid*          cur_pyr = nullptr;
+    McdPyramid*          ref_pyr = nullptr;
+    McdPelSet*           cur_pel = nullptr;
+    McdPelSet*           ref_pel = nullptr;
+    make_frame(cur_y, &cur_fr, &cur_buf, &cur_pyr, &cur_pel);
+    make_frame(ref_y, &ref_fr, &ref_buf, &ref_pyr, &ref_pel);
+
+    McdPipelineConfig pipe;
+    svt_mcd_pipeline_set_defaults(&pipe);
+    pipe.super_search.chroma = false;
+    pipe.analyse.chroma      = false;
+    pipe.analyse.blksize     = 16;
+    pipe.analyse.blksizev    = 16;
+    pipe.analyse.overlap     = 0;
+    pipe.analyse.overlapv    = 0;
+    pipe.analyse.overlap_explicit = true;
+    pipe.analyse.search      = MCD_SEARCH_EXHAUSTIVE;
+    pipe.analyse.searchparam = 16;
+
+    McdMeResult* res = nullptr;
+    ASSERT_EQ(svt_mcd_me_analyze_cfg(&cur_fr, &ref_fr, 1, &pipe.analyse, &pipe.degrain, nullptr, &res), MCD_SUCCESS);
+    ASSERT_NE(res, nullptr);
+    const uint32_t n = res->n_blks_x * res->n_blks_y;
+    for (uint32_t by = 0; by < res->n_blks_y; ++by) {
+        const int32_t y0     = (int32_t)by * 16;
+        const int32_t dy_min = -((y0 + (int32_t)vpad) * 2);
+        const int32_t dy_max = ((int32_t)H + (int32_t)vpad - y0 - 16) * 2;
+        for (uint32_t bx = 0; bx < res->n_blks_x; ++bx) {
+            const int32_t x0     = (int32_t)bx * 16;
+            const int32_t dx_min = -((x0 + (int32_t)hpad) * 2);
+            const int32_t dx_max = ((int32_t)W + (int32_t)hpad - x0 - 16) * 2;
+            const McdVector& v   = res->vecs[by * res->n_blks_x + bx];
+            EXPECT_GE(v.x, dx_min);
+            EXPECT_LE(v.x, dx_max);
+            EXPECT_GE(v.y, dy_min);
+            EXPECT_LE(v.y, dy_max);
+        }
+    }
+    EXPECT_GT(n, 0u);
+
+    svt_mcd_me_result_free(&res);
+    svt_mcd_pyramid_destroy(&cur_pyr);
+    svt_mcd_pyramid_destroy(&ref_pyr);
+    svt_mcd_pelset_destroy(&cur_pel);
+    svt_mcd_pelset_destroy(&ref_pel);
+}
+
 } // namespace
