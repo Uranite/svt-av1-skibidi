@@ -165,4 +165,39 @@ TEST(McDenoiseDfttestTest, ConstantSlocationMatchesScalarSigmaBitExact) {
     svt_mcd_dfttest_ctx_destroy(&ctx_sloc);
 }
 
+TEST(McDenoiseDfttestTest, CenteredTilePhaseAndWholeSampleReflectionAcrossNonMod16Sizes) {
+    // 48x36 mirrors 1080p chroma parity where (pad - size)/2 % 4 == 2; check SIMD == scalar bit-exact
+    const uint32_t dims[][2] = {{1, 1}, {2, 3}, {48, 36}, {60, 44}, {35, 29}};
+    uint32_t       seed      = 0x2468ACE0u;
+
+    McdDftCfg cfg = default_dft_cfg();
+    cfg.sloc_count   = 3;
+    cfg.sloc_freq[0] = 0.0f;
+    cfg.sloc_val[0]  = 4.0f;
+    cfg.sloc_freq[1] = 0.2f;
+    cfg.sloc_val[1]  = 9.0f;
+    cfg.sloc_freq[2] = 1.0f;
+    cfg.sloc_val[2]  = 15.0f;
+    McdDftCtx* ctx   = nullptr;
+    ASSERT_EQ(svt_mcd_dfttest_ctx_create_cfg(&cfg, &ctx), MCD_SUCCESS);
+
+    for (const auto& d : dims) {
+        const uint32_t       w = d[0], h = d[1];
+        std::vector<uint8_t> src(w * h), d_c(w * h), d_s(w * h);
+        for (size_t i = 0; i < src.size(); ++i) {
+            src[i] = (uint8_t)(lcg(&seed) & 0xFFu);
+        }
+        McdPlane ps{w, h, w, false, src.data()};
+        McdPlane pc{w, h, w, false, d_c.data()};
+        McdPlane pv{w, h, w, false, d_s.data()};
+        svt_aom_setup_common_rtcd_internal(0);
+        ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &ps, &pc, 8), MCD_SUCCESS);
+        svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags());
+        ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &ps, &pv, 8), MCD_SUCCESS);
+        EXPECT_EQ(d_c, d_s) << "dim=" << w << "x" << h;
+    }
+
+    svt_mcd_dfttest_ctx_destroy(&ctx);
+}
+
 }  // namespace

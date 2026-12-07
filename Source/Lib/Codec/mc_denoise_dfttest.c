@@ -26,18 +26,119 @@
 #include "mc_denoise_simd.h"
 #include "common_dsp_rtcd.h"
 #include "mc_denoise_dfttest_ctx.h"
+#include "svt_threads.h"
 
 #define MCD_DFT_EPS 1e-15f
 
+struct McdDftScratchPool {
+    EbHandle       mutex;
+    McdDftScratch* head;
+};
+
+static void mcd_dft_scratch_free(McdDftScratch* s) {
+    if (!s) {
+        return;
+    }
+    free(s->xmap);
+    free(s->ymap);
+    free(s->pad);
+    free(s->acc);
+    free(s->fft);
+    free(s);
+}
+
+McdDftScratch* svt_mcd_dft_scratch_acquire(const struct McdDftCtx* ctx, uint32_t pdw, uint32_t ph, uint32_t w,
+                                           uint32_t h, size_t fft_floats) {
+    McdDftScratch* s = NULL;
+    if (ctx && ctx->scratch_pool) {
+        svt_block_on_mutex(ctx->scratch_pool->mutex);
+        s = ctx->scratch_pool->head;
+        if (s) {
+            ctx->scratch_pool->head = s->next;
+            s->next                 = NULL;
+        }
+        svt_release_mutex(ctx->scratch_pool->mutex);
+    }
+    if (!s) {
+        s = (McdDftScratch*)calloc(1, sizeof(*s));
+        if (!s) {
+            return NULL;
+        }
+    }
+    const size_t pad_need = (size_t)pdw * ph;
+    const size_t acc_need = (size_t)w * h;
+    if (s->xmap_cap < pdw) {
+        int32_t* p = (int32_t*)realloc(s->xmap, sizeof(*p) * pdw);
+        if (!p) {
+            goto fail;
+        }
+        s->xmap     = p;
+        s->xmap_cap = pdw;
+    }
+    if (s->ymap_cap < ph) {
+        int32_t* p = (int32_t*)realloc(s->ymap, sizeof(*p) * ph);
+        if (!p) {
+            goto fail;
+        }
+        s->ymap     = p;
+        s->ymap_cap = ph;
+    }
+    if (s->pad_cap < pad_need) {
+        float* p = (float*)realloc(s->pad, sizeof(*p) * pad_need);
+        if (!p) {
+            goto fail;
+        }
+        s->pad     = p;
+        s->pad_cap = pad_need;
+    }
+    if (s->acc_cap < acc_need) {
+        float* p = (float*)realloc(s->acc, sizeof(*p) * acc_need);
+        if (!p) {
+            goto fail;
+        }
+        s->acc     = p;
+        s->acc_cap = acc_need;
+    }
+    if (s->fft_cap < fft_floats) {
+        float* p = (float*)realloc(s->fft, sizeof(*p) * fft_floats);
+        if (!p) {
+            goto fail;
+        }
+        s->fft     = p;
+        s->fft_cap = fft_floats;
+    }
+    memset(s->acc, 0, sizeof(float) * acc_need);
+    return s;
+
+fail:
+    svt_mcd_dft_scratch_release(ctx, s);
+    return NULL;
+}
+
+void svt_mcd_dft_scratch_release(const struct McdDftCtx* ctx, McdDftScratch* s) {
+    if (!s) {
+        return;
+    }
+    if (ctx && ctx->scratch_pool) {
+        svt_block_on_mutex(ctx->scratch_pool->mutex);
+        s->next                 = ctx->scratch_pool->head;
+        ctx->scratch_pool->head = s;
+        svt_release_mutex(ctx->scratch_pool->mutex);
+        return;
+    }
+    mcd_dft_scratch_free(s);
+}
+
+// Whole-sample reflection matching vs-dfttest2 (cpu_source/getframe_impl.cpp)
 static inline int32_t mcd_mirror(int32_t i, uint32_t w) {
-    if (w == 1) {
+    if (w <= 1u) {
         return 0;
     }
     while (i < 0 || i >= (int32_t)w) {
         if (i < 0) {
-            i = -i - 1;
+            i = -i;
         } else {
-            i = 2 * (int32_t)w - 1 - i;
+            i = 2 * (int32_t)w - 2 - i;
         }
     }
     return i;
@@ -408,6 +509,12 @@ int svt_mcd_dfttest_ctx_create_cfg(const McdDftCfg* cfg, McdDftCtx** out) {
     c->bypass   = (cfg->ftype < 2 && all_zero);
     c->sigma_pct = c->bypass ? 0u : (cfg->legacy_sigma_pct ? cfg->legacy_sigma_pct : 1u);
 
+    c->scratch_pool = (struct McdDftScratchPool*)calloc(1, sizeof(*c->scratch_pool));
+    if (!c->scratch_pool || !(c->scratch_pool->mutex = svt_create_mutex())) {
+        svt_mcd_dfttest_ctx_destroy(&c);
+        return MCD_ERR_NOMEM;
+    }
+
     *out = c;
     return MCD_SUCCESS;
 }
@@ -435,6 +542,18 @@ int svt_mcd_dfttest_ctx_create(uint32_t sigma_pct, McdDftCtx** out) {
 void svt_mcd_dfttest_ctx_destroy(McdDftCtx** ctx) {
     if (!ctx || !*ctx) {
         return;
+    }
+    if ((*ctx)->scratch_pool) {
+        McdDftScratch* cur = (*ctx)->scratch_pool->head;
+        while (cur) {
+            McdDftScratch* next = cur->next;
+            mcd_dft_scratch_free(cur);
+            cur = next;
+        }
+        if ((*ctx)->scratch_pool->mutex) {
+            svt_destroy_mutex((*ctx)->scratch_pool->mutex);
+        }
+        free((*ctx)->scratch_pool);
     }
     free((*ctx)->win_dyn);
     free((*ctx)->wfre_dyn);
@@ -513,9 +632,13 @@ int svt_mcd_simd_dfttest_plane_with_ctx_c(const McdDftCtx* ctx, const McdPlane* 
     const int32_t  n         = ctx->sbsize;
     const int32_t  n2        = n * n;
     const int32_t  step      = ctx->step;
-    const int32_t  pad_side  = n;
-    const uint32_t pw        = w + 2u * (uint32_t)pad_side;
-    const uint32_t ph        = h + 2u * (uint32_t)pad_side;
+    const uint32_t margin    = (uint32_t)(((n - step) > step) ? (n - step) : step);
+    const uint32_t rem_w     = w % (uint32_t)n;
+    const uint32_t rem_h     = h % (uint32_t)n;
+    const uint32_t pw        = w + (rem_w ? (uint32_t)n - rem_w : 0u) + 2u * margin;
+    const uint32_t ph        = h + (rem_h ? (uint32_t)n - rem_h : 0u) + 2u * margin;
+    const int32_t  off_x     = (int32_t)((pw - w) / 2u);
+    const int32_t  off_y     = (int32_t)((ph - h) / 2u);
     const float*   win_ptr   = (n == MCD_DFT_N) ? ctx->win : ctx->win_dyn;
     const float*   wfre_ptr  = (n == MCD_DFT_N) ? ctx->wfre : ctx->wfre_dyn;
     const float*   wfim_ptr  = (n == MCD_DFT_N) ? ctx->wfim : ctx->wfim_dyn;
@@ -525,23 +648,22 @@ int svt_mcd_simd_dfttest_plane_with_ctx_c(const McdDftCtx* ctx, const McdPlane* 
         return MCD_ERR_NOMEM;
     }
 
-    int32_t* xmap = (int32_t*)malloc(sizeof(*xmap) * pw);
-    int32_t* ymap = (int32_t*)malloc(sizeof(*ymap) * ph);
-    float*   pad  = (float*)malloc(sizeof(*pad) * (size_t)pw * ph);
-    float*   acc  = (float*)calloc((size_t)w * h, sizeof(*acc));
-    float*   re   = (float*)malloc(sizeof(*re) * (size_t)n2);
-    float*   im   = (float*)malloc(sizeof(*im) * (size_t)n2);
-    int      ret  = MCD_SUCCESS;
-    if (!xmap || !ymap || !pad || !acc || !re || !im) {
-        ret = MCD_ERR_NOMEM;
-        goto cleanup;
+    McdDftScratch* sc = svt_mcd_dft_scratch_acquire(ctx, pw, ph, w, h, 2u * (size_t)n2);
+    if (!sc) {
+        return MCD_ERR_NOMEM;
     }
+    int32_t* xmap = sc->xmap;
+    int32_t* ymap = sc->ymap;
+    float*   pad  = sc->pad;
+    float*   acc  = sc->acc;
+    float*   re   = sc->fft;
+    float*   im   = sc->fft + n2;
 
     for (uint32_t x = 0; x < pw; ++x) {
-        xmap[x] = mcd_mirror((int32_t)x - pad_side, w);
+        xmap[x] = mcd_mirror((int32_t)x - off_x, w);
     }
     for (uint32_t y = 0; y < ph; ++y) {
-        ymap[y] = mcd_mirror((int32_t)y - pad_side, h);
+        ymap[y] = mcd_mirror((int32_t)y - off_y, h);
     }
 
     for (uint32_t y = 0; y < ph; ++y) {
@@ -561,12 +683,10 @@ int svt_mcd_simd_dfttest_plane_with_ctx_c(const McdDftCtx* ctx, const McdPlane* 
     }
 
     {
-        const int32_t xmax = (int32_t)w - 1;
-        const int32_t ymax = (int32_t)h - 1;
-        for (int32_t by = -(n - step); by <= ymax; by += step) {
-            for (int32_t bx = -(n - step); bx <= xmax; bx += step) {
+        for (uint32_t by = 0; by + (uint32_t)n <= ph; by += (uint32_t)step) {
+            for (uint32_t bx = 0; bx + (uint32_t)n <= pw; bx += (uint32_t)step) {
                 for (int32_t y = 0; y < n; ++y) {
-                    const float* prow = pad + (size_t)(by + y + pad_side) * pw + (bx + pad_side);
+                    const float* prow = pad + (size_t)(by + (uint32_t)y) * pw + bx;
                     for (int32_t x = 0; x < n; ++x) {
                         re[y * n + x] = prow[x] * win_ptr[y * n + x];
                         im[y * n + x] = 0.0f;
@@ -605,13 +725,13 @@ int svt_mcd_simd_dfttest_plane_with_ctx_c(const McdDftCtx* ctx, const McdPlane* 
                 }
 
                 for (int32_t y = 0; y < n; ++y) {
-                    const int32_t oy = by + y;
+                    const int32_t oy = (int32_t)by + y - off_y;
                     if (oy < 0 || oy >= (int32_t)h) {
                         continue;
                     }
                     float* ar = acc + (size_t)oy * w;
                     for (int32_t x = 0; x < n; ++x) {
-                        const int32_t ox = bx + x;
+                        const int32_t ox = (int32_t)bx + x - off_x;
                         if (ox >= 0 && ox < (int32_t)w) {
                             ar[ox] += re[y * n + x] * win_ptr[y * n + x];
                         }
@@ -653,14 +773,8 @@ int svt_mcd_simd_dfttest_plane_with_ctx_c(const McdDftCtx* ctx, const McdPlane* 
         }
     }
 
-cleanup:
-    free(xmap);
-    free(ymap);
-    free(pad);
-    free(acc);
-    free(re);
-    free(im);
-    return ret;
+    svt_mcd_dft_scratch_release(ctx, sc);
+    return MCD_SUCCESS;
 }
 
 int svt_mcd_dfttest_plane_with_ctx(const McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth) {
@@ -690,7 +804,7 @@ int svt_mcd_simd_mask_merge_c(const McdPlane* src_planes, const McdPlane* filt_p
         return MCD_ERR_PARAM;
     }
     const uint32_t pmax = (1u << bitdepth) - 1;
-    const float    kK   = 255.0f / (float)pmax;
+    const float    kK   = 1.0f / (float)(1u << (bitdepth - 8));
 
     for (uint32_t p = 0; p < n_planes; ++p) {
         const McdPlane* s = &src_planes[p];

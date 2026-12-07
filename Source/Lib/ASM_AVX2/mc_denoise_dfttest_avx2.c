@@ -30,14 +30,14 @@
 #define MCD_AVX2_DFT_LANES 8
 
 static int32_t mcd_avx2_dft_mirror(int32_t i, uint32_t w) {
-    if (w == 1) {
+    if (w <= 1u) {
         return 0;
     }
     while (i < 0 || i >= (int32_t)w) {
         if (i < 0) {
-            i = -i - 1;
+            i = -i;
         } else {
-            i = 2 * (int32_t)w - 1 - i;
+            i = 2 * (int32_t)w - 2 - i;
         }
     }
     return i;
@@ -99,11 +99,12 @@ static inline void mcd_fft2d_avx2(float* re, float* im, const struct McdDftCtx* 
 }
 
 static void mcd_dfttest_group_avx2(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, int32_t bx, int32_t by,
-                                   uint32_t active, uint32_t w, uint32_t h, float* acc, float* re, float* im) {
+                                   int32_t off_x, int32_t off_y, uint32_t active, uint32_t w, uint32_t h, float* acc,
+                                   float* re, float* im) {
     const int32_t st           = ctx->step;
     const __m256i lane_offsets = _mm256_setr_epi32(0, st, 2 * st, 3 * st, 4 * st, 5 * st, 6 * st, 7 * st);
     for (uint32_t y = 0; y < MCD_DFT_N; y++) {
-        const float* prow = pad + (size_t)(by + (int32_t)y + MCD_DFT_PAD) * pdw + (bx + MCD_DFT_PAD);
+        const float* prow = pad + (size_t)(by + (int32_t)y) * pdw + bx;
         for (uint32_t x = 0; x < MCD_DFT_N; x++) {
             const __m256i ix   = _mm256_add_epi32(lane_offsets, _mm256_set1_epi32((int)x));
             const __m256  v    = _mm256_mul_ps(_mm256_i32gather_ps(prow, ix, 4),
@@ -179,13 +180,13 @@ static void mcd_dfttest_group_avx2(const struct McdDftCtx* ctx, const float* pad
     for (uint32_t b = 0; b < active; b++) {
         const int32_t obx = bx + st * (int32_t)b;
         for (uint32_t y = 0; y < MCD_DFT_N; y++) {
-            const int32_t oy = by + (int32_t)y;
+            const int32_t oy = by + (int32_t)y - off_y;
             if (oy < 0 || oy >= (int32_t)h) {
                 continue;
             }
             float* ar = acc + (size_t)oy * w;
             for (uint32_t x = 0; x < MCD_DFT_N; x++) {
-                const int32_t ox = obx + (int32_t)x;
+                const int32_t ox = obx + (int32_t)x - off_x;
                 if (ox >= 0 && ox < (int32_t)w) {
                     const size_t slot = (size_t)(y * MCD_DFT_N + x) * MCD_AVX2_DFT_LANES + b;
                     ar[ox] += re[slot] * ctx->win[y * MCD_DFT_N + x];
@@ -231,30 +232,34 @@ int svt_mcd_avx2_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPl
         return MCD_ERR_PARAM;
     }
 
-    const int32_t  st  = ctx->step;
-    const uint32_t pw  = w + 2u * MCD_DFT_PAD;
-    const uint32_t ph  = h + 2u * MCD_DFT_PAD;
-    const uint32_t pdw = pw + (uint32_t)st * (MCD_AVX2_DFT_LANES - 1u) + MCD_DFT_N;
+    const int32_t  st     = ctx->step;
+    const uint32_t margin = (uint32_t)(((MCD_DFT_N - st) > st) ? (MCD_DFT_N - st) : st);
+    const uint32_t rem_w  = w % MCD_DFT_N;
+    const uint32_t rem_h  = h % MCD_DFT_N;
+    const uint32_t pw     = w + (rem_w ? MCD_DFT_N - rem_w : 0u) + 2u * margin;
+    const uint32_t ph     = h + (rem_h ? MCD_DFT_N - rem_h : 0u) + 2u * margin;
+    const int32_t  off_x  = (int32_t)((pw - w) / 2u);
+    const int32_t  off_y  = (int32_t)((ph - h) / 2u);
+    const uint32_t pdw    = pw + (uint32_t)st * (MCD_AVX2_DFT_LANES - 1u);
     if ((size_t)pdw > SIZE_MAX / ph / sizeof(float)) {
         return MCD_ERR_NOMEM;
     }
 
-    int32_t* xmap    = (int32_t*)malloc(sizeof(*xmap) * pdw);
-    int32_t* ymap    = (int32_t*)malloc(sizeof(*ymap) * ph);
-    float*   pad     = (float*)malloc(sizeof(*pad) * (size_t)pdw * ph);
-    float*   acc     = (float*)calloc((size_t)w * h, sizeof(*acc));
-    float*   scratch = (float*)malloc(2 * MCD_DFT_N2 * MCD_AVX2_DFT_LANES * sizeof(*scratch));
-    int      ret     = MCD_SUCCESS;
-    if (!xmap || !ymap || !pad || !acc || !scratch) {
-        ret = MCD_ERR_NOMEM;
-        goto cleanup;
+    McdDftScratch* sc = svt_mcd_dft_scratch_acquire(ctx, pdw, ph, w, h, 2u * MCD_DFT_N2 * MCD_AVX2_DFT_LANES);
+    if (!sc) {
+        return MCD_ERR_NOMEM;
     }
+    int32_t* xmap    = sc->xmap;
+    int32_t* ymap    = sc->ymap;
+    float*   pad     = sc->pad;
+    float*   acc     = sc->acc;
+    float*   scratch = sc->fft;
 
     for (uint32_t x = 0; x < pdw; x++) {
-        xmap[x] = mcd_avx2_dft_mirror((int32_t)x - MCD_DFT_PAD, w);
+        xmap[x] = mcd_avx2_dft_mirror((int32_t)x - off_x, w);
     }
     for (uint32_t y = 0; y < ph; y++) {
-        ymap[y] = mcd_avx2_dft_mirror((int32_t)y - MCD_DFT_PAD, h);
+        ymap[y] = mcd_avx2_dft_mirror((int32_t)y - off_y, h);
     }
 
     for (uint32_t y = 0; y < ph; y++) {
@@ -274,18 +279,17 @@ int svt_mcd_avx2_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPl
     }
 
     {
-        const int32_t xmax = (int32_t)w - 1;
-        const int32_t ymax = (int32_t)h - 1;
-        float*        re   = scratch;
-        float*        im   = scratch + (size_t)MCD_DFT_N2 * MCD_AVX2_DFT_LANES;
-        for (int32_t by = -(MCD_DFT_N - st); by <= ymax; by += st) {
-            for (int32_t bx = -(MCD_DFT_N - st); bx <= xmax;) {
+        float* re = scratch;
+        float* im = scratch + (size_t)MCD_DFT_N2 * MCD_AVX2_DFT_LANES;
+        for (uint32_t by = 0; by + MCD_DFT_N <= ph; by += (uint32_t)st) {
+            for (uint32_t bx = 0; bx + MCD_DFT_N <= pw;) {
                 uint32_t active = 0;
-                while (active < MCD_AVX2_DFT_LANES && bx + st * (int32_t)active <= xmax) {
+                while (active < MCD_AVX2_DFT_LANES && bx + (uint32_t)st * active + MCD_DFT_N <= pw) {
                     active++;
                 }
-                mcd_dfttest_group_avx2(ctx, pad, pdw, bx, by, active, w, h, acc, re, im);
-                bx += st * (int32_t)active;
+                mcd_dfttest_group_avx2(
+                    ctx, pad, pdw, (int32_t)bx, (int32_t)by, off_x, off_y, active, w, h, acc, re, im);
+                bx += (uint32_t)st * active;
             }
         }
     }
@@ -322,11 +326,6 @@ int svt_mcd_avx2_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPl
         }
     }
 
-cleanup:
-    free(xmap);
-    free(ymap);
-    free(pad);
-    free(acc);
-    free(scratch);
-    return ret;
+    svt_mcd_dft_scratch_release(ctx, sc);
+    return MCD_SUCCESS;
 }

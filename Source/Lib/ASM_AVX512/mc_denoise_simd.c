@@ -61,8 +61,7 @@ static void mcd_merge_mask_row512(const McdPlane* yl, uint32_t ly, float* dst, f
 
 // chroma 4:2:0 only; mrows = 2*yl->w floats, rows min(2y(+1),h-1); box tap order ((m00+m01)+m10)+m11
 void mcd_merge_plane512(const McdPlane* s, const McdPlane* f, McdPlane* o, const McdPlane* yl, int is_luma,
-                        float* mrows, float inv_pmax, uint32_t pmax) {
-    const float    kK     = 255.0f * inv_pmax;
+                        float* mrows, float kK, uint32_t pmax) {
     const __m512   vK     = _mm512_set1_ps(kK);
     const __m512   v16    = _mm512_set1_ps(16.0f);
     const __m512   v59    = _mm512_set1_ps(59.0f);
@@ -169,15 +168,15 @@ int mcd_avx512_mask_merge(const McdPlane* src_planes, const McdPlane* filt_plane
             return MCD_ERR_PARAM;
         }
     }
-    const uint32_t  pmax     = (1u << bitdepth) - 1;
-    const float     inv_pmax = 1.0f / (float)pmax;
-    const McdPlane* yl       = &src_planes[0];
-    float*          mrows    = n_planes == 3 ? (float*)malloc(2 * (size_t)yl->w * sizeof(float)) : NULL;
+    const uint32_t  pmax  = (1u << bitdepth) - 1;
+    const float     kK    = 1.0f / (float)(1u << (bitdepth - 8));
+    const McdPlane* yl    = &src_planes[0];
+    float*          mrows = n_planes == 3 ? (float*)malloc(2 * (size_t)yl->w * sizeof(float)) : NULL;
     if (n_planes == 3 && !mrows) {
         return MCD_ERR_NOMEM;
     }
     for (uint32_t p = 0; p < n_planes; p++) {
-        mcd_avx512_merge_plane512(&src_planes[p], &filt_planes[p], &out_planes[p], yl, p == 0, mrows, inv_pmax, pmax);
+        mcd_avx512_merge_plane512(&src_planes[p], &filt_planes[p], &out_planes[p], yl, p == 0, mrows, kK, pmax);
     }
     free(mrows);
     return MCD_SUCCESS;
