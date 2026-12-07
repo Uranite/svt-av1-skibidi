@@ -1784,13 +1784,14 @@ EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPip
         out->super_search.vpad   = out->analyse.blksizev;
         out->super_comp          = out->super_search;
 
-        // one recalc pass at blksize/2 (mc_degrain refine=1, HQ_SAD), blksize >= 8
+        // one recalc pass (mc_degrain refine=1, HQ_SAD); blksize=4 skips recalc because
+        // vs-jetpack refine_blksize(4) -> (2, 2) is invalid in mvu.Recalculate (only refine=0 works)
         if (out->analyse.blksize >= 8) {
             out->num_recalc = 1;
             mcd_recalc_defaults(&out->recalc[0]);
             out->recalc[0].blksize  = out->analyse.blksize / 2;
             out->recalc[0].blksizev = out->recalc[0].blksize;
-            out->recalc[0].overlap  = out->analyse.overlap / 2;
+            out->recalc[0].overlap  = out->recalc[0].blksize / 2;
             out->recalc[0].overlapv = out->recalc[0].overlap;
             out->recalc[0].thsad    = (int32_t)((cfg->mc_denoise_thsad / 2u) +
                                                 ((cfg->mc_denoise_thsad % 4u) == 3u ? 1u : 0u));
@@ -1813,7 +1814,7 @@ EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPip
         out->degrain.thscd2     = 51.0f;
         for (int i = 0; i < 3; ++i) {
             out->degrain.limit[i]     = cfg->mc_denoise_limit;
-            out->degrain.has_limit[i] = (cfg->mc_denoise_limit > 0.0f && cfg->mc_denoise_limit <= 255.0f);
+            out->degrain.has_limit[i] = (cfg->mc_denoise_limit > 0.0f && cfg->mc_denoise_limit < 255.0f);
         }
     }
 

@@ -291,4 +291,29 @@ TEST(McDenoiseChainTest, PrefilterZeroResolvesToFullRangeCurve) {
     EXPECT_EQ(svt_mcd_chain_parse("search=fullrange(slope=999)", &pipe, err, sizeof(err)), EB_ErrorBadParameter);
 }
 
+TEST(McDenoiseChainTest, FlatDefaultLimit255IsUnlimitedAndBlksize4SkipsRecalc) {
+    EbSvtAv1EncConfiguration cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.mc_denoise         = 1;
+    cfg.mc_denoise_tr      = 1;
+    cfg.mc_denoise_thsad   = 400;
+    cfg.mc_denoise_blksize = 4;
+    cfg.mc_denoise_limit   = 255.0f;
+
+    McdPipelineConfig pipe;
+    char              err[256] = {0};
+    ASSERT_EQ(svt_mcd_pipeline_resolve(&cfg, &pipe, err, sizeof(err)), EB_ErrorNone) << err;
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_FALSE(pipe.degrain.has_limit[i]);
+    }
+    EXPECT_EQ(pipe.num_recalc, 0u);
+
+    svt_mcd_pipeline_set_defaults(&pipe);
+    ASSERT_EQ(svt_mcd_chain_parse("degrain(limit=255)", &pipe, err, sizeof(err)), EB_ErrorNone) << err;
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_TRUE(pipe.degrain.has_limit[i]);
+        EXPECT_FLOAT_EQ(pipe.degrain.limit[i], 255.0f);
+    }
+}
+
 }  // namespace
