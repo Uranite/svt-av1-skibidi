@@ -37,13 +37,12 @@ void svt_mcd_simd_fetch_u8_row(const uint8_t* row, uint16_t* dst, uint32_t w) {
 // exactness: lane-wise IEEE float in scalar per-pixel order; no FMA/reassociation
 // planes 0,1,2; chroma taps summed (((m00+m01)+m10)+m11); chroma mask reads caller's source luma, snapshotted on alias
 
-static void mcd_merge_mask_row256(const McdPlane* yl, uint32_t ly, float* dst, float kK) {
-    const __m256 vK  = _mm256_set1_ps(kK);
-    const __m256 v16 = _mm256_set1_ps(16.0f);
-    const __m256 v59 = _mm256_set1_ps(59.0f);
-    const __m256 v1  = _mm256_set1_ps(1.0f);
-    const __m256 v0  = _mm256_setzero_ps();
-    uint32_t     x   = 0;
+static void mcd_merge_mask_row256(const McdPlane* yl, uint32_t ly, float* dst, float lower, float span) {
+    const __m256 vlow  = _mm256_set1_ps(lower);
+    const __m256 vspan = _mm256_set1_ps(span);
+    const __m256 v1    = _mm256_set1_ps(1.0f);
+    const __m256 v0    = _mm256_setzero_ps();
+    uint32_t     x     = 0;
     for (; x + 8 <= yl->w; x += 8) {
         __m256 yv;
         if (yl->highbd) {
@@ -53,42 +52,64 @@ static void mcd_merge_mask_row256(const McdPlane* yl, uint32_t ly, float* dst, f
             yv = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_loadl_epi64(
                 (const __m128i*)(const void*)((const uint8_t*)yl->data + (size_t)ly * yl->stride + x))));
         }
-        _mm256_storeu_ps(
-            dst + x,
-            _mm256_min_ps(_mm256_max_ps(_mm256_div_ps(_mm256_sub_ps(_mm256_mul_ps(yv, vK), v16), v59), v0), v1));
+        _mm256_storeu_ps(dst + x,
+                         _mm256_min_ps(_mm256_max_ps(_mm256_div_ps(_mm256_sub_ps(yv, vlow), vspan), v0), v1));
     }
     for (; x < yl->w; x++) {
-        dst[x] = mcd_merge_mask(yl, x, ly, kK);
+        dst[x] = mcd_merge_mask_f(yl, x, ly, lower, span);
     }
 }
 
+static inline __m256 mcd_h3_row256(const float* mrow, __m256i xxl, __m256i xxc, __m256i xxr, __m256 c25, __m256 c50) {
+    const __m256 gl = _mm256_i32gather_ps(mrow, xxl, 4);
+    const __m256 gc = _mm256_i32gather_ps(mrow, xxc, 4);
+    const __m256 gr = _mm256_i32gather_ps(mrow, xxr, 4);
+    return _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(c25, gl), _mm256_mul_ps(c50, gc)), _mm256_mul_ps(c25, gr));
+}
+
 void mcd_merge_plane256(const McdPlane* s, const McdPlane* f, McdPlane* o, const McdPlane* yl, int is_luma,
-                        float* mrows, float kK, uint32_t pmax) {
-    const __m256   vK     = _mm256_set1_ps(kK);
-    const __m256   v16    = _mm256_set1_ps(16.0f);
-    const __m256   v59    = _mm256_set1_ps(59.0f);
-    const __m256   v1     = _mm256_set1_ps(1.0f);
-    const __m256   v0     = _mm256_setzero_ps();
-    const __m256   vhal   = _mm256_set1_ps(0.5f);
-    const __m256i  vpmaxi = _mm256_set1_epi32((int)pmax);
-    const __m256i  vzeroi = _mm256_setzero_si256();
-    const uint32_t lhm1   = yl->h - 1;
+                        float* mrows, float lower, float span, uint32_t pmax, uint32_t chroma_loc) {
+    const __m256  vlow   = _mm256_set1_ps(lower);
+    const __m256  vspan  = _mm256_set1_ps(span);
+    const __m256  v1     = _mm256_set1_ps(1.0f);
+    const __m256  v0     = _mm256_setzero_ps();
+    const __m256  c25    = _mm256_set1_ps(0.25f);
+    const __m256  c50    = _mm256_set1_ps(0.5f);
+    const __m256  vhal   = _mm256_set1_ps(0.5f);
+    const __m256i vpmaxi = _mm256_set1_epi32((int)pmax);
+    const __m256i vzeroi = _mm256_setzero_si256();
+    const uint32_t lhm1  = yl->h - 1;
+    const uint32_t lwm1  = yl->w - 1;
+    const __m256i vlwm1  = _mm256_set1_epi32((int)lwm1);
+    const __m256i v1i    = _mm256_set1_epi32(1);
 
     for (uint32_t y = 0; y < s->h; y++) {
         const uint8_t* srow  = (const uint8_t*)s->data + (size_t)y * s->stride * (s->highbd ? 2 : 1);
         const uint8_t* frow  = (const uint8_t*)f->data + (size_t)y * f->stride * (s->highbd ? 2 : 1);
         uint8_t*       orow  = (uint8_t*)o->data + (size_t)y * o->stride * (s->highbd ? 2 : 1);
-        const float *  mrow0 = NULL, *mrow1 = NULL;
+        const float *  mrow0 = NULL, *mrow1 = NULL, *mrow2 = NULL;
         if (!is_luma) {
-            const uint32_t r0 = (2 * y < lhm1) ? 2 * y : lhm1;
-            const uint32_t r1 = (2 * y + 1 < lhm1) ? 2 * y + 1 : lhm1;
-            mcd_merge_mask_row256(yl, r0, mrows, kK);
-            mcd_merge_mask_row256(yl, r1, mrows + yl->w, kK);
-            mrow0 = mrows;
-            mrow1 = mrows + yl->w;
+            const uint32_t twoy = 2u * y;
+            if (chroma_loc == 2u) {
+                const uint32_t yt = (twoy > 0u) ? ((twoy - 1u < lhm1) ? (twoy - 1u) : lhm1) : 0u;
+                const uint32_t yc = twoy < lhm1 ? twoy : lhm1;
+                const uint32_t yb = (twoy + 1u < lhm1) ? (twoy + 1u) : lhm1;
+                mcd_merge_mask_row256(yl, yt, mrows, lower, span);
+                mcd_merge_mask_row256(yl, yc, mrows + yl->w, lower, span);
+                mcd_merge_mask_row256(yl, yb, mrows + 2u * yl->w, lower, span);
+                mrow0 = mrows;
+                mrow1 = mrows + yl->w;
+                mrow2 = mrows + 2u * yl->w;
+            } else {
+                const uint32_t r0 = twoy < lhm1 ? twoy : lhm1;
+                const uint32_t r1 = (twoy + 1u < lhm1) ? (twoy + 1u) : lhm1;
+                mcd_merge_mask_row256(yl, r0, mrows, lower, span);
+                mcd_merge_mask_row256(yl, r1, mrows + yl->w, lower, span);
+                mrow0 = mrows;
+                mrow1 = mrows + yl->w;
+            }
         }
-        const uint32_t lwm1 = yl->w - 1;
-        uint32_t       x    = 0;
+        uint32_t x = 0;
         for (; x + 8 <= s->w; x += 8) {
             __m256 m;
             if (is_luma) {
@@ -100,19 +121,22 @@ void mcd_merge_plane256(const McdPlane* s, const McdPlane* f, McdPlane* o, const
                     yv = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_loadl_epi64(
                         (const __m128i*)(const void*)((const uint8_t*)yl->data + (size_t)y * yl->stride + x))));
                 }
-                m = _mm256_min_ps(_mm256_max_ps(_mm256_div_ps(_mm256_sub_ps(_mm256_mul_ps(yv, vK), v16), v59), v0), v1);
+                m = _mm256_min_ps(_mm256_max_ps(_mm256_div_ps(_mm256_sub_ps(yv, vlow), vspan), v0), v1);
             } else {
                 const __m256i twox = _mm256_add_epi32(_mm256_set1_epi32((int)(2 * x)),
                                                       _mm256_setr_epi32(0, 2, 4, 6, 8, 10, 12, 14));
-                const __m256i xx0  = _mm256_min_epi32(twox, _mm256_set1_epi32((int)lwm1));
-                const __m256i xx1  = _mm256_min_epi32(_mm256_add_epi32(twox, _mm256_set1_epi32(1)),
-                                                      _mm256_set1_epi32((int)lwm1));
-                const __m256  g00  = _mm256_i32gather_ps(mrow0, xx0, 4);
-                const __m256  g01  = _mm256_i32gather_ps(mrow0, xx1, 4);
-                const __m256  g10  = _mm256_i32gather_ps(mrow1, xx0, 4);
-                const __m256  g11  = _mm256_i32gather_ps(mrow1, xx1, 4);
-                m                  = _mm256_div_ps(_mm256_add_ps(_mm256_add_ps(_mm256_add_ps(g00, g01), g10), g11),
-                                                   _mm256_set1_ps(4.0f));
+                const __m256i xxl  = _mm256_min_epi32(_mm256_max_epi32(_mm256_sub_epi32(twox, v1i), vzeroi), vlwm1);
+                const __m256i xxc  = _mm256_min_epi32(twox, vlwm1);
+                const __m256i xxr  = _mm256_min_epi32(_mm256_add_epi32(twox, v1i), vlwm1);
+                const __m256  mh0  = mcd_h3_row256(mrow0, xxl, xxc, xxr, c25, c50);
+                const __m256  mh1  = mcd_h3_row256(mrow1, xxl, xxc, xxr, c25, c50);
+                if (chroma_loc == 2u) {
+                    const __m256 mh2 = mcd_h3_row256(mrow2, xxl, xxc, xxr, c25, c50);
+                    m = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(c25, mh0), _mm256_mul_ps(c50, mh1)),
+                                      _mm256_mul_ps(c25, mh2));
+                } else {
+                    m = _mm256_mul_ps(c50, _mm256_add_ps(mh0, mh1));
+                }
             }
             __m256 sv, fv;
             if (s->highbd) {
@@ -142,21 +166,23 @@ void mcd_merge_plane256(const McdPlane* s, const McdPlane* f, McdPlane* o, const
         }
         for (; x < s->w; x++) {
             // chroma here always 4:2:0 (dispatcher gate)
-            const float m = is_luma ? mcd_merge_mask(yl, x, y, kK) : mcd_merge_box(yl, x, y, 1u, 1u, kK);
+            const float m = is_luma ? mcd_merge_mask_f(yl, x, y, lower, span)
+                                    : mcd_merge_chroma_f(yl, x, y, 1u, 1u, lower, span, chroma_loc);
             mcd_merge_pix(s, f, o, x, y, m, pmax);
         }
     }
 }
 
 int mcd_avx2_mask_merge(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
-                        uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth) {
+                        uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth, bool full_range,
+                        uint32_t chroma_loc) {
     if (n_planes != 1 && n_planes != 3) {
         return MCD_ERR_PARAM;
     }
     if (n_planes == 3 && !(x_ss == 1 && y_ss == 1)) {
         return MCD_ERR_PARAM;
     }
-    if (bitdepth != 8 && bitdepth != 10) {
+    if (bitdepth != 8 && bitdepth != 10 && bitdepth != 12) {
         return MCD_ERR_PARAM;
     }
     for (uint32_t p = 0; p < n_planes; p++) {
@@ -170,14 +196,16 @@ int mcd_avx2_mask_merge(const McdPlane* src_planes, const McdPlane* filt_planes,
         }
     }
     const uint32_t  pmax  = (1u << bitdepth) - 1;
-    const float     kK    = 1.0f / (float)(1u << (bitdepth - 8));
+    float           lower = 0.0f, span = 1.0f;
+    mcd_merge_thresholds(bitdepth, full_range, &lower, &span);
     const McdPlane* yl    = &src_planes[0];
-    float*          mrows = n_planes == 3 ? (float*)malloc(2 * (size_t)yl->w * sizeof(float)) : NULL;
+    float*          mrows = n_planes == 3 ? (float*)malloc(3 * (size_t)yl->w * sizeof(float)) : NULL;
     if (n_planes == 3 && !mrows) {
         return MCD_ERR_NOMEM;
     }
     for (uint32_t p = 0; p < n_planes; p++) {
-        mcd_avx2_merge_plane256(&src_planes[p], &filt_planes[p], &out_planes[p], yl, p == 0, mrows, kK, pmax);
+        mcd_avx2_merge_plane256(&src_planes[p], &filt_planes[p], &out_planes[p], yl, p == 0, mrows, lower, span, pmax,
+                                chroma_loc);
     }
     free(mrows);
     return MCD_SUCCESS;

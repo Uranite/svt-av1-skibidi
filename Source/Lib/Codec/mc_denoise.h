@@ -168,9 +168,13 @@ void                     svt_mcd_dfttest_ctx_destroy(McdDftCtx** ctx);
 // ctx must match the sigma_pct of the plain call
 int svt_mcd_dfttest_plane_with_ctx(const McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth);
 
-// luma-masked merge: out=src+m*(filt-src), m=clamp((Y8-16)/59,0,1) from source luma, chroma box-filtered; out may alias src/filt (luma source snapshotted on alias)
+// luma-masked merge (Option B): out=src+m*(filt-src), m=clamp((Y-lower)/span,0,1) from source luma,
+// chroma-location-aware bilinear mask downsampling; out may alias src/filt (luma snapshotted on alias)
 int svt_mcd_prefilter_mask_merge(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
                                  uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth);
+int svt_mcd_prefilter_mask_merge_ex(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
+                                    uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth,
+                                    bool full_range, uint32_t chroma_loc);
 
 typedef struct McdVector {
     int32_t x, y; // sub-pel luma units (pel 1/2/4), relative to block origin
@@ -226,6 +230,64 @@ static inline int32_t mcd_simd_clampi(int32_t v, int32_t lo, int32_t hi) {
 static inline float mcd_merge_getf(const McdPlane* p, uint32_t x, uint32_t y) {
     return p->highbd ? (float)((const uint16_t*)p->data)[(size_t)y * p->stride + x]
                      : (float)((const uint8_t*)p->data)[(size_t)y * p->stride + x];
+}
+
+static inline void mcd_merge_thresholds(uint32_t bitdepth, bool full_range, float* lower_out, float* span_out) {
+    if (full_range) {
+        const uint32_t pmax = (1u << bitdepth) - 1u;
+        *lower_out          = 0.0f;
+        *span_out           = (float)((59u * pmax + 109u) / 219u);
+    } else {
+        *lower_out = (float)(16u << (bitdepth - 8u));
+        *span_out  = (float)(59u << (bitdepth - 8u));
+    }
+}
+
+static inline float mcd_merge_mask_f(const McdPlane* yl, uint32_t x, uint32_t y, float lower, float span) {
+    const float yv = mcd_merge_getf(yl, x, y);
+    const float m  = (yv - lower) / span;
+    return m < 0.0f ? 0.0f : (m > 1.0f ? 1.0f : m);
+}
+
+static inline float mcd_merge_mask_h3(const McdPlane* yl, uint32_t cx, uint32_t ly, uint32_t x_ss, float lower,
+                                      float span) {
+    const uint32_t wm1 = yl->w - 1u;
+    if (x_ss == 0u) {
+        const uint32_t x = cx < wm1 ? cx : wm1;
+        return mcd_merge_mask_f(yl, x, ly, lower, span);
+    }
+    const uint32_t two = 2u * cx;
+    const uint32_t xl  = (two > 0u) ? ((two - 1u < wm1) ? (two - 1u) : wm1) : 0u;
+    const uint32_t xc  = two < wm1 ? two : wm1;
+    const uint32_t xr  = (two + 1u < wm1) ? (two + 1u) : wm1;
+    const float    ml  = mcd_merge_mask_f(yl, xl, ly, lower, span);
+    const float    mc  = mcd_merge_mask_f(yl, xc, ly, lower, span);
+    const float    mr  = mcd_merge_mask_f(yl, xr, ly, lower, span);
+    return (0.25f * ml + 0.5f * mc) + 0.25f * mr;
+}
+
+static inline float mcd_merge_chroma_f(const McdPlane* yl, uint32_t cx, uint32_t cy, uint32_t x_ss, uint32_t y_ss,
+                                       float lower, float span, uint32_t chroma_loc) {
+    const uint32_t hm1 = yl->h - 1u;
+    if (y_ss == 0u) {
+        const uint32_t ly = cy < hm1 ? cy : hm1;
+        return mcd_merge_mask_h3(yl, cx, ly, x_ss, lower, span);
+    }
+    const uint32_t twoy = 2u * cy;
+    if (chroma_loc == 2u) {
+        const uint32_t yt = (twoy > 0u) ? ((twoy - 1u < hm1) ? (twoy - 1u) : hm1) : 0u;
+        const uint32_t yc = twoy < hm1 ? twoy : hm1;
+        const uint32_t yb = (twoy + 1u < hm1) ? (twoy + 1u) : hm1;
+        const float    mt = mcd_merge_mask_h3(yl, cx, yt, x_ss, lower, span);
+        const float    mc = mcd_merge_mask_h3(yl, cx, yc, x_ss, lower, span);
+        const float    mb = mcd_merge_mask_h3(yl, cx, yb, x_ss, lower, span);
+        return (0.25f * mt + 0.5f * mc) + 0.25f * mb;
+    }
+    const uint32_t y0 = twoy < hm1 ? twoy : hm1;
+    const uint32_t y1 = (twoy + 1u < hm1) ? (twoy + 1u) : hm1;
+    const float    m0 = mcd_merge_mask_h3(yl, cx, y0, x_ss, lower, span);
+    const float    m1 = mcd_merge_mask_h3(yl, cx, y1, x_ss, lower, span);
+    return 0.5f * (m0 + m1);
 }
 
 static inline float mcd_merge_mask(const McdPlane* yl, uint32_t x, uint32_t y, float kK) {

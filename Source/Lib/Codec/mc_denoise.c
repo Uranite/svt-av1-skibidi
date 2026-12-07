@@ -101,6 +101,8 @@ typedef struct SvtMcdState {
     uint32_t           pad_comp_h;
     uint32_t           pad_comp_v;
     bool               share_search_comp_pel;
+    bool               full_range;
+    uint32_t           chroma_sample_position;
     uint32_t           ring_len;
     McdSlot*           ring;
     McdHold            hold[SVT_MCD_MAX_RELEASED];
@@ -561,7 +563,6 @@ static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSp
                                   const McdDftCtx* cached_dft, const McdTbilCtx* cached_tbil,
                                   const McdPlane* src_planes, McdPlane* dst_planes, uint32_t n_planes, uint32_t x_ss,
                                   uint32_t y_ss, uint32_t bitdepth) {
-    (void)s;
     if (spec->kind == MCD_FILT_DFTTEST) {
         const McdDftCfg* dcfg     = &spec->u.dft;
         McdDftCtx*       temp_ctx = NULL;
@@ -585,7 +586,15 @@ static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSp
         }
         svt_mcd_dfttest_ctx_destroy(&temp_ctx);
         if (rc == MCD_SUCCESS && dcfg->mask) {
-            rc = svt_mcd_prefilter_mask_merge(src_planes, dst_planes, dst_planes, n_planes, x_ss, y_ss, bitdepth);
+            rc = svt_mcd_prefilter_mask_merge_ex(src_planes,
+                                                 dst_planes,
+                                                 dst_planes,
+                                                 n_planes,
+                                                 x_ss,
+                                                 y_ss,
+                                                 bitdepth,
+                                                 s ? s->full_range : false,
+                                                 s ? s->chroma_sample_position : 0u);
         }
         return rc;
     }
@@ -1196,6 +1205,8 @@ EbErrorType svt_mcd_state_create(void** state_ptr, const EbSvtAv1EncConfiguratio
          s->pipe.super_search.hpad == s->pipe.super_comp.hpad &&
          s->pipe.super_search.vpad == s->pipe.super_comp.vpad &&
          s->pipe.super_search.chroma == s->pipe.super_comp.chroma);
+    s->full_range             = (cfg->color_range == EB_CR_FULL_RANGE);
+    s->chroma_sample_position = (uint32_t)cfg->chroma_sample_position;
 
     s->ring_len = 2u * (uint32_t)s->pipe.degrain.tr + 1u;
     EB_MALLOC_NO_CHECK(s->ring, sizeof(McdSlot) * s->ring_len);

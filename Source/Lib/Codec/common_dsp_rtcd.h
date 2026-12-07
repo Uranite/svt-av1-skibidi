@@ -98,7 +98,8 @@ RTCD_EXTERN void(*svt_mcd_simd_to_pixels_u8)(uint8_t* dst, const uint16_t* acc, 
 RTCD_EXTERN void(*svt_mcd_simd_to_pixels_u16)(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w,
                                               uint32_t pmax, int32_t lim);
 RTCD_EXTERN int(*svt_mcd_simd_mask_merge)(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
-                            uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth);
+                            uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth, bool full_range,
+                            uint32_t chroma_loc);
 RTCD_EXTERN int(*svt_mcd_simd_dfttest_plane_with_ctx)(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
                                         uint32_t bitdepth);
 RTCD_EXTERN void(*svt_mcd_simd_cas_row_u8)(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst,

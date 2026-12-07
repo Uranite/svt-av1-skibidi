@@ -380,7 +380,7 @@ TEST_F(McDenoiseSimdTest, MaskMergeDispatchMatchesScalar) {
 
         ASSERT_EQ(MCD_SUCCESS,
                   svt_mcd_simd_mask_merge_c(
-                      src.p, filt.p, scalar_out.p, 3, 1, 1, bd));
+                      src.p, filt.p, scalar_out.p, 3, 1, 1, bd, false, 0u));
 
         svt_aom_setup_common_rtcd_internal(cpu_flags);
         ASSERT_EQ(MCD_SUCCESS,
@@ -647,6 +647,51 @@ TEST_F(McDenoiseSimdTest, HalfPelBicubicAndWienerBordersMatchMvutensilsAcrossSim
                     }
                 }
             }
+        }
+    }
+}
+
+TEST_F(McDenoiseSimdTest, MaskMergeFullRangeAndChromaLocMatchesScalar) {
+#if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
+    const EbCpuFlags cpu_flags = svt_aom_get_cpu_flags_to_use();
+#else
+    const EbCpuFlags cpu_flags = 0;
+#endif
+    for (uint32_t bd = 8; bd <= 12; bd += 2) {
+        for (int fr = 0; fr <= 1; ++fr) {
+            for (uint32_t cloc : {0u, 1u, 2u}) {
+                PlaneSet src, filt, scalar_out, dispatch_out;
+                fill_planes(src, bd, 0x4123u + bd + (uint32_t)fr * 11u + cloc * 3u);
+                fill_planes(filt, bd, 0x5234u + bd + (uint32_t)fr * 17u + cloc * 5u);
+                fill_planes(scalar_out, bd, 0x6345u + bd);
+                fill_planes(dispatch_out, bd, 0x6345u + bd);
+
+                ASSERT_EQ(MCD_SUCCESS,
+                          svt_mcd_simd_mask_merge_c(
+                              src.p, filt.p, scalar_out.p, 3, 1, 1, bd, fr != 0, cloc));
+
+                svt_aom_setup_common_rtcd_internal(cpu_flags);
+                ASSERT_EQ(MCD_SUCCESS,
+                          svt_mcd_prefilter_mask_merge_ex(
+                              src.p, filt.p, dispatch_out.p, 3, 1, 1, bd, fr != 0, cloc));
+                for (int p = 0; p < 3; p++) {
+                    EXPECT_EQ(scalar_out.buf[p], dispatch_out.buf[p])
+                        << "bd=" << bd << " full_range=" << fr << " cloc=" << cloc << " plane=" << p;
+                }
+            }
+        }
+    }
+
+    // Verify Option B dark pixel protection: Y=0 on both limited and full range keeps 100% src
+    for (int fr = 0; fr <= 1; ++fr) {
+        std::vector<uint8_t> sbuf(32 * 16, 0), fbuf(32 * 16, 200), obuf(32 * 16, 0xAA);
+        McdPlane sp{32, 16, 32, false, sbuf.data()};
+        McdPlane fp{32, 16, 32, false, fbuf.data()};
+        McdPlane op{32, 16, 32, false, obuf.data()};
+        svt_aom_setup_common_rtcd_internal(cpu_flags);
+        ASSERT_EQ(MCD_SUCCESS, svt_mcd_prefilter_mask_merge_ex(&sp, &fp, &op, 1, 0, 0, 8, fr != 0, 0u));
+        for (uint8_t v : obuf) {
+            EXPECT_EQ(0u, v) << "fr=" << fr;
         }
     }
 }

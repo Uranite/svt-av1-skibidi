@@ -20,9 +20,11 @@ int svt_mcd_simd_disabled(void);
 struct McdDftCtx;
 
 int mcd_avx2_mask_merge(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
-                        uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth);
+                        uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth, bool full_range,
+                        uint32_t chroma_loc);
 int mcd_avx512_mask_merge(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
-                          uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth);
+                          uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth, bool full_range,
+                          uint32_t chroma_loc);
 int svt_mcd_avx2_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
                                         uint32_t bitdepth);
 int mcd_avx512_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
@@ -85,7 +87,8 @@ void     svt_mcd_simd_to_pixels_u8_c(uint8_t* dst, const uint16_t* acc, const ui
 void     svt_mcd_simd_to_pixels_u16_c(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w,
                                       uint32_t pmax, int32_t lim);
 int svt_mcd_simd_mask_merge_c(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
-                              uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth);
+                              uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth, bool full_range,
+                              uint32_t chroma_loc);
 int svt_mcd_simd_dfttest_plane_with_ctx_c(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
                                           uint32_t bitdepth);
 
