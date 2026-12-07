@@ -1206,7 +1206,7 @@ int svt_mcd_me_analyze_cfg(const McdFrame* cur, const McdFrame* ref, int32_t del
         return MCD_ERR_PARAM;
     }
     const bool chroma = acfg->chroma && (cur->num_planes == 3u);
-    if (chroma && ((ov_x & ((1u << cur->x_ss) - 1u)) != 0 || (ov_y & ((1u << cur->y_ss) - 1u)) != 0)) {
+    if (cur->num_planes == 3u && ((ov_x & ((1u << cur->x_ss) - 1u)) != 0 || (ov_y & ((1u << cur->y_ss) - 1u)) != 0)) {
         return MCD_ERR_PARAM;
     }
 
@@ -1517,7 +1517,7 @@ int svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const M
         return MCD_ERR_PARAM;
     }
     const bool chroma = rcfg->chroma && (cur->num_planes == 3u);
-    if (chroma && ((ov_x & ((1u << cur->x_ss) - 1u)) != 0 || (ov_y & ((1u << cur->y_ss) - 1u)) != 0)) {
+    if (cur->num_planes == 3u && ((ov_x & ((1u << cur->x_ss) - 1u)) != 0 || (ov_y & ((1u << cur->y_ss) - 1u)) != 0)) {
         return MCD_ERR_PARAM;
     }
 

@@ -484,4 +484,161 @@ TEST(McDenoiseDegrainTest, FullRangeAndLimitedRangeLimit255Behavior) {
     svt_mcd_me_result_free(&res);
 }
 
+TEST(McDenoiseDegrainTest, FractionalLimitRoundingToZeroClampsToSource) {
+    RtcdGuard      guard;
+    const uint32_t W = 32, H = 32;
+    const uint32_t bitdepths[] = {8u, 10u};
+    const int32_t  overlaps[]  = {0, 4};
+
+    for (uint32_t bd : bitdepths) {
+        const bool highbd = bd > 8u;
+        const float lim_f = (bd == 8u) ? 0.4f : 0.1f; // scales to 0.4 -> round_even = 0
+        TestFrame   center(W, H, bd), ref(W, H, bd);
+        for (uint32_t p = 0; p < 3; ++p) {
+            const McdPlane& cp = center.fr.planes[p];
+            const McdPlane& rp = ref.fr.planes[p];
+            for (uint32_t y = 0; y < cp.h; ++y) {
+                if (!highbd) {
+                    std::fill_n((uint8_t*)cp.data + (size_t)y * cp.stride, cp.w, (uint8_t)40);
+                    std::fill_n((uint8_t*)rp.data + (size_t)y * rp.stride, rp.w, (uint8_t)200);
+                } else {
+                    std::fill_n((uint16_t*)cp.data + (size_t)y * cp.stride, cp.w, (uint16_t)160);
+                    std::fill_n((uint16_t*)rp.data + (size_t)y * rp.stride, rp.w, (uint16_t)800);
+                }
+            }
+        }
+        center.replicate();
+        ref.replicate();
+        center.build(2);
+        ref.build(2);
+
+        for (int32_t ov : overlaps) {
+            McdPipelineConfig pipe;
+            svt_mcd_pipeline_set_defaults(&pipe);
+            pipe.analyse.blksize   = 16;
+            pipe.analyse.blksizev  = 16;
+            pipe.analyse.overlap   = ov;
+            pipe.analyse.overlapv  = ov;
+            pipe.degrain.thsad[0]  = pipe.degrain.thsad[1] = pipe.degrain.thsad[2] = 100000;
+            pipe.degrain.thsad2[0] = pipe.degrain.thsad2[1] = pipe.degrain.thsad2[2] = 100000;
+            for (int p = 0; p < 3; ++p) {
+                pipe.degrain.limit[p]     = lim_f;
+                pipe.degrain.has_limit[p] = true;
+            }
+
+            McdMeResult* res = nullptr;
+            ASSERT_EQ(svt_mcd_me_analyze_cfg(&center.fr, &ref.fr, 1, &pipe.analyse, &pipe.degrain, nullptr, &res),
+                      MCD_SUCCESS);
+            for (uint32_t i = 0; i < res->n_blks_x * res->n_blks_y; ++i) {
+                res->vecs[i].x   = 0;
+                res->vecs[i].y   = 0;
+                res->vecs[i].sad = 0;
+            }
+            res->scene_change = false;
+
+            const McdFrame*    refs[1]    = {&ref.fr};
+            const McdMeResult* results[1] = {res};
+            const int32_t      deltas[1]  = {1};
+
+            std::vector<uint8_t> out_buf[3];
+            McdPlane             dst[3];
+            const size_t         esz = highbd ? 2u : 1u;
+            for (uint32_t p = 0; p < 3; ++p) {
+                const McdPlane& sp = center.fr.planes[p];
+                out_buf[p].assign((size_t)sp.w * sp.h * esz, 0);
+                dst[p] = {sp.w, sp.h, sp.w, highbd, out_buf[p].data()};
+            }
+
+            for (int use_simd : {0, 1}) {
+                svt_aom_setup_common_rtcd_internal(use_simd ? svt_aom_get_cpu_flags() : 0);
+                ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs, results, deltas, 1, &pipe.degrain, dst),
+                          MCD_SUCCESS);
+                for (uint32_t p = 0; p < 3; ++p) {
+                    const McdPlane& sp = center.fr.planes[p];
+                    for (uint32_t y = 0; y < sp.h; ++y) {
+                        for (uint32_t x = 0; x < sp.w; ++x) {
+                            const uint32_t sv = highbd
+                                ? ((const uint16_t*)sp.data)[(size_t)y * sp.stride + x]
+                                : ((const uint8_t*)sp.data)[(size_t)y * sp.stride + x];
+                            const uint32_t dv = highbd
+                                ? ((const uint16_t*)dst[p].data)[(size_t)y * dst[p].stride + x]
+                                : ((const uint8_t*)dst[p].data)[(size_t)y * dst[p].stride + x];
+                            ASSERT_EQ(dv, sv) << "bd=" << bd << " ov=" << ov << " simd=" << use_simd << " p=" << p;
+                        }
+                    }
+                }
+            }
+            svt_mcd_me_result_free(&res);
+        }
+    }
+}
+
+TEST(McDenoiseDegrainTest, HonorsDegrainThscdDirectlyAndValidatesInputs) {
+    RtcdGuard      guard;
+    const uint32_t W = 32, H = 32;
+    TestFrame      center(W, H, 8), ref(W, H, 8);
+    for (uint32_t p = 0; p < 3; ++p) {
+        const McdPlane& cp = center.fr.planes[p];
+        const McdPlane& rp = ref.fr.planes[p];
+        std::memset(cp.data, 40, (size_t)cp.stride * cp.h);
+        std::memset(rp.data, 120, (size_t)rp.stride * rp.h);
+    }
+    center.replicate();
+    ref.replicate();
+    center.build(2);
+    ref.build(2);
+
+    McdPipelineConfig pipe;
+    svt_mcd_pipeline_set_defaults(&pipe);
+    pipe.degrain.thsad[0] = pipe.degrain.thsad[1] = pipe.degrain.thsad[2] = 5000;
+    pipe.degrain.thsad2[0] = pipe.degrain.thsad2[1] = pipe.degrain.thsad2[2] = 5000;
+    pipe.degrain.thscd1   = 10000;
+    pipe.degrain.thscd2   = 100.0f;
+
+    McdMeResult* res = nullptr;
+    ASSERT_EQ(svt_mcd_me_analyze_cfg(&center.fr, &ref.fr, 1, &pipe.analyse, &pipe.degrain, nullptr, &res),
+              MCD_SUCCESS);
+    // Simulate ME having used a strict threshold (scene_change=true), while Degrain uses permissive thscd1/thscd2
+    res->scene_change = true;
+    for (uint32_t i = 0; i < res->n_blks_x * res->n_blks_y; ++i) {
+        res->vecs[i].x   = 0;
+        res->vecs[i].y   = 0;
+        res->vecs[i].sad = 500;
+    }
+
+    const McdFrame*    refs[1]    = {&ref.fr};
+    const McdMeResult* results[1] = {res};
+    const int32_t      deltas[1]  = {1};
+
+    std::vector<uint8_t> out_y((size_t)W * H), out_u((size_t)(W / 2) * (H / 2)), out_v((size_t)(W / 2) * (H / 2));
+    McdPlane             dst[3] = {
+        {W, H, W, false, out_y.data()},
+        {W / 2, H / 2, W / 2, false, out_u.data()},
+        {W / 2, H / 2, W / 2, false, out_v.data()},
+    };
+
+    pipe.degrain.thscd1 = 100;
+    pipe.degrain.thscd2 = 51.0f;
+    ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs, results, deltas, 1, &pipe.degrain, dst), MCD_SUCCESS);
+    EXPECT_GT(out_y[0], 50u); // 500 < scaled thscd1 -> NOT a scene change under degrain's thscd1=100!
+
+    // Lower thscd1 so sad=500 triggers scene change even if res->scene_change was false
+    res->scene_change   = false;
+    pipe.degrain.thscd1 = 10;
+    pipe.degrain.thscd2 = 10.0f;
+    ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs, results, deltas, 1, &pipe.degrain, dst), MCD_SUCCESS);
+    EXPECT_EQ(out_y[0], 40u); // scene change -> stays original center
+
+    // Reject odd overlap on 4:2:0
+    res->overlap = 3;
+    EXPECT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs, results, deltas, 1, &pipe.degrain, dst), MCD_ERR_PARAM);
+    res->overlap = pipe.analyse.overlap;
+
+    // Reject mismatched dp->highbd on 8-bit
+    dst[0].highbd = true;
+    EXPECT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs, results, deltas, 1, &pipe.degrain, dst), MCD_ERR_PARAM);
+
+    svt_mcd_me_result_free(&res);
+}
+
 } // namespace

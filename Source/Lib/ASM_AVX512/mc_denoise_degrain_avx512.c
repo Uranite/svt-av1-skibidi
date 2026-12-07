@@ -224,9 +224,9 @@ void mcd_avx512_to_pixels_u8(uint8_t* dst, const uint16_t* acc, const uint8_t* s
 
     for (; x + 32u <= w; x += 32u) {
         __m512i a  = _mm512_loadu_si512((const void*)(acc + x));
-        __m512i v  = _mm512_min_epu16(_mm512_srli_epi16(_mm512_add_epi16(a, c16), 5), vpmax16);
+        __m512i v  = _mm512_min_epu16(_mm512_srli_epi16(_mm512_adds_epu16(a, c16), 5), vpmax16);
         __m256i o8 = _mm512_cvtepi16_epi8(v);
-        if (lim > 0) {
+        if (lim >= 0) {
             __m256i s8 = _mm256_loadu_si256((const __m256i*)(const void*)(src + x));
             __m256i lo = _mm256_subs_epu8(s8, vlim8);
             __m256i hi = _mm256_min_epu8(_mm256_adds_epu8(s8, vlim8), vpmax8);
@@ -239,7 +239,7 @@ void mcd_avx512_to_pixels_u8(uint8_t* dst, const uint16_t* acc, const uint8_t* s
         if (v > pmax) {
             v = pmax;
         }
-        if (lim > 0) {
+        if (lim >= 0) {
             const int32_t s  = (int32_t)src[x];
             const int32_t lo = (s > lim) ? (s - lim) : 0;
             const int32_t hi = (s + lim < (int32_t)pmax) ? (s + lim) : (int32_t)pmax;
@@ -261,7 +261,7 @@ void mcd_avx512_to_pixels_u16(uint16_t* dst, const uint32_t* acc, const uint16_t
     for (; x + 16u <= w; x += 16u) {
         __m512i a = _mm512_loadu_si512((const void*)(acc + x));
         __m512i v = _mm512_min_epu32(_mm512_srli_epi32(_mm512_add_epi32(a, c16), 5), vpmax);
-        if (lim > 0) {
+        if (lim >= 0) {
             __m512i s  = _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(src + x)));
             __m512i lo = _mm512_max_epi32(_mm512_sub_epi32(s, vlim), zero);
             __m512i hi = _mm512_min_epi32(_mm512_add_epi32(s, vlim), vpmax);
@@ -274,7 +274,7 @@ void mcd_avx512_to_pixels_u16(uint16_t* dst, const uint32_t* acc, const uint16_t
         if (v > pmax) {
             v = pmax;
         }
-        if (lim > 0) {
+        if (lim >= 0) {
             const int32_t s  = (int32_t)src[x];
             const int32_t lo = (s > lim) ? (s - lim) : 0;
             const int32_t hi = (s + lim < (int32_t)pmax) ? (s + lim) : (int32_t)pmax;

@@ -189,7 +189,7 @@ int mcd_avx512_mask_merge(const McdPlane* src_planes, const McdPlane* filt_plane
         const McdPlane* o = &out_planes[p];
         if (!s->data || !f->data || !o->data || s->w == 0 || s->h == 0 || s->stride < s->w || f->w != s->w ||
             f->h != s->h || f->stride < f->w || o->w != s->w || o->h != s->h || o->stride < o->w ||
-            f->highbd != s->highbd || o->highbd != s->highbd) {
+            s->highbd != (bitdepth > 8) || f->highbd != s->highbd || o->highbd != s->highbd) {
             return MCD_ERR_PARAM;
         }
     }
