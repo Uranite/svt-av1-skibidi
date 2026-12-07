@@ -193,6 +193,7 @@ typedef struct McdMeResult {
     uint32_t   n_blks_x, n_blks_y;
     McdVector* vecs; // n_blks_x*n_blks_y, row-major
     bool       scene_change;
+    void*      pool; // optional McdBufPool* owning vecs
 } McdMeResult;
 
 int svt_mcd_me_analyze(const McdFrame* cur, const McdFrame* ref, int32_t delta, const McdConfig* cfg,
