@@ -297,31 +297,6 @@ static void mcd_limit_copy_u16(uint16_t* dst, int32_t dst_stride, const uint16_t
     }
 }
 
-static void mcd_resolve_center_plane(const McdFrame* center, uint32_t p, McdPlane* tmp, const McdPlane** out) {
-    *out = &center->planes[p];
-    if (center->comp_applied && center->pel_valid && center->pel) {
-        const McdPelSet* ps       = (const McdPelSet*)center->pel;
-        const void*      c_row0   = NULL;
-        int32_t          c_stride = 0;
-        svt_mcd_pelset_locate_hv(ps,
-                                 p,
-                                 0,
-                                 0,
-                                 center->planes[p].w,
-                                 center->planes[p].h,
-                                 svt_mcd_pelset_plane_hpad(ps, p),
-                                 svt_mcd_pelset_plane_vpad(ps, p),
-                                 &c_row0,
-                                 &c_stride);
-        if (c_row0 && c_stride > 0) {
-            *tmp        = center->planes[p];
-            tmp->data   = (void*)(uintptr_t)c_row0;
-            tmp->stride = (uint32_t)c_stride;
-            *out        = tmp;
-        }
-    }
-}
-
 int svt_mcd_degrain_frame_cfg_cached(const McdFrame* center, const McdFrame* const* refs,
                                      const McdMeResult* const* results, const int32_t* ref_deltas, uint32_t n_refs,
                                      const McdDegrainCfg* dcfg, McdOverlapCache* ov_cache, McdPlane* dst_planes) {
@@ -371,12 +346,7 @@ int svt_mcd_degrain_frame_cfg_cached(const McdFrame* center, const McdFrame* con
 
     if (n_refs == 0u) {
         for (uint32_t p = 0; p < n_planes; ++p) {
-            McdPlane        tmp_sp;
-            const McdPlane* sp = &center->planes[p];
-            if (plane_mask & (1u << p)) {
-                mcd_resolve_center_plane(center, p, &tmp_sp, &sp);
-            }
-            mcd_copy_plane(sp, &dst_planes[p]);
+            mcd_copy_plane(&center->planes[p], &dst_planes[p]);
         }
         return MCD_SUCCESS;
     }
@@ -525,7 +495,6 @@ int svt_mcd_degrain_frame_cfg_cached(const McdFrame* center, const McdFrame* con
             mcd_copy_plane(sp, dp);
             continue;
         }
-        mcd_resolve_center_plane(center, p, &tmp_sp, &sp);
 
         uint32_t ref_hpad[MCD_MAX_REFS];
         uint32_t ref_vpad[MCD_MAX_REFS];

@@ -337,7 +337,7 @@ TEST(McDenoiseDegrainTest, ReducesTemporalNoiseAndSupportsInPlaceAliasing) {
     for (auto* f : ref_objs) delete f;
 }
 
-TEST(McDenoiseDegrainTest, CompAppliedUsesCenterFromPelForProcessedPlanes) {
+TEST(McDenoiseDegrainTest, CompAppliedKeepsCenterFromPlanesAndUsesPelForRefs) {
     RtcdGuard      guard;
     const uint32_t W = 32, H = 32;
     TestFrame      center(W, H, 8);
@@ -346,23 +346,10 @@ TEST(McDenoiseDegrainTest, CompAppliedUsesCenterFromPelForProcessedPlanes) {
         std::memset(pl.data, (p == 0) ? 40 : 128, (size_t)pl.stride * pl.h);
     }
     center.replicate();
-
-    McdPlane           comp_pl[3];
-    std::vector<uint8_t> comp_buf[3];
-    for (uint32_t p = 0; p < 3; ++p) {
-        const McdPlane& sp = center.fr.planes[p];
-        comp_buf[p].assign((size_t)sp.w * sp.h, (p == 0) ? 100u : 200u);
-        comp_pl[p] = {sp.w, sp.h, sp.w, false, comp_buf[p].data()};
-    }
-    McdPelSet* comp_pel = nullptr;
-    ASSERT_EQ(svt_mcd_pelset_create_mvu(comp_pl, 3, 1, 1, 8, 16, 16, 2, 2, nullptr, &comp_pel), MCD_SUCCESS);
-    center.fr.pel          = comp_pel;
-    center.fr.pel_valid    = true;
-    center.fr.comp_applied = true;
+    center.build(2);
 
     McdPipelineConfig pipe;
     svt_mcd_pipeline_set_defaults(&pipe);
-    pipe.degrain.plane_mask = 0x1; // process Y only, copy U/V from original center->planes
 
     std::vector<uint8_t> out_buf[3];
     McdPlane             dst[3];
@@ -372,10 +359,10 @@ TEST(McDenoiseDegrainTest, CompAppliedUsesCenterFromPelForProcessedPlanes) {
         dst[p] = {sp.w, sp.h, sp.w, false, out_buf[p].data()};
     }
 
-    // With 0 refs (scene change / no neighbours), Y gets comp value (100), U/V keep original (128)
+    // With 0 refs (scene change / no neighbours), center stays original center->planes (40, 128)
     ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, nullptr, nullptr, nullptr, 0, &pipe.degrain, dst), MCD_SUCCESS);
     for (uint8_t v : out_buf[0]) {
-        EXPECT_EQ(v, 100u);
+        EXPECT_EQ(v, 40u);
     }
     for (uint8_t v : out_buf[1]) {
         EXPECT_EQ(v, 128u);
@@ -384,6 +371,41 @@ TEST(McDenoiseDegrainTest, CompAppliedUsesCenterFromPelForProcessedPlanes) {
         EXPECT_EQ(v, 128u);
     }
 
+    // With a matching neighbour whose comp pel holds 100 (while center->planes holds 40), output blends toward 100
+    TestFrame ref(W, H, 8);
+    for (uint32_t p = 0; p < 3; ++p) {
+        const McdPlane& pl = ref.fr.planes[p];
+        std::memset(pl.data, (p == 0) ? 40 : 128, (size_t)pl.stride * pl.h);
+    }
+    ref.replicate();
+    ref.build(2);
+    McdPlane             comp_pl[3];
+    std::vector<uint8_t> comp_buf[3];
+    for (uint32_t p = 0; p < 3; ++p) {
+        const McdPlane& sp = ref.fr.planes[p];
+        comp_buf[p].assign((size_t)sp.w * sp.h, (p == 0) ? 100u : 200u);
+        comp_pl[p] = {sp.w, sp.h, sp.w, false, comp_buf[p].data()};
+    }
+    McdPelSet* comp_pel = nullptr;
+    ASSERT_EQ(svt_mcd_pelset_create_mvu(comp_pl, 3, 1, 1, 8, 16, 16, 2, 2, nullptr, &comp_pel), MCD_SUCCESS);
+    ref.fr.pel          = comp_pel;
+    ref.fr.pel_valid    = true;
+    ref.fr.comp_applied = true;
+
+    McdMeResult* res = nullptr;
+    ASSERT_EQ(svt_mcd_me_analyze_cfg(&center.fr, &ref.fr, 1, &pipe.analyse, &pipe.degrain, nullptr, &res), MCD_SUCCESS);
+    const McdFrame*    refs[1]    = {&ref.fr};
+    const McdMeResult* results[1] = {res};
+    const int32_t      deltas[1]  = {1};
+    pipe.degrain.plane_mask       = 0x1;
+    ASSERT_EQ(svt_mcd_degrain_frame_cfg(&center.fr, refs, results, deltas, 1, &pipe.degrain, dst), MCD_SUCCESS);
+    for (uint8_t v : out_buf[0]) {
+        EXPECT_GT(v, 60u);
+    }
+    for (uint8_t v : out_buf[1]) {
+        EXPECT_EQ(v, 128u);
+    }
+    svt_mcd_me_result_free(&res);
     svt_mcd_pelset_destroy(&comp_pel);
 }
 

@@ -1078,9 +1078,6 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
     if (rc == MCD_SUCCESS) {
         rc = mcd_bufs_build_search(s, center);
     }
-    if (rc == MCD_SUCCESS && s->pipe.comp.count > 0) {
-        rc = mcd_bufs_build_pel(s, center);
-    }
     if (rc) {
         return rc;
     }
@@ -1135,8 +1132,8 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
         ++n_refs;
     }
 
-    if (n_refs == 0 && !fr->comp_applied) {
-        return MCD_ERR_PARAM; // no neighbours and no comp sharpening
+    if (n_refs == 0 && s->pipe.pre.count == 0) {
+        return MCD_ERR_PARAM; // no neighbours and no pre-filter
     }
 
     {
