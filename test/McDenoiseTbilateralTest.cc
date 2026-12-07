@@ -157,4 +157,81 @@ TEST(McDenoiseTbilateralTest, CwMedianUsesZeroDiffWeightAndValidatesParams) {
     EXPECT_EQ(svt_mcd_tbil_ctx_create(&c, 8, &bad), MCD_ERR_PARAM);
 }
 
+TEST(McDenoiseTbilateralTest, AllSimdTiersMatchScalarBitExact) {
+    struct Tier {
+        EbCpuFlags  flags;
+        const char* name;
+    };
+#if defined(ARCH_X86_64)
+    const Tier tiers[] = {
+        {EB_CPU_FLAGS_SSE2, "SSE2"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_SSE4_1, "SSE4_1"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_AVX2, "AVX2"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_AVX2 | EB_CPU_FLAGS_AVX512F, "AVX512"},
+    };
+    const EbCpuFlags hw_flags = svt_aom_get_cpu_flags_to_use();
+#elif defined(ARCH_AARCH64)
+    const Tier tiers[] = {
+        {EB_CPU_FLAGS_NEON, "NEON"},
+        {EB_CPU_FLAGS_NEON | EB_CPU_FLAGS_NEON_DOTPROD | EB_CPU_FLAGS_NEON_I8MM | EB_CPU_FLAGS_SVE, "SVE"},
+    };
+    const EbCpuFlags hw_flags = svt_aom_get_cpu_flags_to_use();
+#else
+    const Tier       tiers[]  = {{0, "C"}};
+    const EbCpuFlags hw_flags = 0;
+#endif
+    uint32_t         seed      = 0x24681357u;
+    const uint32_t   w = 19u, h = 9u;
+    const McdTbilCfg configs[] = {
+        make_cfg(3, 1.0, 50.0, 3.0, 2, false),
+        make_cfg(3, 1.0, 50.0, 3.0, 1, false),
+        make_cfg(3, 1.4, 12.0, 1.0, 0, true),
+        make_cfg(5, 1.4, 12.0, 1.0, 0, false),
+    };
+    for (uint32_t bd : {8u, 12u}) {
+        const uint32_t peak = (1u << bd) - 1u;
+        for (const McdTbilCfg& cfg : configs) {
+            McdTbilCtx* ctx = nullptr;
+            ASSERT_EQ(svt_mcd_tbil_ctx_create(&cfg, bd, &ctx), MCD_SUCCESS);
+            if (bd == 8u) {
+                std::vector<uint8_t> src(w * h), dc(w * h), ds(w * h);
+                for (size_t i = 0; i < src.size(); ++i) {
+                    src[i] = (uint8_t)(lcg(&seed) & 0xFFu);
+                }
+                McdPlane ps{w, h, w, false, src.data()}, pdc{w, h, w, false, dc.data()}, pds{w, h, w, false, ds.data()};
+                svt_aom_setup_common_rtcd_internal(0);
+                ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pdc), MCD_SUCCESS);
+                for (const Tier& t : tiers) {
+                    if ((hw_flags & t.flags) != t.flags) {
+                        continue;
+                    }
+                    SCOPED_TRACE(t.name);
+                    svt_aom_setup_common_rtcd_internal(t.flags);
+                    ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pds), MCD_SUCCESS);
+                    EXPECT_EQ(dc, ds);
+                }
+            } else {
+                std::vector<uint16_t> src(w * h), dc(w * h), ds(w * h);
+                for (size_t i = 0; i < src.size(); ++i) {
+                    src[i] = (uint16_t)(lcg(&seed) % (peak + 1u));
+                }
+                McdPlane ps{w, h, w, true, src.data()}, pdc{w, h, w, true, dc.data()}, pds{w, h, w, true, ds.data()};
+                svt_aom_setup_common_rtcd_internal(0);
+                ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pdc), MCD_SUCCESS);
+                for (const Tier& t : tiers) {
+                    if ((hw_flags & t.flags) != t.flags) {
+                        continue;
+                    }
+                    SCOPED_TRACE(t.name);
+                    svt_aom_setup_common_rtcd_internal(t.flags);
+                    ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pds), MCD_SUCCESS);
+                    EXPECT_EQ(dc, ds);
+                }
+            }
+            svt_mcd_tbil_ctx_destroy(&ctx);
+        }
+    }
+    svt_aom_setup_common_rtcd_internal(hw_flags);
+}
+
 }  // namespace

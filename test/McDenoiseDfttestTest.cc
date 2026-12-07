@@ -252,4 +252,60 @@ TEST(McDenoiseDfttestTest, RejectsNonDivisorHighOverlapAndValidatesFullRangePref
     }
 }
 
+TEST(McDenoiseDfttestTest, AllSimdTiersMatchScalarBitExact) {
+    struct Tier {
+        EbCpuFlags  flags;
+        const char* name;
+    };
+#if defined(ARCH_X86_64)
+    const Tier tiers[] = {
+        {EB_CPU_FLAGS_SSE2, "SSE2"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_SSE4_1, "SSE4_1"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_AVX2, "AVX2"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_AVX2 | EB_CPU_FLAGS_AVX512F, "AVX512"},
+    };
+    const EbCpuFlags hw_flags = svt_aom_get_cpu_flags_to_use();
+#elif defined(ARCH_AARCH64)
+    const Tier tiers[] = {
+        {EB_CPU_FLAGS_NEON, "NEON"},
+        {EB_CPU_FLAGS_NEON | EB_CPU_FLAGS_NEON_DOTPROD | EB_CPU_FLAGS_NEON_I8MM | EB_CPU_FLAGS_SVE, "SVE"},
+    };
+    const EbCpuFlags hw_flags = svt_aom_get_cpu_flags_to_use();
+#else
+    const Tier       tiers[]  = {{0, "C"}};
+    const EbCpuFlags hw_flags = 0;
+#endif
+    const uint32_t w = 29u, h = 21u;
+    uint32_t       seed = 0x778899AAu;
+    std::vector<uint8_t>  src8(w * h), c8(w * h), s8(w * h);
+    std::vector<uint16_t> src10(w * h), c10(w * h), s10(w * h);
+    for (size_t i = 0; i < w * h; ++i) {
+        src8[i]  = (uint8_t)(lcg(&seed) & 0xFFu);
+        src10[i] = (uint16_t)(lcg(&seed) & 0x3FFu);
+    }
+    McdDftCfg  cfg = default_dft_cfg();
+    McdDftCtx* ctx = nullptr;
+    ASSERT_EQ(svt_mcd_dfttest_ctx_create_cfg(&cfg, &ctx), MCD_SUCCESS);
+
+    McdPlane p8s{w, h, w, false, src8.data()}, p8c{w, h, w, false, c8.data()}, p8v{w, h, w, false, s8.data()};
+    McdPlane p10s{w, h, w, true, src10.data()}, p10c{w, h, w, true, c10.data()}, p10v{w, h, w, true, s10.data()};
+    svt_aom_setup_common_rtcd_internal(0);
+    ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p8s, &p8c, 8), MCD_SUCCESS);
+    ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p10s, &p10c, 10), MCD_SUCCESS);
+
+    for (const Tier& t : tiers) {
+        if ((hw_flags & t.flags) != t.flags) {
+            continue;
+        }
+        SCOPED_TRACE(t.name);
+        svt_aom_setup_common_rtcd_internal(t.flags);
+        ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p8s, &p8v, 8), MCD_SUCCESS);
+        ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p10s, &p10v, 10), MCD_SUCCESS);
+        EXPECT_EQ(c8, s8);
+        EXPECT_EQ(c10, s10);
+    }
+    svt_mcd_dfttest_ctx_destroy(&ctx);
+    svt_aom_setup_common_rtcd_internal(hw_flags);
+}
+
 }  // namespace

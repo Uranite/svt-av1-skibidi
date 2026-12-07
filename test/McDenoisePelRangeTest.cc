@@ -719,4 +719,263 @@ TEST_F(McDenoiseSimdTest, MaskMergeFullRangeAndChromaLocMatchesScalar) {
     }
 }
 
+TEST_F(McDenoiseSimdTest, AllSimdTiersMatchScalarBitExact) {
+    struct Tier {
+        EbCpuFlags  flags;
+        const char* name;
+    };
+#if defined(ARCH_X86_64)
+    const Tier tiers[] = {
+        {EB_CPU_FLAGS_SSE2, "SSE2"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_SSSE3, "SSSE3"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_SSSE3 | EB_CPU_FLAGS_SSE4_1, "SSE4_1"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_SSSE3 | EB_CPU_FLAGS_SSE4_1 | EB_CPU_FLAGS_AVX2, "AVX2"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_SSSE3 | EB_CPU_FLAGS_SSE4_1 | EB_CPU_FLAGS_AVX2 | EB_CPU_FLAGS_AVX512F,
+         "AVX512"},
+    };
+    const EbCpuFlags hw_flags = svt_aom_get_cpu_flags_to_use();
+#elif defined(ARCH_AARCH64)
+    const Tier tiers[] = {
+        {EB_CPU_FLAGS_NEON, "NEON"},
+        {EB_CPU_FLAGS_NEON | EB_CPU_FLAGS_NEON_DOTPROD, "NEON_DOTPROD"},
+        {EB_CPU_FLAGS_NEON | EB_CPU_FLAGS_NEON_I8MM, "NEON_I8MM"},
+        {EB_CPU_FLAGS_NEON | EB_CPU_FLAGS_NEON_DOTPROD | EB_CPU_FLAGS_NEON_I8MM | EB_CPU_FLAGS_SVE, "SVE"},
+        {EB_CPU_FLAGS_NEON | EB_CPU_FLAGS_NEON_DOTPROD | EB_CPU_FLAGS_NEON_I8MM | EB_CPU_FLAGS_SVE |
+             EB_CPU_FLAGS_SVE2,
+         "SVE2"},
+    };
+    const EbCpuFlags hw_flags = svt_aom_get_cpu_flags_to_use();
+#else
+    const Tier       tiers[]  = {{0, "C"}};
+    const EbCpuFlags hw_flags = 0;
+#endif
+
+    SVTRandom rnd(8, false, 0x9E3779B9u);
+    SVTRandom rnd10(10, false, 0x12345678u);
+    SVTRandom rnd12(12, false, 0x87654321u);
+
+    for (const Tier& tier : tiers) {
+        if ((hw_flags & tier.flags) != tier.flags) {
+            continue;
+        }
+        SCOPED_TRACE(tier.name);
+        svt_aom_setup_common_rtcd_internal(tier.flags);
+
+        // 1. SAD / SATD
+        for (uint32_t w : {4u, 7u, 8u, 15u, 16u, 32u, 37u, 64u}) {
+            for (uint32_t h : {1u, 4u, 8u}) {
+                const uint32_t sa = w + 5u;
+                const uint32_t sb = w + 7u;
+                std::vector<uint8_t>  a8((size_t)sa * h), b8((size_t)sb * h);
+                std::vector<uint16_t> a16((size_t)sa * h), b16((size_t)sb * h);
+                for (size_t i = 0; i < a8.size(); ++i) {
+                    a8[i]  = rnd.random();
+                    a16[i] = (uint16_t)rnd12.random();
+                }
+                for (size_t i = 0; i < b8.size(); ++i) {
+                    b8[i]  = rnd.random();
+                    b16[i] = (uint16_t)rnd12.random();
+                }
+                EXPECT_EQ(svt_mcd_simd_sad_u8u8_c(a8.data(), (int32_t)sa, b8.data(), (int32_t)sb, w, h, 0),
+                          svt_mcd_simd_sad_u8u8(a8.data(), (int32_t)sa, b8.data(), (int32_t)sb, w, h, 0));
+                EXPECT_EQ(svt_mcd_simd_sad_u16u16_c(a16.data(), (int32_t)sa, b16.data(), (int32_t)sb, w, h, 0),
+                          svt_mcd_simd_sad_u16u16(a16.data(), (int32_t)sa, b16.data(), (int32_t)sb, w, h, 0));
+                EXPECT_EQ(svt_mcd_simd_sad_u8u16_c(a8.data(), (int32_t)sa, b16.data(), (int32_t)sb, w, h, 0),
+                          svt_mcd_simd_sad_u8u16(a8.data(), (int32_t)sa, b16.data(), (int32_t)sb, w, h, 0));
+                EXPECT_EQ(svt_mcd_simd_sad_u16u8_c(a16.data(), (int32_t)sa, b8.data(), (int32_t)sb, w, h, 0),
+                          svt_mcd_simd_sad_u16u8(a16.data(), (int32_t)sa, b8.data(), (int32_t)sb, w, h, 0));
+                EXPECT_GE(svt_mcd_simd_sad_u8u8(a8.data(), (int32_t)sa, b8.data(), (int32_t)sb, w, h, 1), 1u);
+                EXPECT_GE(svt_mcd_simd_sad_u16u16(a16.data(), (int32_t)sa, b16.data(), (int32_t)sb, w, h, 1), 1u);
+                EXPECT_GE(svt_mcd_simd_sad_u8u16(a8.data(), (int32_t)sa, b16.data(), (int32_t)sb, w, h, 1), 1u);
+                EXPECT_GE(svt_mcd_simd_sad_u16u8(a16.data(), (int32_t)sa, b8.data(), (int32_t)sb, w, h, 1), 1u);
+                if (h >= 4u) {
+                    EXPECT_EQ(svt_mcd_simd_satd_u8u8_c(a8.data(), (int32_t)sa, b8.data(), (int32_t)sb, w, h, 0),
+                              svt_mcd_simd_satd_u8u8(a8.data(), (int32_t)sa, b8.data(), (int32_t)sb, w, h, 0));
+                    EXPECT_EQ(svt_mcd_simd_satd_u16u16_c(a16.data(), (int32_t)sa, b16.data(), (int32_t)sb, w, h, 0),
+                              svt_mcd_simd_satd_u16u16(a16.data(), (int32_t)sa, b16.data(), (int32_t)sb, w, h, 0));
+                    EXPECT_GE(svt_mcd_simd_satd_u8u8(a8.data(), (int32_t)sa, b8.data(), (int32_t)sb, w, h, 1), 1u);
+                    EXPECT_GE(svt_mcd_simd_satd_u16u16(a16.data(), (int32_t)sa, b16.data(), (int32_t)sb, w, h, 1), 1u);
+                }
+            }
+        }
+
+        // 2. fetch_u8_row
+        for (uint32_t w : {1u, 7u, 8u, 15u, 16u, 31u, 32u, 37u, 64u, 71u}) {
+            std::vector<uint8_t>  row(w);
+            std::vector<uint16_t> d_c(w, 0xFFFFu), d_s(w, 0xFFFFu);
+            for (uint32_t i = 0; i < w; ++i) {
+                row[i] = rnd.random();
+            }
+            svt_mcd_simd_fetch_u8_row_c(row.data(), d_c.data(), w);
+            svt_mcd_simd_fetch_u8_row(row.data(), d_s.data(), w);
+            EXPECT_EQ(d_c, d_s) << "w=" << w;
+        }
+
+        // 3. reduce_row, pel_refine, halfpel, pel_quarters
+        for (uint32_t src_w : {17u, 32u, 65u}) {
+            const uint32_t src_h   = 13u;
+            const uint32_t sstride = src_w + 4u;
+            const uint32_t w2      = (src_w + 1u) / 2u;
+            const uint32_t h2      = (src_h + 1u) / 2u;
+            std::vector<uint8_t>  s8((size_t)sstride * src_h);
+            std::vector<uint16_t> s16((size_t)sstride * src_h);
+            for (size_t i = 0; i < s8.size(); ++i) {
+                s8[i]  = rnd.random();
+                s16[i] = (uint16_t)rnd10.random();
+            }
+            for (int32_t rf = 0; rf <= 2; ++rf) {
+                for (uint32_t y : {0u, 1u, h2 / 2u, h2 - 1u}) {
+                    std::vector<uint8_t>  dc8(w2), ds8(w2), tmpc8(w2 * 2u), tmps8(w2 * 2u);
+                    std::vector<uint16_t> dc16(w2), ds16(w2), tmpc16(w2 * 2u), tmps16(w2 * 2u);
+                    svt_mcd_simd_reduce_row_u8_c(
+                        s8.data(), sstride, src_w, src_h, y, w2, h2, rf, dc8.data(), tmpc8.data());
+                    svt_mcd_simd_reduce_row_u8(
+                        s8.data(), sstride, src_w, src_h, y, w2, h2, rf, ds8.data(), tmps8.data());
+                    EXPECT_EQ(dc8, ds8);
+
+                    svt_mcd_simd_reduce_row_u16_c(
+                        s16.data(), sstride, src_w, src_h, y, w2, h2, rf, dc16.data(), tmpc16.data());
+                    svt_mcd_simd_reduce_row_u16(
+                        s16.data(), sstride, src_w, src_h, y, w2, h2, rf, ds16.data(), tmps16.data());
+                    EXPECT_EQ(dc16, ds16);
+                }
+            }
+        }
+
+        for (uint32_t tw : {3u, 7u, 8u, 16u, 37u}) {
+            const uint32_t        th     = 9u;
+            const uint32_t        stride = tw + 4u;
+            std::vector<uint8_t>  s8((size_t)stride * th), dc8((size_t)stride * th), ds8((size_t)stride * th);
+            std::vector<uint16_t> s16((size_t)stride * th), dc16((size_t)stride * th), ds16((size_t)stride * th);
+            for (size_t i = 0; i < s8.size(); ++i) {
+                s8[i]  = rnd.random();
+                s16[i] = (uint16_t)rnd12.random();
+            }
+            for (int32_t mode = MCD_PEL_BILIN_H; mode <= MCD_PEL_WIENER_V; ++mode) {
+                svt_mcd_simd_pel_refine_u8_c(s8.data(), stride, tw, th, dc8.data(), stride, 255u, mode);
+                svt_mcd_simd_pel_refine_u8(s8.data(), stride, tw, th, ds8.data(), stride, 255u, mode);
+                EXPECT_EQ(dc8, ds8) << "mode=" << mode << " tw=" << tw;
+
+                svt_mcd_simd_pel_refine_u16_c(s16.data(), stride, tw, th, dc16.data(), stride, 4095u, mode);
+                svt_mcd_simd_pel_refine_u16(s16.data(), stride, tw, th, ds16.data(), stride, 4095u, mode);
+                EXPECT_EQ(dc16, ds16) << "mode=" << mode << " tw=" << tw;
+            }
+            // halfpel_h / halfpel_v + pel_quarters
+            svt_mcd_simd_halfpel_h_u8_c(s8.data(), stride, tw - 2u, th - 2u, 1u, dc8.data(), stride, 255u);
+            svt_mcd_simd_halfpel_h_u8(s8.data(), stride, tw - 2u, th - 2u, 1u, ds8.data(), stride, 255u);
+            EXPECT_EQ(dc8, ds8);
+            svt_mcd_simd_halfpel_v_u8_c(s8.data(), stride, tw - 2u, th - 2u, 1u, dc8.data(), stride, 255u);
+            svt_mcd_simd_halfpel_v_u8(s8.data(), stride, tw - 2u, th - 2u, 1u, ds8.data(), stride, 255u);
+            EXPECT_EQ(dc8, ds8);
+            svt_mcd_simd_halfpel_h_u16_c(s16.data(), stride, tw - 2u, th - 2u, 1u, dc16.data(), stride, 4095u);
+            svt_mcd_simd_halfpel_h_u16(s16.data(), stride, tw - 2u, th - 2u, 1u, ds16.data(), stride, 4095u);
+            EXPECT_EQ(dc16, ds16);
+            svt_mcd_simd_halfpel_v_u16_c(s16.data(), stride, tw - 2u, th - 2u, 1u, dc16.data(), stride, 4095u);
+            svt_mcd_simd_halfpel_v_u16(s16.data(), stride, tw - 2u, th - 2u, 1u, ds16.data(), stride, 4095u);
+            EXPECT_EQ(dc16, ds16);
+
+            std::vector<std::vector<uint8_t>>  qc8(16, std::vector<uint8_t>((size_t)stride * th, 0));
+            std::vector<std::vector<uint8_t>>  qs8(16, std::vector<uint8_t>((size_t)stride * th, 0));
+            std::vector<std::vector<uint16_t>> qc16(16, std::vector<uint16_t>((size_t)stride * th, 0));
+            std::vector<std::vector<uint16_t>> qs16(16, std::vector<uint16_t>((size_t)stride * th, 0));
+            uint8_t*                           pc8[16];
+            uint8_t*                           ps8[16];
+            uint16_t*                          pc16[16];
+            uint16_t*                          ps16[16];
+            for (int k : {0, 2, 8, 10}) {
+                for (size_t i = 0; i < (size_t)stride * th; ++i) {
+                    qc8[k][i] = qs8[k][i] = rnd.random();
+                    qc16[k][i] = qs16[k][i] = (uint16_t)rnd10.random();
+                }
+            }
+            for (int k = 0; k < 16; ++k) {
+                pc8[k]  = qc8[k].data();
+                ps8[k]  = qs8[k].data();
+                pc16[k] = qc16[k].data();
+                ps16[k] = qs16[k].data();
+            }
+            svt_mcd_simd_pel_quarters_u8_c(pc8, stride, tw, th);
+            svt_mcd_simd_pel_quarters_u8(ps8, stride, tw, th);
+            svt_mcd_simd_pel_quarters_u16_c(pc16, stride, tw, th);
+            svt_mcd_simd_pel_quarters_u16(ps16, stride, tw, th);
+            for (int k = 0; k < 16; ++k) {
+                EXPECT_EQ(qc8[k], qs8[k]) << "q=" << k;
+                EXPECT_EQ(qc16[k], qs16[k]) << "q=" << k;
+            }
+        }
+
+        // 4. degrain_blk, overlap_add, to_pixels
+        for (uint32_t bw : {4u, 7u, 8u, 16u, 37u}) {
+            const uint32_t                     bh     = 6u;
+            const int32_t                      stride = (int32_t)(bw + 4u);
+            std::vector<uint8_t>               s8((size_t)stride * bh), dc8((size_t)stride * bh), ds8((size_t)stride * bh);
+            std::vector<uint16_t>              s16((size_t)stride * bh), dc16((size_t)stride * bh), ds16((size_t)stride * bh);
+            std::vector<int16_t>               win((size_t)stride * bh);
+            std::vector<std::vector<uint8_t>>  r8(6, std::vector<uint8_t>((size_t)stride * bh));
+            std::vector<std::vector<uint16_t>> r16(6, std::vector<uint16_t>((size_t)stride * bh));
+            const uint8_t*                     pr8[6];
+            const uint16_t*                    pr16[6];
+            int32_t                            rstr[6];
+            for (size_t i = 0; i < (size_t)stride * bh; ++i) {
+                s8[i]  = rnd.random();
+                s16[i] = (uint16_t)rnd12.random();
+                win[i] = (int16_t)(rnd.random() % 65u);
+                for (int r = 0; r < 6; ++r) {
+                    r8[r][i]  = rnd.random();
+                    r16[r][i] = (uint16_t)rnd12.random();
+                }
+            }
+            for (int r = 0; r < 6; ++r) {
+                pr8[r]  = r8[r].data();
+                pr16[r] = r16[r].data();
+                rstr[r] = stride;
+            }
+            const uint16_t wrefs[6] = {32, 0, 48, 16, 40, 24};
+            const uint16_t wsrc     = 96;
+            svt_mcd_simd_degrain_blk_u8_c(dc8.data(), stride, s8.data(), stride, pr8, rstr, 6, wsrc, wrefs, bw, bh);
+            svt_mcd_simd_degrain_blk_u8(ds8.data(), stride, s8.data(), stride, pr8, rstr, 6, wsrc, wrefs, bw, bh);
+            EXPECT_EQ(dc8, ds8);
+            svt_mcd_simd_degrain_blk_u16_c(dc16.data(), stride, s16.data(), stride, pr16, rstr, 6, wsrc, wrefs, bw, bh);
+            svt_mcd_simd_degrain_blk_u16(ds16.data(), stride, s16.data(), stride, pr16, rstr, 6, wsrc, wrefs, bw, bh);
+            EXPECT_EQ(dc16, ds16);
+
+            std::vector<uint16_t> ac8((size_t)stride * bh, 17u), as8((size_t)stride * bh, 17u);
+            std::vector<uint32_t> ac16((size_t)stride * bh, 17u), as16((size_t)stride * bh, 17u);
+            svt_mcd_simd_overlap_add_u8_c(ac8.data(), stride, s8.data(), stride, win.data(), stride, bw, bh);
+            svt_mcd_simd_overlap_add_u8(as8.data(), stride, s8.data(), stride, win.data(), stride, bw, bh);
+            EXPECT_EQ(ac8, as8);
+            svt_mcd_simd_overlap_add_u16_c(ac16.data(), stride, s16.data(), stride, win.data(), stride, bw, bh);
+            svt_mcd_simd_overlap_add_u16(as16.data(), stride, s16.data(), stride, win.data(), stride, bw, bh);
+            EXPECT_EQ(ac16, as16);
+
+            for (int32_t lim : {-1, 0, 12, 255}) {
+                svt_mcd_simd_to_pixels_u8_c(dc8.data(), ac8.data(), s8.data(), bw, 255u, lim);
+                svt_mcd_simd_to_pixels_u8(ds8.data(), ac8.data(), s8.data(), bw, 255u, lim);
+                EXPECT_EQ(dc8, ds8);
+                svt_mcd_simd_to_pixels_u16_c(dc16.data(), ac16.data(), s16.data(), bw, 4095u, lim);
+                svt_mcd_simd_to_pixels_u16(ds16.data(), ac16.data(), s16.data(), bw, 4095u, lim);
+                EXPECT_EQ(dc16, ds16);
+            }
+        }
+
+        // 5. mask_merge
+        for (uint32_t bd : {8u, 10u, 12u}) {
+            for (uint32_t cloc : {0u, 1u, 2u}) {
+                PlaneSet src, filt, scalar_out, dispatch_out;
+                fill_planes(src, bd, 0x1111u + bd + cloc);
+                fill_planes(filt, bd, 0x2222u + bd + cloc);
+                fill_planes(scalar_out, bd, 0x3333u);
+                fill_planes(dispatch_out, bd, 0x3333u);
+                ASSERT_EQ(MCD_SUCCESS, svt_mcd_simd_mask_merge_c(src.p, filt.p, scalar_out.p, 3, 1, 1, bd, true, cloc));
+                ASSERT_EQ(MCD_SUCCESS, svt_mcd_simd_mask_merge(src.p, filt.p, dispatch_out.p, 3, 1, 1, bd, true, cloc));
+                for (int p = 0; p < 3; ++p) {
+                    EXPECT_EQ(scalar_out.buf[p], dispatch_out.buf[p]);
+                }
+            }
+        }
+    }
+
+    svt_aom_setup_common_rtcd_internal(hw_flags);
+}
+
 }  // namespace

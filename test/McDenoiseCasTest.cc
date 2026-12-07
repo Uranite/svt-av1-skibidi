@@ -105,4 +105,70 @@ TEST(McDenoiseCasTest, RejectsNanSharpness) {
     EXPECT_EQ(svt_mcd_cas_plane(&ps, &pd, 1.1f, 8), MCD_ERR_PARAM);
 }
 
+TEST(McDenoiseCasTest, AllSimdTiersMatchScalarBitExact) {
+    struct Tier {
+        EbCpuFlags  flags;
+        const char* name;
+    };
+#if defined(ARCH_X86_64)
+    const Tier tiers[] = {
+        {EB_CPU_FLAGS_SSE2, "SSE2"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_SSE4_1, "SSE4_1"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_AVX2, "AVX2"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_AVX2 | EB_CPU_FLAGS_AVX512F, "AVX512"},
+    };
+    const EbCpuFlags hw_flags = svt_aom_get_cpu_flags_to_use();
+#elif defined(ARCH_AARCH64)
+    const Tier tiers[] = {
+        {EB_CPU_FLAGS_NEON, "NEON"},
+        {EB_CPU_FLAGS_NEON | EB_CPU_FLAGS_NEON_DOTPROD | EB_CPU_FLAGS_NEON_I8MM | EB_CPU_FLAGS_SVE, "SVE"},
+    };
+    const EbCpuFlags hw_flags = svt_aom_get_cpu_flags_to_use();
+#else
+    const Tier       tiers[]  = {{0, "C"}};
+    const EbCpuFlags hw_flags = 0;
+#endif
+    uint32_t seed = 0x1234ABCDu;
+    for (uint32_t bd : {8u, 12u}) {
+        const uint32_t peak = (1u << bd) - 1u;
+        const uint32_t w = 37u, h = 9u;
+        if (bd == 8u) {
+            std::vector<uint8_t> src(w * h), dc(w * h), ds(w * h);
+            for (size_t i = 0; i < src.size(); ++i) {
+                src[i] = (i % 17 == 0) ? 0u : (uint8_t)(lcg(&seed) & 0xFFu);
+            }
+            McdPlane ps{w, h, w, false, src.data()}, pdc{w, h, w, false, dc.data()}, pds{w, h, w, false, ds.data()};
+            svt_aom_setup_common_rtcd_internal(0);
+            ASSERT_EQ(svt_mcd_cas_plane(&ps, &pdc, 0.45f, bd), MCD_SUCCESS);
+            for (const Tier& t : tiers) {
+                if ((hw_flags & t.flags) != t.flags) {
+                    continue;
+                }
+                SCOPED_TRACE(t.name);
+                svt_aom_setup_common_rtcd_internal(t.flags);
+                ASSERT_EQ(svt_mcd_cas_plane(&ps, &pds, 0.45f, bd), MCD_SUCCESS);
+                EXPECT_EQ(dc, ds);
+            }
+        } else {
+            std::vector<uint16_t> src(w * h), dc(w * h), ds(w * h);
+            for (size_t i = 0; i < src.size(); ++i) {
+                src[i] = (i % 17 == 0) ? 0u : (uint16_t)(lcg(&seed) % (peak + 1u));
+            }
+            McdPlane ps{w, h, w, true, src.data()}, pdc{w, h, w, true, dc.data()}, pds{w, h, w, true, ds.data()};
+            svt_aom_setup_common_rtcd_internal(0);
+            ASSERT_EQ(svt_mcd_cas_plane(&ps, &pdc, 0.45f, bd), MCD_SUCCESS);
+            for (const Tier& t : tiers) {
+                if ((hw_flags & t.flags) != t.flags) {
+                    continue;
+                }
+                SCOPED_TRACE(t.name);
+                svt_aom_setup_common_rtcd_internal(t.flags);
+                ASSERT_EQ(svt_mcd_cas_plane(&ps, &pds, 0.45f, bd), MCD_SUCCESS);
+                EXPECT_EQ(dc, ds);
+            }
+        }
+    }
+    svt_aom_setup_common_rtcd_internal(hw_flags);
+}
+
 }  // namespace
