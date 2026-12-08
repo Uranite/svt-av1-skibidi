@@ -1041,16 +1041,17 @@ int svt_mcd_degrain_frame_cfg_ex(const McdFrame* center, const McdFrame* const* 
         McdDegrainStripe stripes[64];
         uint32_t         n_stripes     = 0u;
         const uint32_t   nt            = workers ? svt_mcd_pool_num_threads(workers) : 1u;
+        const uint32_t   act_frames    = svt_mcd_pool_active_frames(workers);
         const uint32_t   max_per_plane = 64u / n_act_p;
 
         for (uint32_t i = 0; i < n_act_p; ++i) {
             const uint32_t p          = active_planes[i];
             const uint32_t active_nby = pctx[p].active_nby;
             uint32_t       n_st       = 1u;
-            if (workers && nt > 0u && active_nby >= 4u) {
-                n_st = active_nby / 4u;
-                if (n_st > nt * 2u) {
-                    n_st = nt * 2u;
+            if (workers && nt > 0u && act_frames < 2u && active_nby >= 32u) {
+                n_st = active_nby / 32u;
+                if (n_st > nt) {
+                    n_st = nt;
                 }
                 if (n_st > max_per_plane) {
                     n_st = max_per_plane;
@@ -1093,7 +1094,7 @@ int svt_mcd_degrain_frame_cfg_ex(const McdFrame* center, const McdFrame* const* 
             buf_pool,
             MCD_SUCCESS,
         };
-        if (workers && n_stripes > 1u && nt > 0u) {
+        if (workers && n_stripes > 1u && nt > 0u && act_frames < nt) {
             svt_mcd_pool_parallel_for(workers, n_stripes, 1u, mcd_degrain_stripe_job, &sh);
         } else {
             mcd_degrain_stripe_job(&sh, 0u, n_stripes, 0u);

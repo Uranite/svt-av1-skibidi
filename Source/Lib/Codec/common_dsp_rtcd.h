@@ -61,6 +61,7 @@ uint64_t svt_mcd_simd_satd_u8u8_c(const uint8_t* a, int32_t sa, const uint8_t* b
 RTCD_EXTERN uint64_t(*svt_mcd_simd_satd_u8u8)(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
 uint64_t svt_mcd_simd_satd_u16u16_c(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
 RTCD_EXTERN uint64_t(*svt_mcd_simd_satd_u16u16)(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
+RTCD_EXTERN uint64_t(*svt_mcd_simd_satd_u10u10)(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
 void svt_mcd_simd_halfpel_h_u8_c(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst, uint32_t dstride, uint32_t maxval);
 RTCD_EXTERN void(*svt_mcd_simd_halfpel_h_u8)(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst, uint32_t dstride, uint32_t maxval);
 void svt_mcd_simd_halfpel_v_u8_c(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst, uint32_t dstride, uint32_t maxval);
@@ -3506,6 +3507,7 @@ SVT_MCD_DECL_FULL_TIER(avx2)
 SVT_MCD_DECL_FULL_TIER(avx512)
 uint64_t svt_mcd_simd_satd_u8u8_ssse3(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
 uint64_t svt_mcd_simd_satd_u16u16_ssse3(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
+uint64_t svt_mcd_simd_satd_u10u10_avx2(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
 void svt_mcd_simd_reduce_row_u8_ssse3(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y, uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp);
 void svt_mcd_simd_pel_refine_u8_ssse3(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst, uint32_t dstride, uint32_t maxval, int32_t mode);
 void svt_mcd_simd_halfpel_h_u8_ssse3(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst, uint32_t dstride, uint32_t maxval);

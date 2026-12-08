@@ -31,8 +31,15 @@ typedef struct McdPelView {
 
 bool svt_mcd_pelset_get_view(const McdPelSet* s, uint32_t plane, McdPelView* out);
 
-static inline const void* mcd_pelview_locate(const McdPelView* v, int32_t x_pel, int32_t y_pel, uint32_t w, uint32_t h,
-                                             uint32_t eff_hpad, uint32_t eff_vpad, int32_t* stride_out) {
+typedef struct McdPelBounds {
+    int32_t min_x;
+    int32_t max_x;
+    int32_t min_y;
+    int32_t max_y;
+} McdPelBounds;
+
+static inline McdPelBounds mcd_pelview_bounds(const McdPelView* v, uint32_t w, uint32_t h, uint32_t eff_hpad,
+                                              uint32_t eff_vpad) {
     if (eff_hpad > v->hpad) {
         eff_hpad = v->hpad;
     }
@@ -49,25 +56,26 @@ static inline const void* mcd_pelview_locate(const McdPelView* v, int32_t x_pel,
     if (hi_y < lo_y) {
         hi_y = lo_y;
     }
-    const int32_t  pel   = (int32_t)v->pel;
+    const int32_t pel = (int32_t)v->pel;
+    McdPelBounds  b   = {pel * lo_x, pel * hi_x + (pel - 1), pel * lo_y, pel * hi_y + (pel - 1)};
+    return b;
+}
+
+static inline const void* mcd_pelview_locate_clamped(const McdPelView* v, McdPelBounds b, int32_t x_pel, int32_t y_pel,
+                                                     int32_t* stride_out) {
+    if (x_pel < b.min_x) {
+        x_pel = b.min_x;
+    } else if (x_pel > b.max_x) {
+        x_pel = b.max_x;
+    }
+    if (y_pel < b.min_y) {
+        y_pel = b.min_y;
+    } else if (y_pel > b.max_y) {
+        y_pel = b.max_y;
+    }
+
     const uint32_t lpel  = v->log_pel;
     const uint32_t fmask = v->fmask;
-
-    const int32_t min_x = pel * lo_x;
-    const int32_t max_x = pel * hi_x + (pel - 1);
-    const int32_t min_y = pel * lo_y;
-    const int32_t max_y = pel * hi_y + (pel - 1);
-    if (x_pel < min_x) {
-        x_pel = min_x;
-    } else if (x_pel > max_x) {
-        x_pel = max_x;
-    }
-    if (y_pel < min_y) {
-        y_pel = min_y;
-    } else if (y_pel > max_y) {
-        y_pel = max_y;
-    }
-
     const int32_t  ix    = x_pel >> lpel;
     const int32_t  iy    = y_pel >> lpel;
     const uint32_t fx    = (uint32_t)x_pel & fmask;
@@ -77,6 +85,12 @@ static inline const void* mcd_pelview_locate(const McdPelView* v, int32_t x_pel,
     *stride_out = (int32_t)v->stride;
     return (const uint8_t*)v->ph_data[phase] +
         ((size_t)(iy + (int32_t)v->vpad) * v->stride + (uint32_t)(ix + (int32_t)v->hpad)) * (v->highbd ? 2u : 1u);
+}
+
+static inline const void* mcd_pelview_locate(const McdPelView* v, int32_t x_pel, int32_t y_pel, uint32_t w, uint32_t h,
+                                             uint32_t eff_hpad, uint32_t eff_vpad, int32_t* stride_out) {
+    const McdPelBounds b = mcd_pelview_bounds(v, w, h, eff_hpad, eff_vpad);
+    return mcd_pelview_locate_clamped(v, b, x_pel, y_pel, stride_out);
 }
 
 int svt_mcd_pyramid_create_mvu_ex(const McdPlane* src_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss,

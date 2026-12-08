@@ -191,6 +191,11 @@ struct McdPool {
     McdWorkerArg worker_args[MCD_POOL_MAX_THREADS];
     uint32_t     num_threads;
     bool         shutdown;
+#ifdef _WIN32
+    volatile LONG active_frames;
+#else
+    uint32_t     active_frames;
+#endif
 };
 
 static inline uint32_t mcd_atomic_fetch_add_u32(
@@ -420,6 +425,40 @@ void svt_mcd_pool_destroy(McdPool** pool_ptr, McdBgFn cancel_bg_fn) {
 
 uint32_t svt_mcd_pool_num_threads(const McdPool* pool) {
     return pool ? pool->num_threads : 0u;
+}
+
+void svt_mcd_pool_frame_enter(McdPool* pool) {
+    if (!pool) {
+        return;
+    }
+#ifdef _WIN32
+    InterlockedIncrement(&pool->active_frames);
+#else
+    __atomic_fetch_add(&pool->active_frames, 1u, __ATOMIC_RELAXED);
+#endif
+}
+
+void svt_mcd_pool_frame_leave(McdPool* pool) {
+    if (!pool) {
+        return;
+    }
+#ifdef _WIN32
+    InterlockedDecrement(&pool->active_frames);
+#else
+    __atomic_fetch_sub(&pool->active_frames, 1u, __ATOMIC_RELAXED);
+#endif
+}
+
+uint32_t svt_mcd_pool_active_frames(const McdPool* pool) {
+    if (!pool) {
+        return 0u;
+    }
+#ifdef _WIN32
+    const LONG v = InterlockedCompareExchange((volatile LONG*)&pool->active_frames, 0, 0);
+    return v > 0 ? (uint32_t)v : 0u;
+#else
+    return __atomic_load_n(&pool->active_frames, __ATOMIC_RELAXED);
+#endif
 }
 
 bool svt_mcd_pool_submit_bg(McdPool* pool, McdBgFn fn, void* ctx) {

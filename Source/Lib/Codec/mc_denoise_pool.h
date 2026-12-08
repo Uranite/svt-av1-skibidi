@@ -61,6 +61,10 @@ int      svt_mcd_pool_create(uint32_t num_threads, McdPool** out);
 void     svt_mcd_pool_destroy(McdPool** pool, McdBgFn cancel_bg_fn);
 uint32_t svt_mcd_pool_num_threads(const McdPool* pool);
 
+void     svt_mcd_pool_frame_enter(McdPool* pool);
+void     svt_mcd_pool_frame_leave(McdPool* pool);
+uint32_t svt_mcd_pool_active_frames(const McdPool* pool);
+
 // Submits a background task executed at lower priority than synchronous parallel_for work.
 // Returns false if num_threads == 0, shutting down, or queue full.
 bool svt_mcd_pool_submit_bg(McdPool* pool, McdBgFn fn, void* ctx);

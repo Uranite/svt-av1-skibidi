@@ -297,8 +297,9 @@ typedef struct McdMeLevelCtx {
 
     McdRawVec* vectors;
 
-    McdPelView  ref_view[3];
-    const void* cur_blk[3];
+    McdPelView   ref_view[3];
+    McdPelBounds ref_bounds[3];
+    const void*  cur_blk[3];
     int32_t     cur_stride[3];
     uint64_t (*sad_y_u8)(const uint8_t*, int32_t, const uint8_t*, int32_t, uint32_t, uint32_t, uint64_t);
     uint64_t (*sad_y_u16)(const uint16_t*, int32_t, const uint16_t*, int32_t, uint32_t, uint32_t, uint64_t);
@@ -329,14 +330,11 @@ static inline uint64_t me_eval_luma(const McdMeLevelCtx* lv, int32_t vx, int32_t
     int32_t     rs = 0;
 
     if (lv->ref_pel) {
-        r0 = mcd_pelview_locate(&lv->ref_view[0],
-                                (lv->bx_origin[0] << lv->log_pel) + vx,
-                                (lv->by_origin[0] << lv->log_pel) + vy,
-                                lv->blk_w,
-                                lv->blk_h,
-                                lv->eff_hpad,
-                                lv->eff_vpad,
-                                &rs);
+        r0 = mcd_pelview_locate_clamped(&lv->ref_view[0],
+                                        lv->ref_bounds[0],
+                                        (lv->bx_origin[0] << lv->log_pel) + vx,
+                                        (lv->by_origin[0] << lv->log_pel) + vy,
+                                        &rs);
     } else {
         const McdPlane* ref = lv->refp[0];
         const int32_t   rx  = me_clampi(
@@ -363,14 +361,11 @@ static inline uint64_t me_eval_chroma_plane(const McdMeLevelCtx* lv, uint32_t p,
     int32_t       rs    = 0;
 
     if (lv->ref_pel && lv->pel_has_chroma) {
-        r0 = mcd_pelview_locate(&lv->ref_view[p],
-                                (lv->bx_origin[p] << lv->log_pel) + vxc,
-                                (lv->by_origin[p] << lv->log_pel) + vyc,
-                                lv->bw_c,
-                                lv->bh_c,
-                                lv->eff_hpad_c,
-                                lv->eff_vpad_c,
-                                &rs);
+        r0 = mcd_pelview_locate_clamped(&lv->ref_view[p],
+                                        lv->ref_bounds[p],
+                                        (lv->bx_origin[p] << lv->log_pel) + vxc,
+                                        (lv->by_origin[p] << lv->log_pel) + vyc,
+                                        &rs);
     } else {
         const McdPlane* ref = lv->refp[p];
         const int32_t   ox  = vxc >> lv->log_pel;
@@ -1378,7 +1373,8 @@ int svt_mcd_me_analyze_cfg_ex(const McdFrame* cur, const McdFrame* ref, int32_t 
         lv.very_big_sad   = blk_area * ((int64_t)1 << cur->bitdepth);
         lv.vectors        = fld_cur;
         lv.sad_y_u8       = satd ? svt_mcd_simd_satd_u8u8 : svt_mcd_simd_sad_u8u8;
-        lv.sad_y_u16      = satd ? svt_mcd_simd_satd_u16u16 : svt_mcd_simd_sad_u16u16;
+        lv.sad_y_u16 =
+            satd ? (cur->bitdepth <= 10u ? svt_mcd_simd_satd_u10u10 : svt_mcd_simd_satd_u16u16) : svt_mcd_simd_sad_u16u16;
         lv.sad_c_u8       = svt_mcd_simd_sad_u8u8;
         lv.sad_c_u16      = svt_mcd_simd_sad_u16u16;
         for (uint32_t p = 0; p < cur->num_planes; ++p) {
@@ -1386,9 +1382,12 @@ int svt_mcd_me_analyze_cfg_ex(const McdFrame* cur, const McdFrame* ref, int32_t 
         }
         if (lv.ref_pel) {
             svt_mcd_pelset_get_view(lv.ref_pel, 0u, &lv.ref_view[0]);
+            lv.ref_bounds[0] = mcd_pelview_bounds(&lv.ref_view[0], lv.blk_w, lv.blk_h, lv.eff_hpad, lv.eff_vpad);
             if (lv.pel_has_chroma && cur->num_planes >= 3u) {
                 svt_mcd_pelset_get_view(lv.ref_pel, 1u, &lv.ref_view[1]);
                 svt_mcd_pelset_get_view(lv.ref_pel, 2u, &lv.ref_view[2]);
+                lv.ref_bounds[1] = mcd_pelview_bounds(&lv.ref_view[1], lv.bw_c, lv.bh_c, lv.eff_hpad_c, lv.eff_vpad_c);
+                lv.ref_bounds[2] = mcd_pelview_bounds(&lv.ref_view[2], lv.bw_c, lv.bh_c, lv.eff_hpad_c, lv.eff_vpad_c);
             }
         }
 
@@ -1640,16 +1639,20 @@ int svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const M
     lv.search_type  = rcfg->search;
     lv.search_param = me_imax(rcfg->searchparam, 1);
     lv.sad_y_u8     = satd ? svt_mcd_simd_satd_u8u8 : svt_mcd_simd_sad_u8u8;
-    lv.sad_y_u16    = satd ? svt_mcd_simd_satd_u16u16 : svt_mcd_simd_sad_u16u16;
+    lv.sad_y_u16 =
+        satd ? (cur->bitdepth <= 10u ? svt_mcd_simd_satd_u10u10 : svt_mcd_simd_satd_u16u16) : svt_mcd_simd_sad_u16u16;
     lv.sad_c_u8     = svt_mcd_simd_sad_u8u8;
     lv.sad_c_u16    = svt_mcd_simd_sad_u16u16;
     for (uint32_t p = 0; p < cur->num_planes; ++p) {
         lv.cur_stride[p] = (int32_t)lv.curp[p]->stride;
     }
     svt_mcd_pelset_get_view(lv.ref_pel, 0u, &lv.ref_view[0]);
+    lv.ref_bounds[0] = mcd_pelview_bounds(&lv.ref_view[0], lv.blk_w, lv.blk_h, lv.eff_hpad, lv.eff_vpad);
     if (lv.pel_has_chroma && cur->num_planes >= 3u) {
         svt_mcd_pelset_get_view(lv.ref_pel, 1u, &lv.ref_view[1]);
         svt_mcd_pelset_get_view(lv.ref_pel, 2u, &lv.ref_view[2]);
+        lv.ref_bounds[1] = mcd_pelview_bounds(&lv.ref_view[1], lv.bw_c, lv.bh_c, lv.eff_hpad_c, lv.eff_vpad_c);
+        lv.ref_bounds[2] = mcd_pelview_bounds(&lv.ref_view[2], lv.bw_c, lv.bh_c, lv.eff_hpad_c, lv.eff_vpad_c);
     }
 
     const int32_t hpad_s = (int32_t)lv.eff_hpad;

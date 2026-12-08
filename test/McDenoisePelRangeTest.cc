@@ -798,6 +798,16 @@ TEST_F(McDenoiseSimdTest, AllSimdTiersMatchScalarBitExact) {
                               svt_mcd_simd_satd_u16u16(a16.data(), (int32_t)sa, b16.data(), (int32_t)sb, w, h, 0));
                     EXPECT_GE(svt_mcd_simd_satd_u8u8(a8.data(), (int32_t)sa, b8.data(), (int32_t)sb, w, h, 1), 1u);
                     EXPECT_GE(svt_mcd_simd_satd_u16u16(a16.data(), (int32_t)sa, b16.data(), (int32_t)sb, w, h, 1), 1u);
+                    std::vector<uint16_t> a10((size_t)sa * h), b10((size_t)sb * h);
+                    for (size_t i = 0; i < a10.size(); ++i) {
+                        a10[i] = (uint16_t)(a16[i] & 1023u);
+                    }
+                    for (size_t i = 0; i < b10.size(); ++i) {
+                        b10[i] = (uint16_t)(b16[i] & 1023u);
+                    }
+                    EXPECT_EQ(svt_mcd_simd_satd_u16u16_c(a10.data(), (int32_t)sa, b10.data(), (int32_t)sb, w, h, 0),
+                              svt_mcd_simd_satd_u10u10(a10.data(), (int32_t)sa, b10.data(), (int32_t)sb, w, h, 0));
+                    EXPECT_GE(svt_mcd_simd_satd_u10u10(a10.data(), (int32_t)sa, b10.data(), (int32_t)sb, w, h, 1), 1u);
                 }
             }
         }
@@ -979,6 +989,42 @@ TEST_F(McDenoiseSimdTest, AllSimdTiersMatchScalarBitExact) {
     }
 
     svt_aom_setup_common_rtcd_internal(hw_flags);
+}
+
+TEST(McDenoisePelRange, SatdU10U10MatchesScalarBitExact) {
+    SVTRandom rnd(10, true);
+    for (uint32_t w : {4u, 7u, 8u, 12u, 16u, 20u, 32u, 37u}) {
+        for (uint32_t h : {4u, 7u, 8u, 12u, 16u, 32u}) {
+            const uint32_t        sa = w + 5u;
+            const uint32_t        sb = w + 7u;
+            std::vector<uint16_t> a((size_t)sa * h), b((size_t)sb * h);
+            for (uint32_t y = 0; y < h; ++y) {
+                for (uint32_t x = 0; x < w; ++x) {
+                    a[(size_t)y * sa + x] = (uint16_t)(rnd.random() & 1023u);
+                    b[(size_t)y * sb + x] = (uint16_t)(rnd.random() & 1023u);
+                }
+            }
+            const uint64_t ref = svt_mcd_simd_satd_u16u16_c(a.data(), (int32_t)sa, b.data(), (int32_t)sb, w, h, 0);
+            EXPECT_EQ(ref, svt_mcd_simd_satd_u10u10(a.data(), (int32_t)sa, b.data(), (int32_t)sb, w, h, 0))
+                << w << "x" << h;
+            if (ref > 0) {
+                EXPECT_EQ(ref, svt_mcd_simd_satd_u10u10(a.data(), (int32_t)sa, b.data(), (int32_t)sb, w, h, ref + 1u));
+                EXPECT_GE(svt_mcd_simd_satd_u10u10(a.data(), (int32_t)sa, b.data(), (int32_t)sb, w, h, ref / 2u),
+                          ref / 2u);
+            }
+            // Extreme checkerboard +/-1023 to stress signed int16_t Hadamard range
+            for (uint32_t y = 0; y < h; ++y) {
+                for (uint32_t x = 0; x < w; ++x) {
+                    const bool hi         = ((x ^ y) & 1u) != 0u;
+                    a[(size_t)y * sa + x] = hi ? 1023u : 0u;
+                    b[(size_t)y * sb + x] = hi ? 0u : 1023u;
+                }
+            }
+            EXPECT_EQ(svt_mcd_simd_satd_u16u16_c(a.data(), (int32_t)sa, b.data(), (int32_t)sb, w, h, 0),
+                      svt_mcd_simd_satd_u10u10(a.data(), (int32_t)sa, b.data(), (int32_t)sb, w, h, 0))
+                << "extreme " << w << "x" << h;
+        }
+    }
 }
 
 }  // namespace

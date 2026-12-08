@@ -759,10 +759,9 @@ static EbErrorType load_default_buffer_configuration_settings(SequenceControlSet
         scs->total_process_init_count += (scs->cdef_process_init_count = 1);
         scs->total_process_init_count += (scs->rest_process_init_count = 1);
     } else if (lp <= PARALLEL_LEVEL_2) {
-        const uint8_t pa_processes = (scs->static_config.film_grain_denoise_strength > 0 ||
-                                      scs->static_config.mc_denoise)
+        const uint8_t pa_processes = scs->static_config.film_grain_denoise_strength > 0
             ? 16
-            : 1;
+            : (scs->static_config.mc_denoise ? 4 : 1);
         scs->total_process_init_count += (scs->source_based_operations_process_init_count = 1);
         scs->total_process_init_count += (scs->picture_analysis_process_init_count = clamp(
                                               pa_processes, 1, max_pa_proc));
@@ -779,10 +778,9 @@ static EbErrorType load_default_buffer_configuration_settings(SequenceControlSet
         scs->total_process_init_count += (scs->cdef_process_init_count = clamp(6, 1, max_cdef_proc));
         scs->total_process_init_count += (scs->rest_process_init_count = clamp(1, 1, max_rest_proc));
     } else if (lp <= PARALLEL_LEVEL_3) {
-        const uint8_t pa_processes = (scs->static_config.film_grain_denoise_strength > 0 ||
-                                      scs->static_config.mc_denoise)
+        const uint8_t pa_processes = scs->static_config.film_grain_denoise_strength > 0
             ? 16
-            : 1;
+            : (scs->static_config.mc_denoise ? 6 : 1);
         scs->total_process_init_count += (scs->source_based_operations_process_init_count = 1);
         scs->total_process_init_count += (scs->picture_analysis_process_init_count = clamp(
                                               pa_processes, 1, max_pa_proc));
@@ -799,9 +797,9 @@ static EbErrorType load_default_buffer_configuration_settings(SequenceControlSet
         scs->total_process_init_count += (scs->cdef_process_init_count = clamp(6, 1, max_cdef_proc));
         scs->total_process_init_count += (scs->rest_process_init_count = clamp(2, 1, max_rest_proc));
     } else if (lp <= PARALLEL_LEVEL_5 || scs->input_resolution <= INPUT_SIZE_1080p_RANGE) {
-        uint8_t pa_processes = (scs->static_config.film_grain_denoise_strength > 0 || scs->static_config.mc_denoise)
+        uint8_t pa_processes = scs->static_config.film_grain_denoise_strength > 0
             ? 20
-            : 4;
+            : (scs->static_config.mc_denoise ? 8 : 4);
         if (scs->static_config.pass == ENC_FIRST_PASS) {
             pa_processes = lp <= PARALLEL_LEVEL_5 ? 12 : 20;
         }
@@ -822,10 +820,9 @@ static EbErrorType load_default_buffer_configuration_settings(SequenceControlSet
         scs->total_process_init_count += (scs->rest_process_init_count = clamp(4, 1, max_rest_proc));
     } else {
         const uint8_t pa_processes = (scs->static_config.pass == ENC_FIRST_PASS ||
-                                      scs->static_config.film_grain_denoise_strength > 0 ||
-                                      scs->static_config.mc_denoise)
+                                      scs->static_config.film_grain_denoise_strength > 0)
             ? 20
-            : 16;
+            : (scs->static_config.mc_denoise ? 12 : 16);
         scs->total_process_init_count += (scs->source_based_operations_process_init_count = 1);
         scs->total_process_init_count += (scs->picture_analysis_process_init_count = clamp(
                                               pa_processes, 1, max_pa_proc));

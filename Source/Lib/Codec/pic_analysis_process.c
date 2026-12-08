@@ -2082,14 +2082,11 @@ EbErrorType svt_aom_picture_analysis_kernel_iter(void* context) {
     {
         EncodeContext* enc_ctx = pcs->scs->enc_ctx;
         if (enc_ctx->mcd_state) {
-            // pad min-blk edge first: denoiser sees same edge extension as later stages
-            if (!pcs->is_overlay) {
-                svt_aom_pad_picture_to_multiple_of_min_blk_size_dimensions(pcs->scs, pcs->enhanced_pic);
-            }
 #if CONFIG_ENABLE_FILM_GRAIN
             // auto FGS: snapshot before arrival hook (may denoise now); overlays/fgs_table skip
             if (pcs->scs->static_config.film_grain_denoise_strength == -1 && !pcs->scs->static_config.fgs_table &&
                 !pcs->is_overlay) {
+                svt_aom_pad_picture_to_multiple_of_min_blk_size_dimensions(pcs->scs, pcs->enhanced_pic);
                 const EbErrorType snap_err = mcd_fgs_snapshot(pcs);
                 if (snap_err != EB_ErrorNone) {
                     return snap_err;

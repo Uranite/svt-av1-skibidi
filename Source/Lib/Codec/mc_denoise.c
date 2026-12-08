@@ -60,6 +60,8 @@ typedef struct McdBufs {
     McdFrame      frame; // planes[] alias pix_buf
     void*         pix_buf[3]; // copies pooled via buf_pool
     size_t        pix_bytes[3]; // 0 when pix_buf[p] not owned
+    bool          pix_padded;
+    bool          pel_borrows_pix;
     void*         fplane_buf[3]; // padded prefiltered search planes
     void*         out_buf[3];
     McdMutex      state_mu; // guards DAG stage states and frame validity flags
@@ -307,8 +309,9 @@ static void mcd_bufs_free_caches(SvtMcdState* s, McdBufs* b) {
 static void mcd_bufs_reset(SvtMcdState* s, McdBufs* b) {
     // clear denoised and DAG states under b->state_mu first
     svt_mcd_mutex_lock(&b->state_mu);
-    b->denoised  = false;
-    b->pre_st    = MCD_STAGE_UNBUILT;
+    b->denoised        = false;
+    b->pel_borrows_pix = false;
+    b->pre_st          = MCD_STAGE_UNBUILT;
     b->search_st = MCD_STAGE_UNBUILT;
     b->me_pel_st = MCD_STAGE_UNBUILT;
     b->comp_st   = MCD_STAGE_UNBUILT;
@@ -323,7 +326,8 @@ static void mcd_bufs_reset(SvtMcdState* s, McdBufs* b) {
         b->pix_buf[p]   = NULL;
         b->pix_bytes[p] = 0;
     }
-    b->valid = false;
+    b->pix_padded = false;
+    b->valid      = false;
 }
 
 static void mcd_bufs_destroy(SvtMcdState* s, McdBufs* b) {
@@ -436,8 +440,8 @@ static void mcd_degrain_pool_put(SvtMcdState* s, McdDegrainScratch* sc) {
 // locking: s->state_mu held; takes b->state_mu; only nesting is s->state_mu -> b->state_mu
 static void mcd_bufs_maybe_recycle_pix(SvtMcdState* s, McdBufs* b) {
     svt_mcd_mutex_lock(&b->state_mu);
-    const int dead = b->denoised && b->pre_st == MCD_STAGE_READY && b->search_st == MCD_STAGE_READY &&
-        b->me_pel_st == MCD_STAGE_READY && b->comp_st == MCD_STAGE_READY;
+    const int dead = !b->pel_borrows_pix && b->denoised && b->pre_st == MCD_STAGE_READY &&
+        b->search_st == MCD_STAGE_READY && b->me_pel_st == MCD_STAGE_READY && b->comp_st == MCD_STAGE_READY;
     if (dead) {
         for (uint32_t p = 0; p < 3; ++p) {
             svt_mcd_buf_pool_release(s->buf_pool, b->pix_buf[p]);
@@ -473,6 +477,9 @@ static void mcd_geom_from_pic(McdGeom* g, const EbPictureBufferDesc* pic, const 
     g->h[2]              = g->h[1];
 }
 
+static uint32_t mcd_aligned_luma_w(const SvtMcdState* s, uint32_t w0);
+static uint32_t mcd_aligned_luma_h(const SvtMcdState* s, uint32_t h0);
+
 // runs outside the state mutex; pool buffers pre-taken under it (10-bit pack costly)
 static int mcd_bufs_copy_pixels(SvtMcdState* s, McdBufs* b, const EbPictureBufferDesc* pic,
                                 const SequenceControlSet* scs) {
@@ -502,12 +509,29 @@ static int mcd_bufs_copy_pixels(SvtMcdState* s, McdBufs* b, const EbPictureBuffe
     b->frame.pel_aliased  = false;
     b->frame.comp_applied = false;
     b->frame.me_pel_valid = false;
+    b->pel_borrows_pix    = false;
+
+    const uint32_t w0_aln         = mcd_aligned_luma_w(s, g.w[0]);
+    const uint32_t h0_aln         = mcd_aligned_luma_h(s, g.h[0]);
+    const bool     use_padded_pix = (s->pipe.pre.count == 0u && s->pipe.comp.count == 0u &&
+                                     !s->share_search_comp_pel && w0_aln == g.w[0] && h0_aln == g.h[0]);
+    b->pix_padded                 = use_padded_pix;
 
     for (uint32_t p = 0; p < b->frame.num_planes; ++p) {
-        const uint32_t w     = g.w[p];
-        const uint32_t h     = g.h[p];
-        const size_t   esz   = g.highbd ? sizeof(uint16_t) : sizeof(uint8_t);
-        const size_t   bytes = (size_t)w * h * esz;
+        const uint32_t w      = g.w[p];
+        const uint32_t h      = g.h[p];
+        const size_t   esz    = g.highbd ? sizeof(uint16_t) : sizeof(uint8_t);
+        const uint32_t phpad  = use_padded_pix
+            ? ((p > 0u && b->frame.num_planes > 1u) ? ((s->pad_comp_h >> g.x_ss) > 0u ? (s->pad_comp_h >> g.x_ss) : 1u)
+                                                    : s->pad_comp_h)
+            : 0u;
+        const uint32_t pvpad  = use_padded_pix
+            ? ((p > 0u && b->frame.num_planes > 1u) ? ((s->pad_comp_v >> g.y_ss) > 0u ? (s->pad_comp_v >> g.y_ss) : 1u)
+                                                    : s->pad_comp_v)
+            : 0u;
+        const uint32_t stride = use_padded_pix ? mcd_align_stride(w + 2u * phpad) : w;
+        const uint32_t rows   = use_padded_pix ? (h + 2u * pvpad) : h;
+        const size_t   bytes  = (size_t)stride * rows * esz;
 
         if (!b->pix_buf[p] || b->pix_bytes[p] != bytes) {
             svt_mcd_buf_pool_release(s->buf_pool, b->pix_buf[p]);
@@ -522,28 +546,31 @@ static int mcd_bufs_copy_pixels(SvtMcdState* s, McdBufs* b, const EbPictureBuffe
         McdPlane* pl = &b->frame.planes[p];
         pl->w        = w;
         pl->h        = h;
-        pl->stride   = w;
+        pl->stride   = stride;
         pl->highbd   = g.highbd;
-        pl->data     = b->pix_buf[p];
+        pl->data     = use_padded_pix ? (void*)((uint8_t*)b->pix_buf[p] + ((size_t)pvpad * stride + phpad) * esz)
+                                      : b->pix_buf[p];
 
         if (!g.highbd) {
             const uint8_t* src        = pic->buffer[p];
             const uint32_t src_stride = pic->stride[p];
+            uint8_t*       dst        = (uint8_t*)pl->data;
             for (uint32_t y = 0; y < h; ++y) {
-                memcpy((uint8_t*)b->pix_buf[p] + (size_t)y * w, src + (size_t)y * src_stride, w);
+                memcpy(dst + (size_t)y * stride, src + (size_t)y * src_stride, w);
             }
         } else {
             const uint32_t w_m4       = w & ~3u;
             const uint32_t h_even     = h & ~1u;
             const uint32_t inc_stride = pic->stride_bit_inc[p] >> 2;
+            uint16_t*      dst        = (uint16_t*)pl->data;
             if (w_m4 > 0u && h_even > 0u) {
                 // compressed_packmsb_32x2h (AVX2/SSE4.1/NEON) processes 2 rows per step and requires w % 4 == 0
                 svt_aom_compressed_pack_sb(pic->buffer[p],
                                            pic->stride[p],
                                            pic->buffer_bit_inc[p],
                                            inc_stride,
-                                           (uint16_t*)b->pix_buf[p],
-                                           w,
+                                           dst,
+                                           stride,
                                            w_m4,
                                            h_even);
             }
@@ -552,7 +579,7 @@ static int mcd_bufs_copy_pixels(SvtMcdState* s, McdBufs* b, const EbPictureBuffe
                 for (uint32_t y = 0; y < h_even; ++y) {
                     const uint8_t* row8   = pic->buffer[p] + (size_t)y * pic->stride[p];
                     const uint8_t  four2b = pic->buffer_bit_inc[p][(size_t)y * inc_stride + k_idx];
-                    uint16_t*      dst16  = (uint16_t*)b->pix_buf[p] + (size_t)y * w;
+                    uint16_t*      dst16  = dst + (size_t)y * stride;
                     for (uint32_t r = 0; r < w - w_m4; ++r) {
                         const uint8_t lsb2 = (uint8_t)((four2b >> (6u - 2u * r)) & 3u);
                         dst16[w_m4 + r]    = (uint16_t)(((uint16_t)row8[w_m4 + r] << 2) | lsb2);
@@ -563,13 +590,16 @@ static int mcd_bufs_copy_pixels(SvtMcdState* s, McdBufs* b, const EbPictureBuffe
                 const uint32_t y     = h_even;
                 const uint8_t* row8  = pic->buffer[p] + (size_t)y * pic->stride[p];
                 const uint8_t* row2b = pic->buffer_bit_inc[p] + (size_t)y * inc_stride;
-                uint16_t*      dst16 = (uint16_t*)b->pix_buf[p] + (size_t)y * w;
+                uint16_t*      dst16 = dst + (size_t)y * stride;
                 for (uint32_t x = 0; x < w; ++x) {
                     const uint8_t four2b = row2b[x >> 2];
                     const uint8_t lsb2   = (uint8_t)((four2b >> (6u - 2u * (x & 3u))) & 3u);
                     dst16[x]             = (uint16_t)(((uint16_t)row8[x] << 2) | lsb2);
                 }
             }
+        }
+        if (use_padded_pix) {
+            mcd_extend_and_replicate(pl, w, h, phpad, pvpad);
         }
     }
     return MCD_SUCCESS;
@@ -1111,37 +1141,40 @@ static int mcd_bufs_ensure_comp_pel(SvtMcdState* s, McdBufs* b) {
             }
         }
     } else {
-        rc = svt_mcd_pelset_create_mvu_ex(fr->planes,
-                                          fr->num_planes,
-                                          fr->x_ss,
-                                          fr->y_ss,
-                                          fr->bitdepth,
-                                          s->pad_comp_h,
-                                          s->pad_comp_v,
-                                          (uint32_t)s->pipe.super_comp.pel,
-                                          s->pipe.super_comp.sharp,
-                                          NULL,
-                                          false,
-                                          s->buf_pool,
-                                          s->pool,
-                                          (McdPelSet**)&fr->pel);
+        const McdPlane* borrow_pl = b->pix_padded ? fr->planes : NULL;
+        rc                        = svt_mcd_pelset_create_mvu_ex(fr->planes,
+                                                                 fr->num_planes,
+                                                                 fr->x_ss,
+                                                                 fr->y_ss,
+                                                                 fr->bitdepth,
+                                                                 s->pad_comp_h,
+                                                                 s->pad_comp_v,
+                                                                 (uint32_t)s->pipe.super_comp.pel,
+                                                                 s->pipe.super_comp.sharp,
+                                                                 borrow_pl,
+                                                                 false,
+                                                                 s->buf_pool,
+                                                                 s->pool,
+                                                                 (McdPelSet**)&fr->pel);
     }
     mcd_stat_add(s, &s->stat_t_pel_us, t0);
 
     svt_mcd_mutex_lock(&b->state_mu);
     if (rc == MCD_SUCCESS) {
-        fr->pel_valid    = true;
-        fr->pel_aliased  = false;
-        fr->comp_applied = need_comp;
-        b->comp_rc       = MCD_SUCCESS;
-        b->comp_st       = MCD_STAGE_READY;
+        fr->pel_valid      = true;
+        fr->pel_aliased    = false;
+        fr->comp_applied   = need_comp;
+        b->pel_borrows_pix = !need_comp && !need_aln && b->pix_padded;
+        b->comp_rc         = MCD_SUCCESS;
+        b->comp_st         = MCD_STAGE_READY;
     } else {
-        fr->pel_valid    = false;
-        fr->pel_aliased  = false;
-        fr->comp_applied = false;
-        fr->pel          = NULL;
-        b->comp_rc       = rc;
-        b->comp_st       = MCD_STAGE_FAILED;
+        fr->pel_valid      = false;
+        fr->pel_aliased    = false;
+        fr->comp_applied   = false;
+        b->pel_borrows_pix = false;
+        fr->pel            = NULL;
+        b->comp_rc         = rc;
+        b->comp_st         = MCD_STAGE_FAILED;
     }
     svt_mcd_cond_broadcast(&b->state_cv);
     svt_mcd_mutex_unlock(&b->state_mu);
@@ -1158,10 +1191,12 @@ static void mcd_bg_build_fn(void* ctx) {
     mcd_unlock(s);
 
     if (!stop) {
+        svt_mcd_pool_frame_enter(s->pool);
         if (mcd_bufs_ensure_pre(s, b) == MCD_SUCCESS && mcd_bufs_ensure_search(s, b) == MCD_SUCCESS &&
             mcd_bufs_ensure_me_pel(s, b) == MCD_SUCCESS) {
             (void)mcd_bufs_ensure_comp_pel(s, b);
         }
+        svt_mcd_pool_frame_leave(s->pool);
     }
 
     mcd_lock(s);
@@ -1264,11 +1299,13 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
     const uint64_t t_total0 = s->stats_enabled ? svt_mcd_now_us() : 0;
     McdBufs*       center   = pop->center;
     McdFrame*      fr       = &center->frame;
+    svt_mcd_pool_frame_enter(s->pool);
     int            rc       = mcd_bufs_ensure_pre(s, center);
     if (rc == MCD_SUCCESS) {
         rc = mcd_bufs_ensure_search(s, center);
     }
     if (rc) {
+        svt_mcd_pool_frame_leave(s->pool);
         mcd_stat_add(s, &s->stat_t_total_us, t_total0);
         return rc;
     }
@@ -1309,6 +1346,7 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
                 for (uint32_t j = 0; j < n_compat; ++j) {
                     svt_mcd_me_result_free(&slots[j].res);
                 }
+                svt_mcd_pool_frame_leave(s->pool);
                 mcd_stat_add(s, &s->stat_t_total_us, t_total0);
                 return rc;
             }
@@ -1329,6 +1367,7 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
     }
 
     if (n_refs == 0 && s->pipe.pre.count == 0) {
+        svt_mcd_pool_frame_leave(s->pool);
         mcd_stat_add(s, &s->stat_t_total_us, t_total0);
         return MCD_ERR_PARAM; // no neighbours and no pre-filter
     }
@@ -1370,6 +1409,7 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
     }
 
 fail:
+    svt_mcd_pool_frame_leave(s->pool);
     for (uint32_t i = 0; i < n_refs; ++i) {
         svt_mcd_me_result_free(&own[i]);
     }
@@ -1458,16 +1498,15 @@ EbErrorType svt_mcd_state_create(void** state_ptr, const EbSvtAv1EncConfiguratio
     uint32_t pool_threads = 0u;
     if (cfg->level_of_parallelism != 1) {
         const uint32_t cpus = svt_mcd_cpu_count();
-        pool_threads        = cpus;
-        if (cfg->level_of_parallelism > 1u) {
-            const uint32_t lp2 = cfg->level_of_parallelism * 2u;
-            pool_threads       = (lp2 < cpus) ? lp2 : cpus;
+        pool_threads        = cpus / 2u;
+        if (cfg->level_of_parallelism > 1u && cfg->level_of_parallelism < pool_threads) {
+            pool_threads = cfg->level_of_parallelism;
         }
         if (pool_threads < 2u) {
             pool_threads = 2u;
         }
-        if (pool_threads > 16u) {
-            pool_threads = 16u;
+        if (pool_threads > 8u) {
+            pool_threads = 8u;
         }
     }
     if (svt_mcd_pool_create(pool_threads, &s->pool) != MCD_SUCCESS) {

@@ -80,6 +80,101 @@ void svt_mcd_simd_degrain_blk_u16_avx2(uint16_t* dst, int32_t dst_stride, const 
     const __m128i s128  = _mm_set1_epi32(128);
     const __m128i swsrc = _mm_set1_epi32((int32_t)wsrc);
 
+    if (n_refs == 1u) {
+        const uint16_t* const r0  = refs[0];
+        const int32_t         rs0 = ref_strides[0];
+        const __m256i         vw0 = _mm256_set1_epi32((int32_t)wrefs[0]);
+        if (bw == 4u && (bh & 1u) == 0u) {
+            for (uint32_t y = 0; y < bh; y += 2u) {
+                const uint16_t* srow = src + (ptrdiff_t)y * src_stride;
+                const uint16_t* rrow = r0 + (ptrdiff_t)y * rs0;
+                uint16_t*       drow = dst + (ptrdiff_t)y * dst_stride;
+                const __m128i   s2   = _mm_unpacklo_epi64(_mm_loadl_epi64((const __m128i*)(const void*)srow),
+                                                          _mm_loadl_epi64((const __m128i*)(const void*)(srow + src_stride)));
+                const __m128i   r2   = _mm_unpacklo_epi64(_mm_loadl_epi64((const __m128i*)(const void*)rrow),
+                                                          _mm_loadl_epi64((const __m128i*)(const void*)(rrow + rs0)));
+                const __m256i   sv   = _mm256_cvtepu16_epi32(s2);
+                const __m256i   rv   = _mm256_cvtepu16_epi32(r2);
+                __m256i         sum  = _mm256_add_epi32(v128, _mm256_mullo_epi32(sv, vwsrc));
+                sum                  = _mm256_add_epi32(sum, _mm256_mullo_epi32(rv, vw0));
+                sum                  = _mm256_srli_epi32(sum, 8);
+                const __m128i pk     = _mm_packus_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
+                _mm_storel_epi64((__m128i*)(void*)drow, pk);
+                _mm_storel_epi64((__m128i*)(void*)(drow + dst_stride), _mm_unpackhi_epi64(pk, pk));
+            }
+            return;
+        }
+        if ((bw & 7u) == 0u) {
+            for (uint32_t y = 0; y < bh; ++y) {
+                const uint16_t* srow = src + (ptrdiff_t)y * src_stride;
+                const uint16_t* rrow = r0 + (ptrdiff_t)y * rs0;
+                uint16_t*       drow = dst + (ptrdiff_t)y * dst_stride;
+                for (uint32_t x = 0; x < bw; x += 8u) {
+                    const __m256i sv  = _mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(const void*)(srow + x)));
+                    const __m256i rv  = _mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(const void*)(rrow + x)));
+                    __m256i       sum = _mm256_add_epi32(v128, _mm256_mullo_epi32(sv, vwsrc));
+                    sum               = _mm256_add_epi32(sum, _mm256_mullo_epi32(rv, vw0));
+                    sum               = _mm256_srli_epi32(sum, 8);
+                    const __m128i pk  = _mm_packus_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
+                    _mm_storeu_si128((__m128i*)(void*)(drow + x), pk);
+                }
+            }
+            return;
+        }
+    } else if (n_refs == 2u) {
+        const uint16_t* const r0  = refs[0];
+        const uint16_t* const r1  = refs[1];
+        const int32_t         rs0 = ref_strides[0];
+        const int32_t         rs1 = ref_strides[1];
+        const __m256i         vw0 = _mm256_set1_epi32((int32_t)wrefs[0]);
+        const __m256i         vw1 = _mm256_set1_epi32((int32_t)wrefs[1]);
+        if (bw == 4u && (bh & 1u) == 0u) {
+            for (uint32_t y = 0; y < bh; y += 2u) {
+                const uint16_t* srow  = src + (ptrdiff_t)y * src_stride;
+                const uint16_t* r0row = r0 + (ptrdiff_t)y * rs0;
+                const uint16_t* r1row = r1 + (ptrdiff_t)y * rs1;
+                uint16_t*       drow  = dst + (ptrdiff_t)y * dst_stride;
+                const __m128i   s2    = _mm_unpacklo_epi64(_mm_loadl_epi64((const __m128i*)(const void*)srow),
+                                                           _mm_loadl_epi64((const __m128i*)(const void*)(srow + src_stride)));
+                const __m128i   a2    = _mm_unpacklo_epi64(_mm_loadl_epi64((const __m128i*)(const void*)r0row),
+                                                           _mm_loadl_epi64((const __m128i*)(const void*)(r0row + rs0)));
+                const __m128i   b2    = _mm_unpacklo_epi64(_mm_loadl_epi64((const __m128i*)(const void*)r1row),
+                                                           _mm_loadl_epi64((const __m128i*)(const void*)(r1row + rs1)));
+                const __m256i   sv    = _mm256_cvtepu16_epi32(s2);
+                const __m256i   av    = _mm256_cvtepu16_epi32(a2);
+                const __m256i   bv    = _mm256_cvtepu16_epi32(b2);
+                __m256i         sum   = _mm256_add_epi32(v128, _mm256_mullo_epi32(sv, vwsrc));
+                sum                   = _mm256_add_epi32(sum, _mm256_mullo_epi32(av, vw0));
+                sum                   = _mm256_add_epi32(sum, _mm256_mullo_epi32(bv, vw1));
+                sum                   = _mm256_srli_epi32(sum, 8);
+                const __m128i pk      = _mm_packus_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
+                _mm_storel_epi64((__m128i*)(void*)drow, pk);
+                _mm_storel_epi64((__m128i*)(void*)(drow + dst_stride), _mm_unpackhi_epi64(pk, pk));
+            }
+            return;
+        }
+        if ((bw & 7u) == 0u) {
+            for (uint32_t y = 0; y < bh; ++y) {
+                const uint16_t* srow  = src + (ptrdiff_t)y * src_stride;
+                const uint16_t* r0row = r0 + (ptrdiff_t)y * rs0;
+                const uint16_t* r1row = r1 + (ptrdiff_t)y * rs1;
+                uint16_t*       drow  = dst + (ptrdiff_t)y * dst_stride;
+                for (uint32_t x = 0; x < bw; x += 8u) {
+                    const __m256i sv  = _mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(const void*)(srow + x)));
+                    const __m256i av  = _mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(const void*)(r0row + x)));
+                    const __m256i bv  = _mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(const void*)(r1row + x)));
+                    __m256i       sum = _mm256_add_epi32(v128, _mm256_mullo_epi32(sv, vwsrc));
+                    sum               = _mm256_add_epi32(sum, _mm256_mullo_epi32(av, vw0));
+                    sum               = _mm256_add_epi32(sum, _mm256_mullo_epi32(bv, vw1));
+                    sum               = _mm256_srli_epi32(sum, 8);
+                    const __m128i pk  = _mm_packus_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
+                    _mm_storeu_si128((__m128i*)(void*)(drow + x), pk);
+                }
+            }
+            return;
+        }
+    }
+
     for (uint32_t y = 0; y < bh; ++y) {
         const uint16_t* srow = src + (ptrdiff_t)y * src_stride;
         uint16_t*       drow = dst + (ptrdiff_t)y * dst_stride;
