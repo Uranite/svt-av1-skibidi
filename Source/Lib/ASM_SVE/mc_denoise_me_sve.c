@@ -35,7 +35,7 @@ uint64_t svt_mcd_simd_sad_u8u8_sve(const uint8_t* a, int32_t sa, const uint8_t* 
         } while (svptest_any(svptrue_b8(), pg));
 
         total += svaddv_u32(svptrue_b32(), acc32);
-        if (bound && total >= bound) {
+        if (bound && y + 1u < h && total >= bound) {
             return total;
         }
         a += sa;
@@ -46,6 +46,52 @@ uint64_t svt_mcd_simd_sad_u8u8_sve(const uint8_t* a, int32_t sa, const uint8_t* 
 
 uint64_t svt_mcd_simd_sad_u16u16_sve(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
                             uint64_t bound) {
+    if ((uint64_t)w * h <= 32768ull) {
+        const uint32_t vl32 = (uint32_t)svcntw();
+        if (w <= vl32) {
+            const svbool_t pg    = svwhilelt_b32(0u, w);
+            svuint32_t     acc32 = svdup_n_u32(0);
+            for (uint32_t y = 0; y < h; ++y) {
+                const svuint32_t va = svld1uh_u32(pg, a);
+                const svuint32_t vb = svld1uh_u32(pg, b);
+                acc32               = svadd_u32_m(pg, acc32, svabd_u32_x(pg, va, vb));
+                if (bound && (y & 3u) == 3u && y + 1u < h) {
+                    const uint64_t so_far = svaddv_u32(pg, acc32);
+                    if (so_far >= bound) {
+                        return so_far;
+                    }
+                }
+                a += sa;
+                b += sb;
+            }
+            return svaddv_u32(pg, acc32);
+        }
+
+        const svbool_t pgall = svptrue_b32();
+        svuint32_t     acc32 = svdup_n_u32(0);
+        for (uint32_t y = 0; y < h; ++y) {
+            uint32_t x  = 0;
+            svbool_t pg = svwhilelt_b32(x, w);
+            do {
+                const svuint32_t va = svld1uh_u32(pg, a + x);
+                const svuint32_t vb = svld1uh_u32(pg, b + x);
+                acc32               = svadd_u32_m(pg, acc32, svabd_u32_x(pg, va, vb));
+                x += vl32;
+                pg = svwhilelt_b32(x, w);
+            } while (svptest_any(pgall, pg));
+
+            if (bound && (y & 3u) == 3u && y + 1u < h) {
+                const uint64_t so_far = svaddv_u32(pgall, acc32);
+                if (so_far >= bound) {
+                    return so_far;
+                }
+            }
+            a += sa;
+            b += sb;
+        }
+        return svaddv_u32(pgall, acc32);
+    }
+
     uint64_t total = 0;
 
     for (uint32_t y = 0; y < h; ++y) {
@@ -61,7 +107,7 @@ uint64_t svt_mcd_simd_sad_u16u16_sve(const uint16_t* a, int32_t sa, const uint16
         } while (svptest_any(svptrue_b32(), pg));
 
         total += svaddv_u32(svptrue_b32(), acc32);
-        if (bound && total >= bound) {
+        if (bound && y + 1u < h && total >= bound) {
             return total;
         }
         a += sa;
@@ -87,7 +133,7 @@ uint64_t svt_mcd_simd_sad_u8u16_sve(const uint8_t* a, int32_t sa, const uint16_t
         } while (svptest_any(svptrue_b32(), pg));
 
         total += svaddv_u32(svptrue_b32(), acc32);
-        if (bound && total >= bound) {
+        if (bound && y + 1u < h && total >= bound) {
             return total;
         }
         a += sa;
@@ -176,7 +222,7 @@ uint64_t svt_mcd_simd_satd_u8u8_sve(const uint8_t* a, int32_t sa, const uint8_t*
 #undef SVE_SATD_U8_COL
             total += svaddv_u16(pg16, svlsr_n_u16_x(pg16, blk_sum, 1));
         }
-        if (bound && total >= bound) {
+        if (bound && y + 4u < h && total >= bound) {
             return total;
         }
     }
@@ -234,7 +280,64 @@ uint64_t svt_mcd_simd_satd_u16u16_sve(const uint16_t* a, int32_t sa, const uint1
 #undef SVE_SATD_U16_COL
             total += svaddv_u32(pg32, svlsr_n_u32_x(pg32, blk_sum, 1));
         }
-        if (bound && total >= bound) {
+        if (bound && y + 4u < h && total >= bound) {
+            return total;
+        }
+    }
+    return total;
+}
+
+uint64_t svt_mcd_simd_satd_u10u10_sve(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+                                      uint64_t bound) {
+    const uint32_t max_blk = (uint32_t)svcnth();
+    uint64_t       total   = 0;
+
+    for (uint32_t y = 0; y + 4u <= h; y += 4u) {
+        for (uint32_t x = 0; x + 4u <= w; x += max_blk * 4u) {
+            const uint32_t rem_blk = (w - x) >> 2;
+            const uint32_t n_blk   = rem_blk < max_blk ? rem_blk : max_blk;
+            const svbool_t pg16    = svwhilelt_b16(0u, n_blk);
+            svint16_t      t00, t01, t02, t03, t10, t11, t12, t13, t20, t21, t22, t23, t30, t31, t32, t33;
+
+#define SVE_SATD_U10_ROW(r, t0, t1, t2, t3)                                                                      \
+    do {                                                                                                         \
+        const svuint16x4_t va = svld4_u16(pg16, a + (ptrdiff_t)(y + (uint32_t)(r)) * sa + x);                   \
+        const svuint16x4_t vb = svld4_u16(pg16, b + (ptrdiff_t)(y + (uint32_t)(r)) * sb + x);                   \
+        const svint16_t    d0 = svsub_s16_x(                                                                     \
+            pg16, svreinterpret_s16_u16(svget4_u16(va, 0)), svreinterpret_s16_u16(svget4_u16(vb, 0)));          \
+        const svint16_t    d1 = svsub_s16_x(                                                                     \
+            pg16, svreinterpret_s16_u16(svget4_u16(va, 1)), svreinterpret_s16_u16(svget4_u16(vb, 1)));          \
+        const svint16_t    d2 = svsub_s16_x(                                                                     \
+            pg16, svreinterpret_s16_u16(svget4_u16(va, 2)), svreinterpret_s16_u16(svget4_u16(vb, 2)));          \
+        const svint16_t    d3 = svsub_s16_x(                                                                     \
+            pg16, svreinterpret_s16_u16(svget4_u16(va, 3)), svreinterpret_s16_u16(svget4_u16(vb, 3)));          \
+        hadamard4_s16_sve(pg16, d0, d1, d2, d3, &(t0), &(t1), &(t2), &(t3));                                     \
+    } while (0)
+            SVE_SATD_U10_ROW(0, t00, t01, t02, t03);
+            SVE_SATD_U10_ROW(1, t10, t11, t12, t13);
+            SVE_SATD_U10_ROW(2, t20, t21, t22, t23);
+            SVE_SATD_U10_ROW(3, t30, t31, t32, t33);
+#undef SVE_SATD_U10_ROW
+
+            svuint16_t blk_sum = svdup_n_u16(0);
+#define SVE_SATD_U10_COL(c0, c1, c2, c3)                                                                         \
+    do {                                                                                                         \
+        svint16_t s0, s1, s2, s3;                                                                                \
+        hadamard4_s16_sve(pg16, (c0), (c1), (c2), (c3), &s0, &s1, &s2, &s3);                                    \
+        const svuint16_t a01 = svadd_u16_x(                                                                      \
+            pg16, svreinterpret_u16_s16(svabs_s16_x(pg16, s0)), svreinterpret_u16_s16(svabs_s16_x(pg16, s1))); \
+        const svuint16_t a23 = svadd_u16_x(                                                                      \
+            pg16, svreinterpret_u16_s16(svabs_s16_x(pg16, s2)), svreinterpret_u16_s16(svabs_s16_x(pg16, s3))); \
+        blk_sum = svadd_u16_x(pg16, blk_sum, svadd_u16_x(pg16, a01, a23));                                     \
+    } while (0)
+            SVE_SATD_U10_COL(t00, t10, t20, t30);
+            SVE_SATD_U10_COL(t01, t11, t21, t31);
+            SVE_SATD_U10_COL(t02, t12, t22, t32);
+            SVE_SATD_U10_COL(t03, t13, t23, t33);
+#undef SVE_SATD_U10_COL
+            total += svaddv_u16(pg16, svlsr_n_u16_x(pg16, blk_sum, 1));
+        }
+        if (bound && y + 4u < h && total >= bound) {
             return total;
         }
     }

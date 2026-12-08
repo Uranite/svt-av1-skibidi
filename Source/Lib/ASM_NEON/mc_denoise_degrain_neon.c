@@ -74,6 +74,89 @@ void svt_mcd_simd_degrain_blk_u16_neon(uint16_t* dst, int32_t dst_stride, const 
     const uint32x4_t v128  = vdupq_n_u32(128);
     const uint16x8_t vwsrc = vdupq_n_u16(wsrc);
 
+    if (n_refs == 1u) {
+        const uint16_t* const r0   = refs[0];
+        const int32_t         rs0  = ref_strides[0];
+        const uint16x8_t      vw0q = vdupq_n_u16(wrefs[0]);
+        if (bw == 4u) {
+            const uint16x4_t vwsrc4 = vget_low_u16(vwsrc);
+            const uint16x4_t vw0    = vget_low_u16(vw0q);
+            for (uint32_t y = 0; y < bh; ++y) {
+                const uint16x4_t sv  = vld1_u16(src + (ptrdiff_t)y * src_stride);
+                const uint16x4_t rv  = vld1_u16(r0 + (ptrdiff_t)y * rs0);
+                uint32x4_t       sum = vmlal_u16(v128, sv, vwsrc4);
+                sum                  = vmlal_u16(sum, rv, vw0);
+                vst1_u16(dst + (ptrdiff_t)y * dst_stride, vshrn_n_u32(sum, 8));
+            }
+            return;
+        }
+        if ((bw & 7u) == 0u) {
+            const uint16x4_t vwsrc4 = vget_low_u16(vwsrc);
+            const uint16x4_t vw04   = vget_low_u16(vw0q);
+            for (uint32_t y = 0; y < bh; ++y) {
+                const uint16_t* srow = src + (ptrdiff_t)y * src_stride;
+                const uint16_t* rrow = r0 + (ptrdiff_t)y * rs0;
+                uint16_t*       drow = dst + (ptrdiff_t)y * dst_stride;
+                for (uint32_t x = 0; x < bw; x += 8u) {
+                    const uint16x8_t sv   = vld1q_u16(srow + x);
+                    const uint16x8_t rv   = vld1q_u16(rrow + x);
+                    uint32x4_t       sum0 = vmlal_u16(v128, vget_low_u16(sv), vwsrc4);
+                    uint32x4_t       sum1 = vmlal_high_u16(v128, sv, vwsrc);
+                    sum0                  = vmlal_u16(sum0, vget_low_u16(rv), vw04);
+                    sum1                  = vmlal_high_u16(sum1, rv, vw0q);
+                    vst1q_u16(drow + x, vcombine_u16(vshrn_n_u32(sum0, 8), vshrn_n_u32(sum1, 8)));
+                }
+            }
+            return;
+        }
+    } else if (n_refs == 2u) {
+        const uint16_t* const r0   = refs[0];
+        const uint16_t* const r1   = refs[1];
+        const int32_t         rs0  = ref_strides[0];
+        const int32_t         rs1  = ref_strides[1];
+        const uint16x8_t      vw0q = vdupq_n_u16(wrefs[0]);
+        const uint16x8_t      vw1q = vdupq_n_u16(wrefs[1]);
+        if (bw == 4u) {
+            const uint16x4_t vwsrc4 = vget_low_u16(vwsrc);
+            const uint16x4_t vw0    = vget_low_u16(vw0q);
+            const uint16x4_t vw1    = vget_low_u16(vw1q);
+            for (uint32_t y = 0; y < bh; ++y) {
+                const uint16x4_t sv  = vld1_u16(src + (ptrdiff_t)y * src_stride);
+                const uint16x4_t av  = vld1_u16(r0 + (ptrdiff_t)y * rs0);
+                const uint16x4_t bv  = vld1_u16(r1 + (ptrdiff_t)y * rs1);
+                uint32x4_t       sum = vmlal_u16(v128, sv, vwsrc4);
+                sum                  = vmlal_u16(sum, av, vw0);
+                sum                  = vmlal_u16(sum, bv, vw1);
+                vst1_u16(dst + (ptrdiff_t)y * dst_stride, vshrn_n_u32(sum, 8));
+            }
+            return;
+        }
+        if ((bw & 7u) == 0u) {
+            const uint16x4_t vwsrc4 = vget_low_u16(vwsrc);
+            const uint16x4_t vw04   = vget_low_u16(vw0q);
+            const uint16x4_t vw14   = vget_low_u16(vw1q);
+            for (uint32_t y = 0; y < bh; ++y) {
+                const uint16_t* srow  = src + (ptrdiff_t)y * src_stride;
+                const uint16_t* r0row = r0 + (ptrdiff_t)y * rs0;
+                const uint16_t* r1row = r1 + (ptrdiff_t)y * rs1;
+                uint16_t*       drow  = dst + (ptrdiff_t)y * dst_stride;
+                for (uint32_t x = 0; x < bw; x += 8u) {
+                    const uint16x8_t sv   = vld1q_u16(srow + x);
+                    const uint16x8_t av   = vld1q_u16(r0row + x);
+                    const uint16x8_t bv   = vld1q_u16(r1row + x);
+                    uint32x4_t       sum0 = vmlal_u16(v128, vget_low_u16(sv), vwsrc4);
+                    uint32x4_t       sum1 = vmlal_high_u16(v128, sv, vwsrc);
+                    sum0                  = vmlal_u16(sum0, vget_low_u16(av), vw04);
+                    sum1                  = vmlal_high_u16(sum1, av, vw0q);
+                    sum0                  = vmlal_u16(sum0, vget_low_u16(bv), vw14);
+                    sum1                  = vmlal_high_u16(sum1, bv, vw1q);
+                    vst1q_u16(drow + x, vcombine_u16(vshrn_n_u32(sum0, 8), vshrn_n_u32(sum1, 8)));
+                }
+            }
+            return;
+        }
+    }
+
     for (uint32_t y = 0; y < bh; ++y) {
         const uint16_t* srow = src + (ptrdiff_t)y * src_stride;
         uint16_t*       drow = dst + (ptrdiff_t)y * dst_stride;

@@ -528,8 +528,8 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
         svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c, svt_mcd_simd_satd_u16u16_sse2, svt_mcd_simd_satd_u16u16_ssse3,
         svt_mcd_simd_satd_u16u16_sse4_1, svt_mcd_simd_satd_u16u16_avx2, svt_mcd_simd_satd_u16u16_avx512);
     SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
-        svt_mcd_simd_satd_u10u10, svt_mcd_simd_satd_u16u16_c, svt_mcd_simd_satd_u16u16_sse2, svt_mcd_simd_satd_u16u16_ssse3,
-        svt_mcd_simd_satd_u16u16_sse4_1, svt_mcd_simd_satd_u10u10_avx2, svt_mcd_simd_satd_u16u16_avx512);
+        svt_mcd_simd_satd_u10u10, svt_mcd_simd_satd_u16u16_c, svt_mcd_simd_satd_u10u10_sse2, svt_mcd_simd_satd_u10u10_ssse3,
+        svt_mcd_simd_satd_u10u10_sse4_1, svt_mcd_simd_satd_u10u10_avx2, svt_mcd_simd_satd_u10u10_avx512);
     SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
         svt_mcd_simd_halfpel_h_u8, svt_mcd_simd_halfpel_h_u8_c, svt_mcd_simd_halfpel_h_u8_sse2, svt_mcd_simd_halfpel_h_u8_ssse3,
         svt_mcd_simd_halfpel_h_u8_sse4_1, svt_mcd_simd_halfpel_h_u8_avx2, svt_mcd_simd_halfpel_h_u8_avx512);
@@ -635,8 +635,8 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
         svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c, svt_mcd_simd_satd_u16u16_neon, svt_mcd_simd_satd_u16u16_sve,
         svt_mcd_simd_satd_u16u16_sve2);
     SET_NEON_SVE_SVE2(
-        svt_mcd_simd_satd_u10u10, svt_mcd_simd_satd_u16u16_c, svt_mcd_simd_satd_u16u16_neon, svt_mcd_simd_satd_u16u16_sve,
-        svt_mcd_simd_satd_u16u16_sve2);
+        svt_mcd_simd_satd_u10u10, svt_mcd_simd_satd_u16u16_c, svt_mcd_simd_satd_u10u10_neon, svt_mcd_simd_satd_u10u10_sve,
+        svt_mcd_simd_satd_u10u10_sve);
     SET_NEON_I8MM_SVE_SVE2(
         svt_mcd_simd_halfpel_h_u8, svt_mcd_simd_halfpel_h_u8_c, svt_mcd_simd_halfpel_h_u8_neon, svt_mcd_simd_halfpel_h_u8_neon_i8mm,
         svt_mcd_simd_halfpel_h_u8_sve, svt_mcd_simd_halfpel_h_u8_sve2);

@@ -49,6 +49,94 @@ void svt_mcd_simd_degrain_blk_u16_sve2(uint16_t* dst, int32_t dst_stride, const 
     const svuint16_t vwsrc = svdup_n_u16(wsrc);
     const uint32_t   vl16  = (uint32_t)svcnth();
 
+    if (n_refs == 1u) {
+        const uint16_t* const r0  = refs[0];
+        const int32_t         rs0 = ref_strides[0];
+        const svuint16_t      wr0 = svdup_n_u16(wrefs[0]);
+        if (bw <= vl16) {
+            const svbool_t pg = svwhilelt_b16(0u, bw);
+            for (uint32_t y = 0; y < bh; ++y) {
+                const svuint16_t sv   = svld1_u16(pg, src + (ptrdiff_t)y * src_stride);
+                const svuint16_t rv   = svld1_u16(pg, r0 + (ptrdiff_t)y * rs0);
+                svuint32_t       sume = svmlalb_u32(v128, sv, vwsrc);
+                svuint32_t       sumo = svmlalt_u32(v128, sv, vwsrc);
+                sume                  = svmlalb_u32(sume, rv, wr0);
+                sumo                  = svmlalt_u32(sumo, rv, wr0);
+                svuint16_t out        = svshrnb_n_u32(sume, 8);
+                out                   = svshrnt_n_u32(out, sumo, 8);
+                svst1_u16(pg, dst + (ptrdiff_t)y * dst_stride, out);
+            }
+            return;
+        }
+        for (uint32_t y = 0; y < bh; ++y) {
+            const uint16_t* srow = src + (ptrdiff_t)y * src_stride;
+            const uint16_t* rrow = r0 + (ptrdiff_t)y * rs0;
+            uint16_t*       drow = dst + (ptrdiff_t)y * dst_stride;
+            for (uint32_t x = 0; x < bw; x += vl16) {
+                const svbool_t   pg   = svwhilelt_b16(x, bw);
+                const svuint16_t sv   = svld1_u16(pg, srow + x);
+                const svuint16_t rv   = svld1_u16(pg, rrow + x);
+                svuint32_t       sume = svmlalb_u32(v128, sv, vwsrc);
+                svuint32_t       sumo = svmlalt_u32(v128, sv, vwsrc);
+                sume                  = svmlalb_u32(sume, rv, wr0);
+                sumo                  = svmlalt_u32(sumo, rv, wr0);
+                svuint16_t out        = svshrnb_n_u32(sume, 8);
+                out                   = svshrnt_n_u32(out, sumo, 8);
+                svst1_u16(pg, drow + x, out);
+            }
+        }
+        return;
+    }
+
+    if (n_refs == 2u) {
+        const uint16_t* const r0  = refs[0];
+        const uint16_t* const r1  = refs[1];
+        const int32_t         rs0 = ref_strides[0];
+        const int32_t         rs1 = ref_strides[1];
+        const svuint16_t      wr0 = svdup_n_u16(wrefs[0]);
+        const svuint16_t      wr1 = svdup_n_u16(wrefs[1]);
+        if (bw <= vl16) {
+            const svbool_t pg = svwhilelt_b16(0u, bw);
+            for (uint32_t y = 0; y < bh; ++y) {
+                const svuint16_t sv   = svld1_u16(pg, src + (ptrdiff_t)y * src_stride);
+                const svuint16_t av   = svld1_u16(pg, r0 + (ptrdiff_t)y * rs0);
+                const svuint16_t bv   = svld1_u16(pg, r1 + (ptrdiff_t)y * rs1);
+                svuint32_t       sume = svmlalb_u32(v128, sv, vwsrc);
+                svuint32_t       sumo = svmlalt_u32(v128, sv, vwsrc);
+                sume                  = svmlalb_u32(sume, av, wr0);
+                sumo                  = svmlalt_u32(sumo, av, wr0);
+                sume                  = svmlalb_u32(sume, bv, wr1);
+                sumo                  = svmlalt_u32(sumo, bv, wr1);
+                svuint16_t out        = svshrnb_n_u32(sume, 8);
+                out                   = svshrnt_n_u32(out, sumo, 8);
+                svst1_u16(pg, dst + (ptrdiff_t)y * dst_stride, out);
+            }
+            return;
+        }
+        for (uint32_t y = 0; y < bh; ++y) {
+            const uint16_t* srow  = src + (ptrdiff_t)y * src_stride;
+            const uint16_t* r0row = r0 + (ptrdiff_t)y * rs0;
+            const uint16_t* r1row = r1 + (ptrdiff_t)y * rs1;
+            uint16_t*       drow  = dst + (ptrdiff_t)y * dst_stride;
+            for (uint32_t x = 0; x < bw; x += vl16) {
+                const svbool_t   pg   = svwhilelt_b16(x, bw);
+                const svuint16_t sv   = svld1_u16(pg, srow + x);
+                const svuint16_t av   = svld1_u16(pg, r0row + x);
+                const svuint16_t bv   = svld1_u16(pg, r1row + x);
+                svuint32_t       sume = svmlalb_u32(v128, sv, vwsrc);
+                svuint32_t       sumo = svmlalt_u32(v128, sv, vwsrc);
+                sume                  = svmlalb_u32(sume, av, wr0);
+                sumo                  = svmlalt_u32(sumo, av, wr0);
+                sume                  = svmlalb_u32(sume, bv, wr1);
+                sumo                  = svmlalt_u32(sumo, bv, wr1);
+                svuint16_t out        = svshrnb_n_u32(sume, 8);
+                out                   = svshrnt_n_u32(out, sumo, 8);
+                svst1_u16(pg, drow + x, out);
+            }
+        }
+        return;
+    }
+
     for (uint32_t y = 0; y < bh; ++y) {
         const uint16_t* srow = src + (ptrdiff_t)y * src_stride;
         uint16_t*       drow = dst + (ptrdiff_t)y * dst_stride;

@@ -993,7 +993,7 @@ TEST_F(McDenoiseSimdTest, AllSimdTiersMatchScalarBitExact) {
 
 TEST(McDenoisePelRange, SatdU10U10MatchesScalarBitExact) {
     SVTRandom rnd(10, true);
-    for (uint32_t w : {4u, 7u, 8u, 12u, 16u, 20u, 32u, 37u}) {
+    for (uint32_t w : {4u, 7u, 8u, 12u, 16u, 20u, 32u, 37u, 64u}) {
         for (uint32_t h : {4u, 7u, 8u, 12u, 16u, 32u}) {
             const uint32_t        sa = w + 5u;
             const uint32_t        sb = w + 7u;

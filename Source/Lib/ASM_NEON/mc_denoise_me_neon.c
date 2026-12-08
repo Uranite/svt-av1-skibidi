@@ -43,7 +43,7 @@ uint64_t svt_mcd_simd_sad_u8u8_neon(const uint8_t* a, int32_t sa, const uint8_t*
             tail += (uint64_t)(d < 0 ? -d : d);
         }
         acc64 = vpadalq_u32(acc64, acc32);
-        if (bound) {
+        if (bound && y + 1u < h) {
             const uint64_t so_far = tail + vaddvq_u64(acc64);
             if (so_far >= bound) {
                 return so_far;
@@ -59,6 +59,70 @@ uint64_t svt_mcd_simd_sad_u16u16_neon(const uint16_t* a, int32_t sa, const uint1
                              uint64_t bound) {
     uint64x2_t acc64 = vdupq_n_u64(0);
     uint64_t   tail  = 0;
+
+    if (w == 4u) {
+        uint32_t y = 0;
+        for (; y + 4u <= h; y += 4u) {
+            const uint16x4_t a0 = vld1_u16(a + 0 * (ptrdiff_t)sa);
+            const uint16x4_t b0 = vld1_u16(b + 0 * (ptrdiff_t)sb);
+            const uint16x4_t a1 = vld1_u16(a + 1 * (ptrdiff_t)sa);
+            const uint16x4_t b1 = vld1_u16(b + 1 * (ptrdiff_t)sb);
+            const uint16x4_t a2 = vld1_u16(a + 2 * (ptrdiff_t)sa);
+            const uint16x4_t b2 = vld1_u16(b + 2 * (ptrdiff_t)sb);
+            const uint16x4_t a3 = vld1_u16(a + 3 * (ptrdiff_t)sa);
+            const uint16x4_t b3 = vld1_u16(b + 3 * (ptrdiff_t)sb);
+            uint32x4_t       row_acc = vabdl_u16(a0, b0);
+            row_acc                  = vabal_u16(row_acc, a1, b1);
+            row_acc                  = vabal_u16(row_acc, a2, b2);
+            row_acc                  = vabal_u16(row_acc, a3, b3);
+            acc64                    = vpadalq_u32(acc64, row_acc);
+            a += 4 * (ptrdiff_t)sa;
+            b += 4 * (ptrdiff_t)sb;
+            if (bound && y + 4u < h) {
+                const uint64_t so_far = vaddvq_u64(acc64);
+                if (so_far >= bound) {
+                    return so_far;
+                }
+            }
+        }
+        for (; y < h; ++y) {
+            const uint32x4_t row_acc = vabdl_u16(vld1_u16(a), vld1_u16(b));
+            acc64                    = vpadalq_u32(acc64, row_acc);
+            if (bound && y + 1u < h) {
+                const uint64_t so_far = vaddvq_u64(acc64);
+                if (so_far >= bound) {
+                    return so_far;
+                }
+            }
+            a += sa;
+            b += sb;
+        }
+        return vaddvq_u64(acc64);
+    }
+
+    if (w == 8u) {
+        uint32_t y = 0;
+        for (; y + 2u <= h; y += 2u) {
+            const uint16x8_t d0    = vabdq_u16(vld1q_u16(a), vld1q_u16(b));
+            const uint16x8_t d1    = vabdq_u16(vld1q_u16(a + sa), vld1q_u16(b + sb));
+            uint32x4_t       acc32 = vpaddlq_u16(d0);
+            acc32                  = vpadalq_u16(acc32, d1);
+            acc64                  = vpadalq_u32(acc64, acc32);
+            a += 2 * (ptrdiff_t)sa;
+            b += 2 * (ptrdiff_t)sb;
+            if (bound && y + 2u < h) {
+                const uint64_t so_far = vaddvq_u64(acc64);
+                if (so_far >= bound) {
+                    return so_far;
+                }
+            }
+        }
+        if (y < h) {
+            const uint32x4_t acc32 = vpaddlq_u16(vabdq_u16(vld1q_u16(a), vld1q_u16(b)));
+            acc64                  = vpadalq_u32(acc64, acc32);
+        }
+        return vaddvq_u64(acc64);
+    }
 
     for (uint32_t y = 0; y < h; ++y) {
         uint32x4_t acc32 = vdupq_n_u32(0);
@@ -79,7 +143,7 @@ uint64_t svt_mcd_simd_sad_u16u16_neon(const uint16_t* a, int32_t sa, const uint1
             tail += (uint64_t)(d < 0 ? -d : d);
         }
         acc64 = vpadalq_u32(acc64, acc32);
-        if (bound) {
+        if (bound && y + 1u < h) {
             const uint64_t so_far = tail + vaddvq_u64(acc64);
             if (so_far >= bound) {
                 return so_far;
@@ -109,7 +173,7 @@ uint64_t svt_mcd_simd_sad_u8u16_neon(const uint8_t* a, int32_t sa, const uint16_
             tail += (uint64_t)(d < 0 ? -d : d);
         }
         acc64 = vpadalq_u32(acc64, acc32);
-        if (bound) {
+        if (bound && y + 1u < h) {
             const uint64_t so_far = tail + vaddvq_u64(acc64);
             if (so_far >= bound) {
                 return so_far;
@@ -198,7 +262,7 @@ uint64_t svt_mcd_simd_satd_u8u8_neon(const uint8_t* a, int32_t sa, const uint8_t
         if (x + 4u <= w) {
             total += satd_4x4_u8_neon(a + (ptrdiff_t)y * sa + x, sa, b + (ptrdiff_t)y * sb + x, sb);
         }
-        if (bound && total >= bound) {
+        if (bound && y + 4u < h && total >= bound) {
             return total;
         }
     }
@@ -241,7 +305,54 @@ uint64_t svt_mcd_simd_satd_u16u16_neon(const uint16_t* a, int32_t sa, const uint
         for (uint32_t x = 0; x + 4u <= w; x += 4u) {
             total += satd_4x4_u16_neon(a + (ptrdiff_t)y * sa + x, sa, b + (ptrdiff_t)y * sb + x, sb);
         }
-        if (bound && total >= bound) {
+        if (bound && y + 4u < h && total >= bound) {
+            return total;
+        }
+    }
+    return total;
+}
+
+static inline uint64_t satd_8x4_u10_neon(const uint16_t* s, int32_t sp, const uint16_t* r, int32_t rp) {
+    const int16x8_t d0 = vreinterpretq_s16_u16(vsubq_u16(vld1q_u16(s + 0 * (ptrdiff_t)sp), vld1q_u16(r + 0 * (ptrdiff_t)rp)));
+    const int16x8_t d1 = vreinterpretq_s16_u16(vsubq_u16(vld1q_u16(s + 1 * (ptrdiff_t)sp), vld1q_u16(r + 1 * (ptrdiff_t)rp)));
+    const int16x8_t d2 = vreinterpretq_s16_u16(vsubq_u16(vld1q_u16(s + 2 * (ptrdiff_t)sp), vld1q_u16(r + 2 * (ptrdiff_t)rp)));
+    const int16x8_t d3 = vreinterpretq_s16_u16(vsubq_u16(vld1q_u16(s + 3 * (ptrdiff_t)sp), vld1q_u16(r + 3 * (ptrdiff_t)rp)));
+
+    const int16x8_t t0 = vaddq_s16(d0, d1), t1 = vsubq_s16(d0, d1);
+    const int16x8_t t2 = vaddq_s16(d2, d3), t3 = vsubq_s16(d2, d3);
+    const int16x8_t h0 = vaddq_s16(t0, t2), h1 = vaddq_s16(t1, t3);
+    const int16x8_t h2 = vsubq_s16(t0, t2), h3 = vsubq_s16(t1, t3);
+
+    const int16x8_t p0 = vtrn1q_s16(h0, h1), p1 = vtrn2q_s16(h0, h1);
+    const int16x8_t p2 = vtrn1q_s16(h2, h3), p3 = vtrn2q_s16(h2, h3);
+    const int16x8_t T0 = vreinterpretq_s16_s32(vtrn1q_s32(vreinterpretq_s32_s16(p0), vreinterpretq_s32_s16(p2)));
+    const int16x8_t T1 = vreinterpretq_s16_s32(vtrn1q_s32(vreinterpretq_s32_s16(p1), vreinterpretq_s32_s16(p3)));
+    const int16x8_t T2 = vreinterpretq_s16_s32(vtrn2q_s32(vreinterpretq_s32_s16(p0), vreinterpretq_s32_s16(p2)));
+    const int16x8_t T3 = vreinterpretq_s16_s32(vtrn2q_s32(vreinterpretq_s32_s16(p1), vreinterpretq_s32_s16(p3)));
+
+    const int16x8_t  u0  = vaddq_s16(T0, T1), u1 = vsubq_s16(T0, T1);
+    const int16x8_t  u2  = vaddq_s16(T2, T3), u3 = vsubq_s16(T2, T3);
+    const int16x8_t  c0  = vaddq_s16(u0, u2), c1 = vaddq_s16(u1, u3);
+    const int16x8_t  c2  = vsubq_s16(u0, u2), c3 = vsubq_s16(u1, u3);
+    const uint16x8_t s01 = vaddq_u16(vreinterpretq_u16_s16(vabsq_s16(c0)), vreinterpretq_u16_s16(vabsq_s16(c1)));
+    const uint16x8_t s23 = vaddq_u16(vreinterpretq_u16_s16(vabsq_s16(c2)), vreinterpretq_u16_s16(vabsq_s16(c3)));
+    return (uint64_t)(vaddlvq_u16(s01) + vaddlvq_u16(s23)) >> 1;
+}
+
+uint64_t svt_mcd_simd_satd_u10u10_neon(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h,
+                                       uint64_t bound) {
+    uint64_t total = 0;
+    for (uint32_t y = 0; y + 4u <= h; y += 4u) {
+        const uint16_t* row_a = a + (ptrdiff_t)y * sa;
+        const uint16_t* row_b = b + (ptrdiff_t)y * sb;
+        uint32_t        x     = 0;
+        for (; x + 8u <= w; x += 8u) {
+            total += satd_8x4_u10_neon(row_a + x, sa, row_b + x, sb);
+        }
+        if (x + 4u <= w) {
+            total += satd_4x4_u16_neon(row_a + x, sa, row_b + x, sb);
+        }
+        if (bound && y + 4u < h && total >= bound) {
             return total;
         }
     }

@@ -49,7 +49,7 @@ uint64_t svt_mcd_simd_sad_u8u8_avx512(const uint8_t* a, int32_t sa, const uint8_
         if (x < w) {
             tail += svt_mcd_simd_sad_u8u8_avx2(a + x, sa, b + x, sb, w - x, 1u, 0);
         }
-        if (bound) {
+        if (bound && y + 1u < h) {
             const uint64_t so_far = tail + (uint64_t)_mm512_reduce_add_epi64(vacc);
             if (so_far >= bound) {
                 return so_far;
@@ -81,7 +81,7 @@ uint64_t svt_mcd_simd_sad_u16u16_avx512(const uint16_t* a, int32_t sa, const uin
         if (x < w) {
             tail += svt_mcd_simd_sad_u16u16_avx2(a + x, sa, b + x, sb, w - x, 1u, 0);
         }
-        if (bound && (y & 3u) == 3u) {
+        if (bound && (y & 3u) == 3u && y + 1u < h) {
             const uint64_t so_far = tail + (uint64_t)(uint32_t)_mm512_reduce_add_epi32(vacc);
             if (so_far >= bound) {
                 return so_far;
@@ -113,7 +113,7 @@ uint64_t svt_mcd_simd_sad_u8u16_avx512(const uint8_t* a, int32_t sa, const uint1
         if (x < w) {
             tail += svt_mcd_simd_sad_u8u16_avx2(a + x, sa, b + x, sb, w - x, 1u, 0);
         }
-        if (bound && (y & 3u) == 3u) {
+        if (bound && (y & 3u) == 3u && y + 1u < h) {
             const uint64_t so_far = tail + (uint64_t)(uint32_t)_mm512_reduce_add_epi32(vacc);
             if (so_far >= bound) {
                 return so_far;
@@ -186,7 +186,7 @@ uint64_t svt_mcd_simd_satd_u8u8_avx512(const uint8_t* a, int32_t sa, const uint8
         if (x < w) {
             tail += svt_mcd_simd_satd_u8u8_avx2(a + (ptrdiff_t)y * sa + x, sa, b + (ptrdiff_t)y * sb + x, sb, w - x, 4u, 0);
         }
-        if (bound) {
+        if (bound && y + 4u < h) {
             const uint64_t so_far = tail + (uint64_t)(uint32_t)_mm512_reduce_add_epi32(acc);
             if (so_far >= bound) {
                 return so_far;
@@ -241,7 +241,7 @@ uint64_t svt_mcd_simd_satd_u16u16_avx512(const uint16_t* a, int32_t sa, const ui
         if (x < w) {
             tail += svt_mcd_simd_satd_u16u16_avx2(a + (ptrdiff_t)y * sa + x, sa, b + (ptrdiff_t)y * sb + x, sb, w - x, 4u, 0);
         }
-        if (bound) {
+        if (bound && y + 4u < h) {
             const uint64_t so_far = tail + (uint64_t)_mm512_reduce_add_epi64(acc);
             if (so_far >= bound) {
                 return so_far;
@@ -249,6 +249,59 @@ uint64_t svt_mcd_simd_satd_u16u16_avx512(const uint16_t* a, int32_t sa, const ui
         }
     }
     return tail + (uint64_t)_mm512_reduce_add_epi64(acc);
+}
+
+static inline __m512i satd_32x4_u10_z(const uint16_t* s, int32_t sp, const uint16_t* r, int32_t rp) {
+    const __m512i d0 = _mm512_sub_epi16(_mm512_loadu_si512((const void*)(s + 0 * (ptrdiff_t)sp)),
+                                        _mm512_loadu_si512((const void*)(r + 0 * (ptrdiff_t)rp)));
+    const __m512i d1 = _mm512_sub_epi16(_mm512_loadu_si512((const void*)(s + 1 * (ptrdiff_t)sp)),
+                                        _mm512_loadu_si512((const void*)(r + 1 * (ptrdiff_t)rp)));
+    const __m512i d2 = _mm512_sub_epi16(_mm512_loadu_si512((const void*)(s + 2 * (ptrdiff_t)sp)),
+                                        _mm512_loadu_si512((const void*)(r + 2 * (ptrdiff_t)rp)));
+    const __m512i d3 = _mm512_sub_epi16(_mm512_loadu_si512((const void*)(s + 3 * (ptrdiff_t)sp)),
+                                        _mm512_loadu_si512((const void*)(r + 3 * (ptrdiff_t)rp)));
+    const __m512i t0 = _mm512_add_epi16(d0, d1), t1 = _mm512_sub_epi16(d0, d1);
+    const __m512i t2 = _mm512_add_epi16(d2, d3), t3 = _mm512_sub_epi16(d2, d3);
+    const __m512i h0 = _mm512_add_epi16(t0, t2), h1 = _mm512_add_epi16(t1, t3);
+    const __m512i h2 = _mm512_sub_epi16(t0, t2), h3 = _mm512_sub_epi16(t1, t3);
+    const __m512i p0 = _mm512_unpacklo_epi16(h0, h1), p1 = _mm512_unpackhi_epi16(h0, h1);
+    const __m512i p2 = _mm512_unpacklo_epi16(h2, h3), p3 = _mm512_unpackhi_epi16(h2, h3);
+    const __m512i q0 = _mm512_unpacklo_epi32(p0, p2), q1 = _mm512_unpackhi_epi32(p0, p2);
+    const __m512i q2 = _mm512_unpacklo_epi32(p1, p3), q3 = _mm512_unpackhi_epi32(p1, p3);
+    const __m512i T0 = _mm512_unpacklo_epi64(q0, q2), T1 = _mm512_unpackhi_epi64(q0, q2);
+    const __m512i T2 = _mm512_unpacklo_epi64(q1, q3), T3 = _mm512_unpackhi_epi64(q1, q3);
+    const __m512i u0 = _mm512_add_epi16(T0, T1), u1 = _mm512_sub_epi16(T0, T1);
+    const __m512i u2 = _mm512_add_epi16(T2, T3), u3 = _mm512_sub_epi16(T2, T3);
+    const __m512i m0 = _mm512_max_epi16(_mm512_abs_epi16(u0), _mm512_abs_epi16(u2));
+    const __m512i m1 = _mm512_max_epi16(_mm512_abs_epi16(u1), _mm512_abs_epi16(u3));
+    return _mm512_madd_epi16(_mm512_add_epi16(m0, m1), _mm512_set1_epi16(1));
+}
+
+uint64_t svt_mcd_simd_satd_u10u10_avx512(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w,
+                                         uint32_t h, uint64_t bound) {
+    if (w < 32u || (uint64_t)w * h > 65536ull) {
+        return svt_mcd_simd_satd_u10u10_avx2(a, sa, b, sb, w, h, bound);
+    }
+    __m512i  acc  = _mm512_setzero_si512();
+    uint64_t tail = 0;
+    for (uint32_t y = 0; y + 4u <= h; y += 4u) {
+        const uint16_t* ay = a + (ptrdiff_t)y * sa;
+        const uint16_t* by = b + (ptrdiff_t)y * sb;
+        uint32_t        x  = 0;
+        for (; x + 32u <= w; x += 32u) {
+            acc = _mm512_add_epi32(acc, satd_32x4_u10_z(ay + x, sa, by + x, sb));
+        }
+        if (x + 4u <= w) {
+            tail += svt_mcd_simd_satd_u10u10_avx2(ay + x, sa, by + x, sb, w - x, 4u, 0);
+        }
+        if (bound && y + 4u < h) {
+            const uint64_t so_far = tail + (uint64_t)(uint32_t)_mm512_reduce_add_epi32(acc);
+            if (so_far >= bound) {
+                return so_far;
+            }
+        }
+    }
+    return tail + (uint64_t)(uint32_t)_mm512_reduce_add_epi32(acc);
 }
 
 #endif /* EN_AVX512_SUPPORT */

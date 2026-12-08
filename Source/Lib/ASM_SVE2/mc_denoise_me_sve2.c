@@ -20,7 +20,47 @@ uint64_t svt_mcd_simd_sad_u16u16_sve2(const uint16_t* a, int32_t sa, const uint1
                              uint64_t bound) {
     const uint32_t vl16  = (uint32_t)svcnth();
     const svbool_t pgall = svptrue_b32();
-    uint64_t       total = 0;
+
+    if ((uint64_t)w * h <= 32768ull) {
+        svuint32_t acce = svdup_n_u32(0);
+        svuint32_t acco = svdup_n_u32(0);
+        if (w <= vl16) {
+            const svbool_t pg = svwhilelt_b16(0u, w);
+            for (uint32_t y = 0; y < h; ++y) {
+                const svuint16_t va = svld1_u16(pg, a + (ptrdiff_t)y * sa);
+                const svuint16_t vb = svld1_u16(pg, b + (ptrdiff_t)y * sb);
+                acce                = svabalb_u32(acce, va, vb);
+                acco                = svabalt_u32(acco, va, vb);
+                if (bound && (y & 3u) == 3u && y + 1u < h) {
+                    const uint64_t so_far = svaddv_u32(pgall, acce) + svaddv_u32(pgall, acco);
+                    if (so_far >= bound) {
+                        return so_far;
+                    }
+                }
+            }
+        } else {
+            for (uint32_t y = 0; y < h; ++y) {
+                const uint16_t* ra = a + (ptrdiff_t)y * sa;
+                const uint16_t* rb = b + (ptrdiff_t)y * sb;
+                for (uint32_t x = 0; x < w; x += vl16) {
+                    const svbool_t   pg = svwhilelt_b16(x, w);
+                    const svuint16_t va = svld1_u16(pg, ra + x);
+                    const svuint16_t vb = svld1_u16(pg, rb + x);
+                    acce                = svabalb_u32(acce, va, vb);
+                    acco                = svabalt_u32(acco, va, vb);
+                }
+                if (bound && (y & 3u) == 3u && y + 1u < h) {
+                    const uint64_t so_far = svaddv_u32(pgall, acce) + svaddv_u32(pgall, acco);
+                    if (so_far >= bound) {
+                        return so_far;
+                    }
+                }
+            }
+        }
+        return svaddv_u32(pgall, acce) + svaddv_u32(pgall, acco);
+    }
+
+    uint64_t total = 0;
 
     for (uint32_t y = 0; y < h; ++y) {
         const uint16_t* ra   = a + (ptrdiff_t)y * sa;
@@ -35,7 +75,7 @@ uint64_t svt_mcd_simd_sad_u16u16_sve2(const uint16_t* a, int32_t sa, const uint1
             acco                = svabalt_u32(acco, va, vb);
         }
         total += svaddv_u32(pgall, acce) + svaddv_u32(pgall, acco);
-        if (bound && total >= bound) {
+        if (bound && y + 1u < h && total >= bound) {
             return total;
         }
     }
@@ -61,7 +101,7 @@ uint64_t svt_mcd_simd_sad_u8u16_sve2(const uint8_t* a, int32_t sa, const uint16_
             acco                = svabalt_u32(acco, va, vb);
         }
         total += svaddv_u32(pgall, acce) + svaddv_u32(pgall, acco);
-        if (bound && total >= bound) {
+        if (bound && y + 1u < h && total >= bound) {
             return total;
         }
     }
@@ -87,7 +127,7 @@ uint64_t svt_mcd_simd_sad_u16u8_sve2(const uint16_t* a, int32_t sa, const uint8_
             acco                = svabalt_u32(acco, va, vb);
         }
         total += svaddv_u32(pgall, acce) + svaddv_u32(pgall, acco);
-        if (bound && total >= bound) {
+        if (bound && y + 1u < h && total >= bound) {
             return total;
         }
     }
@@ -187,7 +227,7 @@ uint64_t svt_mcd_simd_satd_u8u8_sve2(const uint8_t* a, int32_t sa, const uint8_t
             const svuint16_t uo = svlsr_n_u16_x(pgall16, svreinterpret_u16_s16(sumo), 1);
             total += svaddv_u16(pgall16, svadd_u16_x(pgall16, ue, uo));
         }
-        if (bound && total >= bound) {
+        if (bound && y + 4u < h && total >= bound) {
             return total;
         }
     }
@@ -263,7 +303,7 @@ uint64_t svt_mcd_simd_satd_u16u16_sve2(const uint16_t* a, int32_t sa, const uint
             const svuint32_t uo = svlsr_n_u32_x(pgall32, svreinterpret_u32_s32(sumo), 1);
             total += svaddv_u32(pgall32, svadd_u32_x(pgall32, ue, uo));
         }
-        if (bound && total >= bound) {
+        if (bound && y + 4u < h && total >= bound) {
             return total;
         }
     }

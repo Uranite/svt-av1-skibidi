@@ -33,44 +33,85 @@ static int32_t mcd_neon_dft_mirror(int32_t i, uint32_t w) {
     return i;
 }
 
+static inline void mcd_fft16_butterfly_neon(float32x4_t* ar, float32x4_t* ai, float32x4_t* br, float32x4_t* bi,
+                                            const float32x4_t wr, const float32x4_t wi) {
+    const float32x4_t tr  = vsubq_f32(vmulq_f32(*br, wr), vmulq_f32(*bi, wi));
+    const float32x4_t ti  = vaddq_f32(vmulq_f32(*br, wi), vmulq_f32(*bi, wr));
+    const float32x4_t a0r = *ar;
+    const float32x4_t a0i = *ai;
+    *ar                   = vaddq_f32(a0r, tr);
+    *ai                   = vaddq_f32(a0i, ti);
+    *br                   = vsubq_f32(a0r, tr);
+    *bi                   = vsubq_f32(a0i, ti);
+}
+
 static inline void mcd_fft16_neon(float* re, float* im, const struct McdDftCtx* ctx, int inverse, uint32_t stride) {
-    for (uint32_t i = 0; i < MCD_DFT_N; i++) {
-        const uint32_t j = ctx->brev[i];
-        if (j > i) {
-            const float32x4_t r = vld1q_f32(re + i * stride);
-            const float32x4_t s = vld1q_f32(re + j * stride);
-            vst1q_f32(re + i * stride, s);
-            vst1q_f32(re + j * stride, r);
-            const float32x4_t ri = vld1q_f32(im + i * stride);
-            const float32x4_t si = vld1q_f32(im + j * stride);
-            vst1q_f32(im + i * stride, si);
-            vst1q_f32(im + j * stride, ri);
-        }
+    const float       sgn = inverse ? -1.0f : 1.0f;
+    const float32x4_t wr0 = vdupq_n_f32(ctx->twr[0]);
+    const float32x4_t wi0 = vdupq_n_f32(sgn * ctx->twi[0]);
+    const float32x4_t wr4 = vdupq_n_f32(ctx->twr[4]);
+    const float32x4_t wi4 = vdupq_n_f32(sgn * ctx->twi[4]);
+    float             tmp_re[MCD_DFT_N * MCD_NEON_DFT_LANES];
+    float             tmp_im[MCD_DFT_N * MCD_NEON_DFT_LANES];
+
+    for (uint32_t g = 0; g < 4u; ++g) {
+        const uint32_t i0 = ctx->brev[4u * g + 0u];
+        const uint32_t i1 = ctx->brev[4u * g + 1u];
+        const uint32_t i2 = ctx->brev[4u * g + 2u];
+        const uint32_t i3 = ctx->brev[4u * g + 3u];
+        float32x4_t    r0 = vld1q_f32(re + i0 * stride);
+        float32x4_t    r1 = vld1q_f32(re + i1 * stride);
+        float32x4_t    r2 = vld1q_f32(re + i2 * stride);
+        float32x4_t    r3 = vld1q_f32(re + i3 * stride);
+        float32x4_t    x0 = vld1q_f32(im + i0 * stride);
+        float32x4_t    x1 = vld1q_f32(im + i1 * stride);
+        float32x4_t    x2 = vld1q_f32(im + i2 * stride);
+        float32x4_t    x3 = vld1q_f32(im + i3 * stride);
+
+        mcd_fft16_butterfly_neon(&r0, &x0, &r1, &x1, wr0, wi0);
+        mcd_fft16_butterfly_neon(&r2, &x2, &r3, &x3, wr0, wi0);
+        mcd_fft16_butterfly_neon(&r0, &x0, &r2, &x2, wr0, wi0);
+        mcd_fft16_butterfly_neon(&r1, &x1, &r3, &x3, wr4, wi4);
+
+        vst1q_f32(tmp_re + (4u * g + 0u) * MCD_NEON_DFT_LANES, r0);
+        vst1q_f32(tmp_re + (4u * g + 1u) * MCD_NEON_DFT_LANES, r1);
+        vst1q_f32(tmp_re + (4u * g + 2u) * MCD_NEON_DFT_LANES, r2);
+        vst1q_f32(tmp_re + (4u * g + 3u) * MCD_NEON_DFT_LANES, r3);
+        vst1q_f32(tmp_im + (4u * g + 0u) * MCD_NEON_DFT_LANES, x0);
+        vst1q_f32(tmp_im + (4u * g + 1u) * MCD_NEON_DFT_LANES, x1);
+        vst1q_f32(tmp_im + (4u * g + 2u) * MCD_NEON_DFT_LANES, x2);
+        vst1q_f32(tmp_im + (4u * g + 3u) * MCD_NEON_DFT_LANES, x3);
     }
 
-    for (uint32_t len = 2; len <= MCD_DFT_N; len <<= 1) {
-        const uint32_t half = len >> 1;
-        const uint32_t step = MCD_DFT_N / len;
-        for (uint32_t base = 0; base < MCD_DFT_N; base += len) {
-            for (uint32_t j = 0; j < half; j++) {
-                const float32x4_t wr   = vdupq_n_f32(ctx->twr[j * step]);
-                const float32x4_t wi   = vdupq_n_f32(inverse ? -ctx->twi[j * step] : ctx->twi[j * step]);
-                float*            p_re = re + (base + j) * stride;
-                float*            p_im = im + (base + j) * stride;
-                float*            q_re = re + (base + j + half) * stride;
-                float*            q_im = im + (base + j + half) * stride;
-                const float32x4_t ar   = vld1q_f32(p_re);
-                const float32x4_t ai   = vld1q_f32(p_im);
-                const float32x4_t br   = vld1q_f32(q_re);
-                const float32x4_t bi   = vld1q_f32(q_im);
-                const float32x4_t tr   = vsubq_f32(vmulq_f32(br, wr), vmulq_f32(bi, wi));
-                const float32x4_t ti   = vaddq_f32(vmulq_f32(br, wi), vmulq_f32(bi, wr));
-                vst1q_f32(p_re, vaddq_f32(ar, tr));
-                vst1q_f32(p_im, vaddq_f32(ai, ti));
-                vst1q_f32(q_re, vsubq_f32(ar, tr));
-                vst1q_f32(q_im, vsubq_f32(ai, ti));
-            }
-        }
+    for (uint32_t k = 0; k < 4u; ++k) {
+        float32x4_t       r0  = vld1q_f32(tmp_re + (k + 0u) * MCD_NEON_DFT_LANES);
+        float32x4_t       r1  = vld1q_f32(tmp_re + (k + 4u) * MCD_NEON_DFT_LANES);
+        float32x4_t       r2  = vld1q_f32(tmp_re + (k + 8u) * MCD_NEON_DFT_LANES);
+        float32x4_t       r3  = vld1q_f32(tmp_re + (k + 12u) * MCD_NEON_DFT_LANES);
+        float32x4_t       x0  = vld1q_f32(tmp_im + (k + 0u) * MCD_NEON_DFT_LANES);
+        float32x4_t       x1  = vld1q_f32(tmp_im + (k + 4u) * MCD_NEON_DFT_LANES);
+        float32x4_t       x2  = vld1q_f32(tmp_im + (k + 8u) * MCD_NEON_DFT_LANES);
+        float32x4_t       x3  = vld1q_f32(tmp_im + (k + 12u) * MCD_NEON_DFT_LANES);
+        const float32x4_t wr2 = vdupq_n_f32(ctx->twr[k * 2u]);
+        const float32x4_t wi2 = vdupq_n_f32(sgn * ctx->twi[k * 2u]);
+        const float32x4_t wr1 = vdupq_n_f32(ctx->twr[k]);
+        const float32x4_t wi1 = vdupq_n_f32(sgn * ctx->twi[k]);
+        const float32x4_t wr5 = vdupq_n_f32(ctx->twr[k + 4u]);
+        const float32x4_t wi5 = vdupq_n_f32(sgn * ctx->twi[k + 4u]);
+
+        mcd_fft16_butterfly_neon(&r0, &x0, &r1, &x1, wr2, wi2);
+        mcd_fft16_butterfly_neon(&r2, &x2, &r3, &x3, wr2, wi2);
+        mcd_fft16_butterfly_neon(&r0, &x0, &r2, &x2, wr1, wi1);
+        mcd_fft16_butterfly_neon(&r1, &x1, &r3, &x3, wr5, wi5);
+
+        vst1q_f32(re + (k + 0u) * stride, r0);
+        vst1q_f32(re + (k + 4u) * stride, r1);
+        vst1q_f32(re + (k + 8u) * stride, r2);
+        vst1q_f32(re + (k + 12u) * stride, r3);
+        vst1q_f32(im + (k + 0u) * stride, x0);
+        vst1q_f32(im + (k + 4u) * stride, x1);
+        vst1q_f32(im + (k + 8u) * stride, x2);
+        vst1q_f32(im + (k + 12u) * stride, x3);
     }
 }
 
@@ -88,19 +129,53 @@ static inline void mcd_fft2d_neon(float* re, float* im, const struct McdDftCtx* 
     }
 }
 
+static inline void mcd_transpose4x4_neon(float32x4_t c0, float32x4_t c1, float32x4_t c2, float32x4_t c3,
+                                         float32x4_t out[4]) {
+    const float32x4_t p0 = vtrn1q_f32(c0, c1);
+    const float32x4_t p1 = vtrn2q_f32(c0, c1);
+    const float32x4_t p2 = vtrn1q_f32(c2, c3);
+    const float32x4_t p3 = vtrn2q_f32(c2, c3);
+    out[0]               = vreinterpretq_f32_f64(vtrn1q_f64(vreinterpretq_f64_f32(p0), vreinterpretq_f64_f32(p2)));
+    out[1]               = vreinterpretq_f32_f64(vtrn1q_f64(vreinterpretq_f64_f32(p1), vreinterpretq_f64_f32(p3)));
+    out[2]               = vreinterpretq_f32_f64(vtrn2q_f64(vreinterpretq_f64_f32(p0), vreinterpretq_f64_f32(p2)));
+    out[3]               = vreinterpretq_f32_f64(vtrn2q_f64(vreinterpretq_f64_f32(p1), vreinterpretq_f64_f32(p3)));
+}
+
 static void mcd_dfttest_group_neon(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, int32_t bx, int32_t by,
                                    int32_t off_x, int32_t off_y, uint32_t active, uint32_t w, uint32_t y_start,
                                    uint32_t y_end, float* acc, float* re, float* im) {
     const int32_t st = ctx->step;
-    for (uint32_t y = 0; y < MCD_DFT_N; y++) {
-        const float* prow = pad + (size_t)(by + (int32_t)y) * pdw + bx;
-        for (uint32_t x = 0; x < MCD_DFT_N; x++) {
-            const float* p   = prow + x;
-            const float  arr[4] = {p[0], p[st], p[2 * st], p[3 * st]};
-            const float32x4_t v = vmulq_f32(vld1q_f32(arr), vdupq_n_f32(ctx->win[y * MCD_DFT_N + x]));
-            const size_t      slot = (size_t)(y * MCD_DFT_N + x) * MCD_NEON_DFT_LANES;
-            vst1q_f32(re + slot, v);
-            vst1q_f32(im + slot, vdupq_n_f32(0.0f));
+    if (st == 4 && active == MCD_NEON_DFT_LANES) {
+        const float32x4_t z = vdupq_n_f32(0.0f);
+        for (uint32_t y = 0; y < MCD_DFT_N; y++) {
+            const float* prow = pad + (size_t)(by + (int32_t)y) * pdw + bx;
+            const float* wrow = ctx->win + y * MCD_DFT_N;
+            float*       rrow = re + (size_t)(y * MCD_DFT_N) * MCD_NEON_DFT_LANES;
+            float*       irow = im + (size_t)(y * MCD_DFT_N) * MCD_NEON_DFT_LANES;
+            for (uint32_t q = 0; q < 4u; q++) {
+                const uint32_t    x = q * 4u;
+                const float32x4x4_t d = vld4q_f32(prow + x);
+                vst1q_f32(rrow + (x + 0u) * MCD_NEON_DFT_LANES, vmulq_f32(d.val[0], vdupq_n_f32(wrow[x + 0u])));
+                vst1q_f32(rrow + (x + 1u) * MCD_NEON_DFT_LANES, vmulq_f32(d.val[1], vdupq_n_f32(wrow[x + 1u])));
+                vst1q_f32(rrow + (x + 2u) * MCD_NEON_DFT_LANES, vmulq_f32(d.val[2], vdupq_n_f32(wrow[x + 2u])));
+                vst1q_f32(rrow + (x + 3u) * MCD_NEON_DFT_LANES, vmulq_f32(d.val[3], vdupq_n_f32(wrow[x + 3u])));
+                vst1q_f32(irow + (x + 0u) * MCD_NEON_DFT_LANES, z);
+                vst1q_f32(irow + (x + 1u) * MCD_NEON_DFT_LANES, z);
+                vst1q_f32(irow + (x + 2u) * MCD_NEON_DFT_LANES, z);
+                vst1q_f32(irow + (x + 3u) * MCD_NEON_DFT_LANES, z);
+            }
+        }
+    } else {
+        for (uint32_t y = 0; y < MCD_DFT_N; y++) {
+            const float* prow = pad + (size_t)(by + (int32_t)y) * pdw + bx;
+            for (uint32_t x = 0; x < MCD_DFT_N; x++) {
+                const float*      p    = prow + x;
+                const float       arr[4] = {p[0], p[st], p[2 * st], p[3 * st]};
+                const float32x4_t v    = vmulq_f32(vld1q_f32(arr), vdupq_n_f32(ctx->win[y * MCD_DFT_N + x]));
+                const size_t      slot = (size_t)(y * MCD_DFT_N + x) * MCD_NEON_DFT_LANES;
+                vst1q_f32(re + slot, v);
+                vst1q_f32(im + slot, vdupq_n_f32(0.0f));
+            }
         }
     }
 
@@ -117,67 +192,136 @@ static void mcd_dfttest_group_neon(const struct McdDftCtx* ctx, const float* pad
         const float32x4_t vpmax = vdupq_n_f32(ctx->pmax_s);
         const int32_t     ft    = ctx->filter_type;
 
-        for (uint32_t k = 0; k < MCD_DFT_N2; k++) {
-            const size_t      slot = (size_t)k * MCD_NEON_DFT_LANES;
-            const float32x4_t wr   = zm ? vmulq_f32(gf, vdupq_n_f32(ctx->wfre[k])) : zero;
-            const float32x4_t wi   = zm ? vmulq_f32(gf, vdupq_n_f32(ctx->wfim[k])) : zero;
-            const float32x4_t real = vsubq_f32(vld1q_f32(re + slot), wr);
-            const float32x4_t imag = vsubq_f32(vld1q_f32(im + slot), wi);
-            const float32x4_t vsig = vdupq_n_f32(ctx->sigma2[k]);
-            float32x4_t       mult = one;
-
-            if (ft == 2) {
-                mult = vsig;
-            } else {
-                const float32x4_t psd = vaddq_f32(vmulq_f32(real, real), vmulq_f32(imag, imag));
-                if (ft == 0) {
-                    const float32x4_t num = vsubq_f32(psd, vsig);
-                    const float32x4_t div = vdivq_f32(num, vaddq_f32(psd, eps));
-                    mult                  = vbslq_f32(vcgtq_f32(num, zero), div, zero);
-                } else if (ft == 1) {
-                    mult = vbslq_f32(vcltq_f32(psd, vsig), zero, one);
-                } else if (ft == 3) {
-                    const uint32x4_t ge = vcgeq_f32(psd, vpmin);
-                    const uint32x4_t le = vcleq_f32(psd, vpmax);
-                    mult                = vbslq_f32(vandq_u32(ge, le), vsig, vsig2);
-                } else if (ft == 4) {
-                    const float32x4_t den   = vaddq_f32(vmulq_f32(vaddq_f32(psd, vpmin), vaddq_f32(psd, vpmax)), eps);
-                    const float32x4_t ratio = vmulq_f32(psd, vdivq_f32(vpmax, den));
-                    mult                    = vmulq_f32(vsig, vsqrtq_f32(vmaxnmq_f32(ratio, zero)));
-                } else if (ft == 6) {
-                    const float32x4_t num = vsubq_f32(psd, vsig);
-                    const float32x4_t div = vdivq_f32(num, vaddq_f32(psd, eps));
-                    mult                  = vbslq_f32(vcgtq_f32(num, zero), vsqrtq_f32(vmaxnmq_f32(div, zero)), zero);
-                } else if (ft == 5) {
-                    float num_a[4], den_a[4], out_a[4];
-                    vst1q_f32(num_a, vsubq_f32(psd, vsig));
-                    vst1q_f32(den_a, vaddq_f32(psd, eps));
-                    for (int lane = 0; lane < 4; ++lane) {
-                        out_a[lane] = (num_a[lane] > 0.0f) ? powf(num_a[lane] / den_a[lane], ctx->pmin_s) : 0.0f;
-                    }
-                    mult = vld1q_f32(out_a);
-                }
+        if (ft == 0 && zm) {
+            for (uint32_t k = 0; k < MCD_DFT_N2; k++) {
+                const size_t      slot = (size_t)k * MCD_NEON_DFT_LANES;
+                const float32x4_t wr   = vmulq_f32(gf, vdupq_n_f32(ctx->wfre[k]));
+                const float32x4_t wi   = vmulq_f32(gf, vdupq_n_f32(ctx->wfim[k]));
+                const float32x4_t real = vsubq_f32(vld1q_f32(re + slot), wr);
+                const float32x4_t imag = vsubq_f32(vld1q_f32(im + slot), wi);
+                const float32x4_t vsig = vdupq_n_f32(ctx->sigma2[k]);
+                const float32x4_t psd  = vaddq_f32(vmulq_f32(real, real), vmulq_f32(imag, imag));
+                const float32x4_t num  = vsubq_f32(psd, vsig);
+                const float32x4_t div  = vdivq_f32(num, vaddq_f32(psd, eps));
+                const float32x4_t mult = vbslq_f32(vcgtq_f32(num, zero), div, zero);
+                vst1q_f32(re + slot, vaddq_f32(vmulq_f32(real, mult), wr));
+                vst1q_f32(im + slot, vaddq_f32(vmulq_f32(imag, mult), wi));
             }
-            vst1q_f32(re + slot, vaddq_f32(vmulq_f32(real, mult), wr));
-            vst1q_f32(im + slot, vaddq_f32(vmulq_f32(imag, mult), wi));
+        } else if (ft == 0) {
+            for (uint32_t k = 0; k < MCD_DFT_N2; k++) {
+                const size_t      slot = (size_t)k * MCD_NEON_DFT_LANES;
+                const float32x4_t real = vld1q_f32(re + slot);
+                const float32x4_t imag = vld1q_f32(im + slot);
+                const float32x4_t vsig = vdupq_n_f32(ctx->sigma2[k]);
+                const float32x4_t psd  = vaddq_f32(vmulq_f32(real, real), vmulq_f32(imag, imag));
+                const float32x4_t num  = vsubq_f32(psd, vsig);
+                const float32x4_t div  = vdivq_f32(num, vaddq_f32(psd, eps));
+                const float32x4_t mult = vbslq_f32(vcgtq_f32(num, zero), div, zero);
+                vst1q_f32(re + slot, vmulq_f32(real, mult));
+                vst1q_f32(im + slot, vmulq_f32(imag, mult));
+            }
+        } else {
+            for (uint32_t k = 0; k < MCD_DFT_N2; k++) {
+                const size_t      slot = (size_t)k * MCD_NEON_DFT_LANES;
+                const float32x4_t wr   = zm ? vmulq_f32(gf, vdupq_n_f32(ctx->wfre[k])) : zero;
+                const float32x4_t wi   = zm ? vmulq_f32(gf, vdupq_n_f32(ctx->wfim[k])) : zero;
+                const float32x4_t real = vsubq_f32(vld1q_f32(re + slot), wr);
+                const float32x4_t imag = vsubq_f32(vld1q_f32(im + slot), wi);
+                const float32x4_t vsig = vdupq_n_f32(ctx->sigma2[k]);
+                float32x4_t       mult = one;
+
+                if (ft == 2) {
+                    mult = vsig;
+                } else {
+                    const float32x4_t psd = vaddq_f32(vmulq_f32(real, real), vmulq_f32(imag, imag));
+                    if (ft == 1) {
+                        mult = vbslq_f32(vcltq_f32(psd, vsig), zero, one);
+                    } else if (ft == 3) {
+                        const uint32x4_t ge = vcgeq_f32(psd, vpmin);
+                        const uint32x4_t le = vcleq_f32(psd, vpmax);
+                        mult                = vbslq_f32(vandq_u32(ge, le), vsig, vsig2);
+                    } else if (ft == 4) {
+                        const float32x4_t den   = vaddq_f32(vmulq_f32(vaddq_f32(psd, vpmin), vaddq_f32(psd, vpmax)), eps);
+                        const float32x4_t ratio = vmulq_f32(psd, vdivq_f32(vpmax, den));
+                        mult                    = vmulq_f32(vsig, vsqrtq_f32(vmaxnmq_f32(ratio, zero)));
+                    } else if (ft == 6) {
+                        const float32x4_t num = vsubq_f32(psd, vsig);
+                        const float32x4_t div = vdivq_f32(num, vaddq_f32(psd, eps));
+                        mult                  = vbslq_f32(vcgtq_f32(num, zero), vsqrtq_f32(vmaxnmq_f32(div, zero)), zero);
+                    } else if (ft == 5) {
+                        float num_a[4], den_a[4], out_a[4];
+                        vst1q_f32(num_a, vsubq_f32(psd, vsig));
+                        vst1q_f32(den_a, vaddq_f32(psd, eps));
+                        for (int lane = 0; lane < 4; ++lane) {
+                            out_a[lane] = (num_a[lane] > 0.0f) ? powf(num_a[lane] / den_a[lane], ctx->pmin_s) : 0.0f;
+                        }
+                        mult = vld1q_f32(out_a);
+                    }
+                }
+                vst1q_f32(re + slot, vaddq_f32(vmulq_f32(real, mult), wr));
+                vst1q_f32(im + slot, vaddq_f32(vmulq_f32(imag, mult), wi));
+            }
         }
     }
 
     mcd_fft2d_neon(re, im, ctx, 1);
 
-    for (uint32_t b = 0; b < active; b++) {
-        const int32_t obx = bx + st * (int32_t)b;
+    const int32_t ox0 = bx - off_x;
+    if (st == 4 && ox0 >= 0 && ox0 + (int32_t)(4u * (active - 1u) + MCD_DFT_N) <= (int32_t)w) {
         for (uint32_t y = 0; y < MCD_DFT_N; y++) {
             const int32_t oy = by + (int32_t)y - off_y;
             if (oy < (int32_t)y_start || oy >= (int32_t)y_end) {
                 continue;
             }
-            float* ar = acc + (size_t)oy * w;
-            for (uint32_t x = 0; x < MCD_DFT_N; x++) {
-                const int32_t ox = obx + (int32_t)x - off_x;
-                if (ox >= 0 && ox < (int32_t)w) {
-                    const size_t slot = (size_t)(y * MCD_DFT_N + x) * MCD_NEON_DFT_LANES + b;
-                    ar[ox] += re[slot] * ctx->win[y * MCD_DFT_N + x];
+            const float* wrow = ctx->win + y * MCD_DFT_N;
+            const float* rrow = re + (size_t)(y * MCD_DFT_N) * MCD_NEON_DFT_LANES;
+            float*       ar   = acc + (size_t)oy * w;
+            float32x4_t  q0[4], q1[4], q2[4], q3[4];
+
+            mcd_transpose4x4_neon(vmulq_f32(vld1q_f32(rrow + 0u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[0])),
+                                  vmulq_f32(vld1q_f32(rrow + 1u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[1])),
+                                  vmulq_f32(vld1q_f32(rrow + 2u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[2])),
+                                  vmulq_f32(vld1q_f32(rrow + 3u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[3])),
+                                  q0);
+            mcd_transpose4x4_neon(vmulq_f32(vld1q_f32(rrow + 4u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[4])),
+                                  vmulq_f32(vld1q_f32(rrow + 5u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[5])),
+                                  vmulq_f32(vld1q_f32(rrow + 6u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[6])),
+                                  vmulq_f32(vld1q_f32(rrow + 7u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[7])),
+                                  q1);
+            mcd_transpose4x4_neon(vmulq_f32(vld1q_f32(rrow + 8u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[8])),
+                                  vmulq_f32(vld1q_f32(rrow + 9u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[9])),
+                                  vmulq_f32(vld1q_f32(rrow + 10u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[10])),
+                                  vmulq_f32(vld1q_f32(rrow + 11u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[11])),
+                                  q2);
+            mcd_transpose4x4_neon(vmulq_f32(vld1q_f32(rrow + 12u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[12])),
+                                  vmulq_f32(vld1q_f32(rrow + 13u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[13])),
+                                  vmulq_f32(vld1q_f32(rrow + 14u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[14])),
+                                  vmulq_f32(vld1q_f32(rrow + 15u * MCD_NEON_DFT_LANES), vdupq_n_f32(wrow[15])),
+                                  q3);
+
+            for (uint32_t b = 0; b < active; b++) {
+                float* dst = ar + ox0 + 4u * b;
+                vst1q_f32(dst + 0, vaddq_f32(vld1q_f32(dst + 0), q0[b]));
+                vst1q_f32(dst + 4, vaddq_f32(vld1q_f32(dst + 4), q1[b]));
+                vst1q_f32(dst + 8, vaddq_f32(vld1q_f32(dst + 8), q2[b]));
+                vst1q_f32(dst + 12, vaddq_f32(vld1q_f32(dst + 12), q3[b]));
+            }
+        }
+    } else {
+        for (uint32_t b = 0; b < active; b++) {
+            const int32_t obx = bx + st * (int32_t)b;
+            for (uint32_t y = 0; y < MCD_DFT_N; y++) {
+                const int32_t oy = by + (int32_t)y - off_y;
+                if (oy < (int32_t)y_start || oy >= (int32_t)y_end) {
+                    continue;
+                }
+                float* ar = acc + (size_t)oy * w;
+                for (uint32_t x = 0; x < MCD_DFT_N; x++) {
+                    const int32_t ox = obx + (int32_t)x - off_x;
+                    if (ox >= 0 && ox < (int32_t)w) {
+                        const size_t slot = (size_t)(y * MCD_DFT_N + x) * MCD_NEON_DFT_LANES + b;
+                        ar[ox] += re[slot] * ctx->win[y * MCD_DFT_N + x];
+                    }
                 }
             }
         }
@@ -276,18 +420,32 @@ int svt_mcd_simd_dfttest_plane_with_ctx_neon(const struct McdDftCtx* ctx, const 
         ymap[y] = mcd_neon_dft_mirror((int32_t)y - off_y, h);
     }
 
+    const uint32_t ox    = (uint32_t)off_x;
+    const uint32_t x_end = ox + w;
     for (uint32_t y = 0; y < ph; y++) {
         const size_t srow = (size_t)ymap[y] * src->stride;
         float*       prow = pad + (size_t)y * pdw;
         if (src->highbd) {
-            const uint16_t* s = (const uint16_t*)src->data;
-            for (uint32_t x = 0; x < pdw; x++) {
-                prow[x] = (float)s[srow + (uint32_t)xmap[x]] * iscale;
+            const uint16_t* s = (const uint16_t*)src->data + srow;
+            for (uint32_t x = 0; x < ox; x++) {
+                prow[x] = (float)s[(uint32_t)xmap[x]] * iscale;
+            }
+            for (uint32_t x = 0; x < w; x++) {
+                prow[ox + x] = (float)s[x] * iscale;
+            }
+            for (uint32_t x = x_end; x < pdw; x++) {
+                prow[x] = (float)s[(uint32_t)xmap[x]] * iscale;
             }
         } else {
-            const uint8_t* s = (const uint8_t*)src->data;
-            for (uint32_t x = 0; x < pdw; x++) {
-                prow[x] = (float)s[srow + (uint32_t)xmap[x]] * iscale;
+            const uint8_t* s = (const uint8_t*)src->data + srow;
+            for (uint32_t x = 0; x < ox; x++) {
+                prow[x] = (float)s[(uint32_t)xmap[x]] * iscale;
+            }
+            for (uint32_t x = 0; x < w; x++) {
+                prow[ox + x] = (float)s[x] * iscale;
+            }
+            for (uint32_t x = x_end; x < pdw; x++) {
+                prow[x] = (float)s[(uint32_t)xmap[x]] * iscale;
             }
         }
     }
@@ -308,12 +466,23 @@ int svt_mcd_simd_dfttest_plane_with_ctx_neon(const struct McdDftCtx* ctx, const 
         }
     }
 
+    const float32x4_t voscale = vdupq_n_f32(oscale);
+    const float32x4_t vhalf   = vdupq_n_f32(0.5f);
+    const int32x4_t   vzero   = vdupq_n_s32(0);
+    const int32x4_t   vpmax   = vdupq_n_s32((int32_t)pmax);
+
     if (dst->highbd) {
         uint16_t* d = (uint16_t*)dst->data;
         for (uint32_t y = 0; y < h; y++) {
             uint16_t*    dr = d + (size_t)y * dst->stride;
             const float* ar = acc + (size_t)y * w;
-            for (uint32_t x = 0; x < w; x++) {
+            uint32_t     x  = 0;
+            for (; x + 4u <= w; x += 4u) {
+                const float32x4_t f  = vaddq_f32(vmulq_f32(vld1q_f32(ar + x), voscale), vhalf);
+                const int32x4_t   iv = vmaxq_s32(vzero, vminq_s32(vpmax, vcvtq_s32_f32(f)));
+                vst1_u16(dr + x, vmovn_u32(vreinterpretq_u32_s32(iv)));
+            }
+            for (; x < w; x++) {
                 int32_t v = (int32_t)(ar[x] * oscale + 0.5f);
                 if (v < 0) {
                     v = 0;
@@ -328,7 +497,17 @@ int svt_mcd_simd_dfttest_plane_with_ctx_neon(const struct McdDftCtx* ctx, const 
         for (uint32_t y = 0; y < h; y++) {
             uint8_t*     dr = d + (size_t)y * dst->stride;
             const float* ar = acc + (size_t)y * w;
-            for (uint32_t x = 0; x < w; x++) {
+            uint32_t     x  = 0;
+            for (; x + 8u <= w; x += 8u) {
+                const float32x4_t f0  = vaddq_f32(vmulq_f32(vld1q_f32(ar + x), voscale), vhalf);
+                const float32x4_t f1  = vaddq_f32(vmulq_f32(vld1q_f32(ar + x + 4u), voscale), vhalf);
+                const int32x4_t   iv0 = vmaxq_s32(vzero, vminq_s32(vpmax, vcvtq_s32_f32(f0)));
+                const int32x4_t   iv1 = vmaxq_s32(vzero, vminq_s32(vpmax, vcvtq_s32_f32(f1)));
+                const uint16x8_t  p16 = vcombine_u16(vmovn_u32(vreinterpretq_u32_s32(iv0)),
+                                                      vmovn_u32(vreinterpretq_u32_s32(iv1)));
+                vst1_u8(dr + x, vmovn_u16(p16));
+            }
+            for (; x < w; x++) {
                 int32_t v = (int32_t)(ar[x] * oscale + 0.5f);
                 if (v < 0) {
                     v = 0;
