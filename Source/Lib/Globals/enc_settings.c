@@ -1315,7 +1315,7 @@ EbErrorType svt_av1_set_default_params(EbSvtAv1EncConfiguration* config_ptr) {
     config_ptr->max_qp_allowed               = 63;
     config_ptr->min_qp_allowed               = MIN_QP_AUTO;
     config_ptr->aq_mode                      = 2;
-    config_ptr->enc_mode                     = ENC_M4;
+    config_ptr->enc_mode                     = ENC_M1;
     config_ptr->intra_period_length          = -2;
     config_ptr->min_intra_period_length      = -1;
     config_ptr->multiply_keyint              = false;
@@ -1324,8 +1324,8 @@ EbErrorType svt_av1_set_default_params(EbSvtAv1EncConfiguration* config_ptr) {
     config_ptr->hierarchical_levels          = HIERARCHICAL_LEVELS_AUTO;
     config_ptr->pred_structure               = RANDOM_ACCESS;
     config_ptr->enable_dlf_flag              = 1;
-    config_ptr->cdef_level                   = DEFAULT;
-    config_ptr->enable_restoration_filtering = DEFAULT;
+    config_ptr->cdef_level                   = 0;
+    config_ptr->enable_restoration_filtering = 0;
     config_ptr->enable_mfmv                  = DEFAULT;
     config_ptr->enable_dg                    = 1;
     config_ptr->fast_decode                  = 0;
