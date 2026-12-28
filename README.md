@@ -1,18 +1,18 @@
-# SVT-AV1-Tritium
+# SVT-AV1-Skibidi
 
-SVT-AV1-Tritium is a fork of SVT-AV1-HDR created to reunite the fragmented feature sets of the two main SVT-AV1 forks, SVT-AV1-HDR and SVT-AV1-Essential, into one encoder.
+SVT-AV1-Skibidi is a fork of SVT-AV1-Tritium, which was created to reunite the fragmented feature sets of the two main SVT-AV1 forks, SVT-AV1-HDR and SVT-AV1-Essential, into one encoder.
 
-SVT-AV1-Tritium is built on SVT-AV1-HDR, which is the Scalable Video Technology for AV1 (SVT-AV1 Encoder) with perceptual enhancements for psychovisually optimal SDR and HDR AV1 encoding. The goal is to create the best encoding implementation for perceptual quality with AV1, with additional optimizations for HDR content and content with film grain.
+SVT-AV1-Skibidi is built on SVT-AV1-HDR, which is the Scalable Video Technology for AV1 (SVT-AV1 Encoder) with perceptual enhancements for psychovisually optimal SDR and HDR AV1 encoding. The goal is to create the best encoding implementation for perceptual quality with AV1, with additional optimizations for HDR content and content with film grain.
 
 ## Downloads
 
-Currently, there are [HandBrake](https://github.com/Uranite/HandBrake-SVT-AV1-Tritium?tab=readme-ov-file#downloads-and-build-status) and [ffmpeg](https://github.com/Uranite/FFmpeg-Builds-SVT-AV1-Tritium) builds with SVT-AV1-Tritium available.
+Currently, there are [HandBrake](https://github.com/Uranite/HandBrake-SVT-AV1-Skibidi?tab=readme-ov-file#downloads-and-build-status) and [ffmpeg](https://github.com/Uranite/FFmpeg-Builds-SVT-AV1-Skibidi) builds with SVT-AV1-Skibidi available.
 
-Additionally, standalone EncApp builds optimized with LTO + PGO can be found [here](https://github.com/Uranite/svt-av1-tritium/releases), provided by [build-svt-av1](https://github.com/Akatmks/build-svt-av1).
+Additionally, standalone EncApp builds optimized with LTO + PGO can be found [here](https://github.com/Uranite/svt-av1-skibidi/releases), provided by [build-svt-av1](https://github.com/Akatmks/build-svt-av1).
 
 ## Quick Overview
 
-SVT-AV1-Tritium inherits most of SVT-AV1-HDR's defaults, which were chosen to strike a good balance between **detail retention** and **artifact prevention** across a wide variety of content (e.g. live action, animation and screen recordings).
+SVT-AV1-Skibidi inherits most of SVT-AV1-HDR's defaults, which were chosen to strike a good balance between **detail retention** and **artifact prevention** across a wide variety of content (e.g. live action, animation and screen recordings).
 
 For the majority of use cases, only three parameters are required to be adjusted: tuning mode, CRF and preset.
 
@@ -26,7 +26,7 @@ Some popular use case examples:
 
 If desired, additional parameters (described down below) are available for further tweaking and hypertuning of the encoding process.
 
-Note: SVT-AV1-Tritium allocates bits in a very different way than (mainline) SVT-AV1, so adjusting the CRF value is expected to match a certain bitrate or file size target.
+Note: SVT-AV1-Skibidi allocates bits in a very different way than (mainline) SVT-AV1, so adjusting the CRF value is expected to match a certain bitrate or file size target.
 
 ## Information
 
@@ -41,7 +41,7 @@ For additional docs (build instructions, documentation, usage, etc.), see the [S
 
 ## Feature Additions
 
-### SVT-AV1-Tritium
+### SVT-AV1-Skibidi
 
 - `--mc-denoise` *0 and 1*
 
@@ -129,7 +129,7 @@ Outputs the bitstream in a WebM container instead of IVF, including the encoder 
 
 - **Automatic output fallback**
 
-When no output path is given, the encoder derives one from the input file name (`<input>_tritium.ivf`, `.obu`, or `.webm` depending on the selected format).
+When no output path is given, the encoder derives one from the input file name (`<input>_skibidi.ivf`, `.obu`, or `.webm` depending on the selected format).
 
 - `--fgs-seed` *comma-separated seeds, or -1*
 
@@ -272,11 +272,11 @@ A parameter for modifying loopfilter deblock sharpness and rate distortion to im
 
 - `--dolby-vision-rpu` *path to file*
 
-Set the path to a Dolby Vision RPU for encoding Dolby Vision video. SVT-AV1-Tritium needs to be built with the `enable-libdovi` flag enabled in build.sh (see `./Build/linux/build.sh --help` for more info) (Thank you @quietvoid !)
+Set the path to a Dolby Vision RPU for encoding Dolby Vision video. SVT-AV1-Skibidi needs to be built with the `enable-libdovi` flag enabled in build.sh (see `./Build/linux/build.sh --help` for more info) (Thank you @quietvoid !)
 
 - `--hdr10plus-json` *path to file*
 
-Set the path to an HDR10+ JSON file for encoding HDR10+ video. SVT-AV1-Tritium needs to be built with the `enable-hdr10plus` flag enabled in build.sh (see `./Build/linux/build.sh --help` for more info) (Thank you @quietvoid !)
+Set the path to an HDR10+ JSON file for encoding HDR10+ video. SVT-AV1-Skibidi needs to be built with the `enable-hdr10plus` flag enabled in build.sh (see `./Build/linux/build.sh --help` for more info) (Thank you @quietvoid !)
 
 - `Detailed progress` (**[Merged to Mainline](https://gitlab.com/AOMediaCodec/SVT-AV1/-/merge_requests/2511)**)
 
@@ -332,7 +332,7 @@ Controls noise detection which disables CDEF/restoration when noise level is hig
 
 ### Modified Defaults
 
-SVT-AV1-Tritium includes SVT-AV1-HDR's Modified Defaults:
+SVT-AV1-Skibidi includes SVT-AV1-HDR's Modified Defaults:
 
 - Set default encoding preset to 4.
 - Default 10-bit color depth when given a 10-bit input.
@@ -346,7 +346,7 @@ SVT-AV1-Tritium includes SVT-AV1-HDR's Modified Defaults:
 - `--tf-strength 1` by default for much lower alt-ref temporal filtering to decrease blur for cleaner encoding.
 - `--kf-tf-strength 1` controls are available to the user and are set to 1 by default to remove KF artifacts.
 
-SVT-AV1-Tritium Defaults:
+SVT-AV1-Skibidi Defaults:
 
 - `--scd 1` by default.
 - `--auto-tiling 1` by default.
@@ -368,7 +368,7 @@ Alliance for Open Media Patent License 1.0. See [LICENSE](LICENSE-BSD2.md) and
 under the BSD-3-clause clear license and the Alliance for Open Media Patent
 License 1.0. See [LICENSE](LICENSE.md) and [PATENTS](PATENTS.md) for details.
 
-SVT-AV1-Tritium binaries shipped with the motion-compensated denoiser
+SVT-AV1-Skibidi binaries shipped with the motion-compensated denoiser
 (`--mc-denoise`) additionally include GPL-licensed code, so their effective
 license is GPL-3.0-or-later; see [LICENSE-GPLv3.txt](LICENSE-GPLv3.txt) for
 details. Builds with `-DENABLE_GPL_MVUTENSILS=OFF` exclude the denoiser and

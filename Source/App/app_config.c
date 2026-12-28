@@ -2181,9 +2181,9 @@ static EbErrorType set_default_output_path(EbConfig* cfg) {
     // Only strip the extension if the dot is after the last path separator.
     size_t base_len = (last_dot && (!last_slash || last_dot > last_slash)) ? (size_t)(last_dot - input) : strlen(input);
 
-    const char* ext = cfg->output_format == OUTPUT_FORMAT_WEBM ? "_tritium.webm"
-        : cfg->output_format == OUTPUT_FORMAT_OBU              ? "_tritium.obu"
-                                                               : "_tritium.ivf";
+    const char* ext = cfg->output_format == OUTPUT_FORMAT_WEBM ? "_skibidi.webm"
+        : cfg->output_format == OUTPUT_FORMAT_OBU              ? "_skibidi.obu"
+                                                               : "_skibidi.ivf";
 
     size_t total    = base_len + strlen(ext) + 1;
     char*  out_path = (char*)malloc(total);
@@ -2292,21 +2292,21 @@ int get_version(int argc, char* const argv[], bool color) {
     if (find_token(argc, argv, VERSION_TOKEN, NULL)) {
         return 0;
     }
-    printf("SVT-AV1-Tritium %s (" BUILD_TYPE_STRING ")\n", svt_av1_get_version());
+    printf("SVT-AV1-Skibidi %s (" BUILD_TYPE_STRING ")\n", svt_av1_get_version());
 #if defined(_WIN64) || defined(_MSC_VER) || defined(_WIN32)
-    printf("Tritium Release: %s\n", svt_hdr_get_version());
+    printf("Skibidi Release: %s\n", svt_hdr_get_version());
 #else
     if (strcmp(svt_hdr_get_version(), "N/A")) {
         if (color) {
-            printf("Tritium Release: \x1b[32m%s\x1b[0m\n", svt_hdr_get_version());
+            printf("Skibidi Release: \x1b[32m%s\x1b[0m\n", svt_hdr_get_version());
         } else {
-            printf("Tritium Release: %s\n", svt_hdr_get_version());
+            printf("Skibidi Release: %s\n", svt_hdr_get_version());
         }
     } else {
         if (color) {
-            printf("Tritium Release: \x1b[38;5;248m%s\x1b[0m\n", svt_hdr_get_version());
+            printf("Skibidi Release: \x1b[38;5;248m%s\x1b[0m\n", svt_hdr_get_version());
         } else {
-            printf("Tritium Release: %s\n", svt_hdr_get_version());
+            printf("Skibidi Release: %s\n", svt_hdr_get_version());
         }
     }
 #endif
