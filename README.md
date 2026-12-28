@@ -4,11 +4,7 @@ SVT-AV1-Skibidi is a fork of SVT-AV1-Tritium, which was created to reunite the f
 
 SVT-AV1-Skibidi is built on SVT-AV1-HDR, which is the Scalable Video Technology for AV1 (SVT-AV1 Encoder) with perceptual enhancements for psychovisually optimal SDR and HDR AV1 encoding. The goal is to create the best encoding implementation for perceptual quality with AV1, with additional optimizations for HDR content and content with film grain.
 
-## Downloads
-
-Currently, there are [HandBrake](https://github.com/Uranite/HandBrake-SVT-AV1-Skibidi?tab=readme-ov-file#downloads-and-build-status) and [ffmpeg](https://github.com/Uranite/FFmpeg-Builds-SVT-AV1-Skibidi) builds with SVT-AV1-Skibidi available.
-
-Additionally, standalone EncApp builds optimized with LTO + PGO can be found [here](https://github.com/Uranite/svt-av1-skibidi/releases), provided by [build-svt-av1](https://github.com/Akatmks/build-svt-av1).
+SVT-AV1-Skibidi is a personal fork. Builds are not provided, and it is not expected for people to use it.
 
 ## Quick Overview
 
