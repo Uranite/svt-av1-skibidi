@@ -1474,7 +1474,7 @@ EbErrorType svt_av1_set_default_params(EbSvtAv1EncConfiguration* config_ptr) {
     config_ptr->kf_tf_strength           = 1;
     config_ptr->alt_lambda_factors       = 0;
     config_ptr->sharp_tx                 = 1;
-    config_ptr->light_rdoq               = 1;
+    config_ptr->light_rdoq               = 0;
     config_ptr->output_format            = 0; // IVF
     config_ptr->alt_ssim_tuning          = false;
     config_ptr->tx_bias                  = 0;

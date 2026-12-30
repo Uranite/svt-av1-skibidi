@@ -1361,7 +1361,7 @@ ConfigDescription config_entry_psychovisual[] = {
     //Sharp-tx
     {SHARP_TX_TOKEN, "Sharp transform optimization, default is 1 [0-1]"},
     // Light RDOQ
-    {LIGHT_RDOQ_TOKEN, "Light RDOQ for low dc saturation chroma blocks to prevent color blotching, default is 1 [0-1]"},
+    {LIGHT_RDOQ_TOKEN, "Light RDOQ for low dc saturation chroma blocks to prevent color blotching, default is 0 [0-1]"},
     // Alternative SSIM tuning
     {ALT_SSIM_TUNING_TOKEN, "Alternative SSIM tuning methods for tune 2, default is 0 [0-1]"},
     // TX bias
