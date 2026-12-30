@@ -131,7 +131,7 @@ Control flags associated with CDEF are listed in Table 1 below.
 
 | **Flag**                        | **Level**      | **Description**                                                                                                            |
 | ------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| --enable-cdef                   | Configuration  | CDEF filter control (0:OFF, 1: ON (Default))                                                                               |
+| --enable-cdef                   | Configuration  | CDEF filter control (0: OFF (Default), 1: ON)                                                                              |
 | cdef\_level                     | Sequence       | Indicates whether to use CDEF for the whole sequence.                                                                      |
 | cdef\_level                     | Picture        | Indicates the level of complexity of the CDEF strength search as a function of the encoder mode (enc\_mode).               |
 
