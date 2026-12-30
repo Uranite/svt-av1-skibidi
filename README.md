@@ -343,7 +343,7 @@ SVT-AV1-Skibidi includes SVT-AV1-HDR's Modified Defaults:
 
 SVT-AV1-Skibidi Defaults:
 
-- `--preset 1` by default (SVT-AV1-HDR uses 4).
+- `--preset 3` by default (SVT-AV1-HDR uses 4).
 - `--enable-cdef 0` by default.
 - `--enable-restoration 0` by default.
 - `--scd 1` by default.
