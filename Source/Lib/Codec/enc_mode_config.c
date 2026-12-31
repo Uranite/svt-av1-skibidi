@@ -5310,7 +5310,7 @@ void svt_aom_get_intra_mode_levels_default(EncMode enc_mode, bool is_islice, boo
     if (enc_mode <= ENC_MR) {
         intra_level                = is_base ? 1 : 2;
         dist_based_ang_intra_level = 0;
-    } else if (enc_mode <= ENC_M2) {
+    } else if (enc_mode <= ENC_M3) {
         intra_level                = is_base ? 1 : 2;
         dist_based_ang_intra_level = is_base ? 0 : 1;
     } else if (enc_mode <= ENC_M5) {
@@ -9342,10 +9342,8 @@ void svt_aom_sig_deriv_mode_decision_config_default(SequenceControlSet* scs, Pic
 
     if (enc_mode <= ENC_MRP) {
         pcs->txs_level = 1;
-    } else if (enc_mode <= ENC_M1) {
+    } else if (enc_mode <= ENC_M3) {
         pcs->txs_level = 2;
-    } else if (enc_mode <= ENC_M2) {
-        pcs->txs_level = is_not_last_layer ? 2 : 3;
     } else if (enc_mode <= ENC_M8) {
         pcs->txs_level = is_base ? 3 : 0;
     } else if (enc_mode <= ENC_M9) {
@@ -9447,7 +9445,7 @@ void svt_aom_sig_deriv_mode_decision_config_default(SequenceControlSet* scs, Pic
                 pcs->pic_depth_removal_level = is_base ? 5 : 14;
             }
         } else {
-            if (enc_mode <= ENC_M1) {
+            if (enc_mode <= ENC_M3) {
                 pcs->pic_depth_removal_level = 0;
             } else if (enc_mode <= ENC_M5) {
                 if (input_resolution <= INPUT_SIZE_360p_RANGE) {
