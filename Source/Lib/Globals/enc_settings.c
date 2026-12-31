@@ -1190,8 +1190,8 @@ EbErrorType svt_av1_verify_settings(SequenceControlSet* scs) {
             "Using a high QP Scale Compress Strength is only useful under specific situations. Use with caution!\n");
     }
 
-    if (config->max_tx_size != 32 && config->max_tx_size != 64) {
-        SVT_ERROR("Supported Max TX size values are 32 and 64\n");
+    if (config->max_tx_size != 4 && config->max_tx_size != 32 && config->max_tx_size != 64) {
+        SVT_ERROR("Supported Max TX size values are 4, 32 and 64\n");
         return_error = EB_ErrorBadParameter;
     }
 

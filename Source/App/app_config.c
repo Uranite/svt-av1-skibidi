@@ -1346,7 +1346,7 @@ ConfigDescription config_entry_psychovisual[] = {
     // Adaptive film grain
     {ADAPTIVE_FILM_GRAIN_TOKEN, "Adapts manual film grain blocksize based on video resolution, default is 1 [0-1]"},
     // Max TX size
-    {MAX_TX_SIZE_TOKEN, "Limits the allowed transform sizes to the specified, default is 64 [32,64]"},
+    {MAX_TX_SIZE_TOKEN, "Limits the allowed transform sizes to the specified, default is 64 [4,32,64]"},
     //AC-Bias
     {AC_BIAS_TOKEN, "Strength of AC bias in rate distortion, default is 1.0 [0.0-8.0]"},
     //HBD-MDS

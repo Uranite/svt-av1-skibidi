@@ -1129,6 +1129,9 @@ EbErrorType svt_aom_mode_decision_configuration_kernel_iter(void* context) {
             ? 0
             : pcs->pic_bypass_encdec;
     }
+    if (scs->static_config.max_tx_size == 4) {
+        frm_hdr->tx_mode = TX_MODE_SELECT;
+    }
     pcs->use_source_cdef = svt_aom_use_source_cdef(&scs->static_config) && scs->seq_header.cdef_level &&
         !frm_hdr->allow_intrabc && !frm_hdr->coded_lossless && pcs->ppcs->cdef_level && cdef_ctrls->enabled;
     if (pcs->use_source_cdef) {

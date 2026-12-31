@@ -1412,7 +1412,8 @@ static void set_blocks_to_test(PictureControlSet* pcs, ModeDecisionContext* ctx,
     const bool inj_hv_incomp = (!has_cols || !has_rows);
     uint8_t    shapes_idx    = 0;
     const Part max_part      = (!ctx->nsq_geom_ctrls.enabled || (sq_size <= ctx->nsq_geom_ctrls.min_nsq_block_size) ||
-                                sq_size == 4 || (ctx->md_disallow_nsq_search && !inj_hv_incomp))
+                                sq_size == 4 || (ctx->md_disallow_nsq_search && !inj_hv_incomp) ||
+                                (pcs->scs->static_config.max_tx_size == 4 && sq_size == 8 && !inj_hv_incomp))
         ? PART_N
         : (sq_size == 8 || inj_hv_incomp) ? PART_V
                                           : PART_S - 1;
@@ -1504,11 +1505,17 @@ static void set_blocks_to_be_tested(SequenceControlSet* scs, PictureControlSet* 
         min_sq_size = MIN(min_sq_size, max_sq_size);
     } else if (scs->static_config.max_tx_size == 32) {
         max_sq_size = MIN(max_sq_size, 32);
+    } else if (scs->static_config.max_tx_size == 4) {
+        max_sq_size = MIN(max_sq_size, 16);
     } else if (pcs->slice_type == I_SLICE) {
         max_sq_size = MIN(max_sq_size, 64);
     }
     // Safety check: Restrict min sq size so mode decision can always find at least one valid partition scheme
-    min_sq_size = MIN(min_sq_size, scs->static_config.max_tx_size);
+    if (scs->static_config.max_tx_size == 4) {
+        min_sq_size = MIN(min_sq_size, max_sq_size);
+    } else {
+        min_sq_size = MIN(min_sq_size, scs->static_config.max_tx_size);
+    }
     assert(min_sq_size <= max_sq_size);
 
     init_md_scan(pcs,
@@ -1831,6 +1838,8 @@ static void set_start_end_depth(PictureControlSet* pcs, ModeDecisionContext* ctx
     int32_t max_sq_size = ctx->max_block_size;
     if (pcs->scs->static_config.max_tx_size == 32) {
         max_sq_size = MIN(max_sq_size, 32);
+    } else if (pcs->scs->static_config.max_tx_size == 4) {
+        max_sq_size = MIN(max_sq_size, 16);
     }
 
     if (sq_size == max_sq_size) {

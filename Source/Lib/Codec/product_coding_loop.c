@@ -6626,6 +6626,15 @@ static void get_start_end_tx_depth(PictureControlSet* pcs, ModeDecisionContext* 
     if (svt_aom_multi_uv_tx(blk_geom->bsize, ctx->subsampling_x)) {
         *start_tx_depth = *end_tx_depth = 1;
     }
+    if (pcs->scs->static_config.max_tx_size == 4) {
+        const uint8_t max_depth = get_end_tx_depth(blk_geom->bsize);
+        for (uint8_t d = 0; d <= max_depth; d++) {
+            if (tx_depth_to_tx_size[d][blk_geom->bsize] == TX_4X4) {
+                *start_tx_depth = *end_tx_depth = d;
+                break;
+            }
+        }
+    }
 }
 
 // Update the MV-diff signaling fast rate. Intended to be called when a unipred MV is changed after a refinement

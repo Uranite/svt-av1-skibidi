@@ -81,7 +81,7 @@ For more information on valid values for specific keys, refer to the [EbEncSetti
 | **FastDecode**                   | --fast-decode               | [0,3]                          | 0           | Tune settings to output bitstreams that can be decoded faster, [0 = OFF, 1,2 = levels for decode-targeted optimization (2 yields faster decoder speed), 3 = experimental, needs the ENABLE_FAST_DECODE_3 build option: 2 plus, for still images (--avif 1), CDEF and loop restoration off, quantization matrices on (luma 5, chroma 4), key-frame lambda scale 192, filter intra off and decoder-complexity RD terms; options set on the command line or through svt_av1_enc_parse_parameter() win (API callers assigning default values directly mark them in fast_decode_user_opts), other encodes behave as 2]. Defaults to 5 temporal layers structure but may override with --hierarchical-levels|
 | **Tune**                         | --tune                      | [0-6]                          | 1           | Optimize the encoding process for different desired outcomes [0 = VQ (video and still image), 1 = PSNR (video and still image), 2 = SSIM (video and still image), 3 = IQ (still image only), 4 = MS-SSIM (video and still image), 5 = VMAF (video only), 6 = Film Grain]  |
 | **AdaptiveFilmGrain**            | --adaptive-film-grain       | [0,1]                          | 0           | Allows film grain synthesis to be sourced from different block sizes depending on resolution                  |
-| **MaxTxSize**                    | --max-tx-size               | [32,64]                        | 64          | Restricts use of block transform sizes to the specified value                                                 |
+| **MaxTxSize**                    | --max-tx-size               | [4,32,64]                      | 64          | Restricts use of block transform sizes to the specified value                                                 |
 | **NoiseNormStrength**            |  --noise-norm-strength      | [0-4]                          | 1           | Selectively boost AC coefficients to improve fine detail retention in certain circumstances                   |
 | **AltSSIMTuning**                | --alt-ssim-tuning           | [0-1]                          | 0           | Enables the usage of VQ optimizations and an alternative SSIM calculation pathway with fixed-reference (unbounded) per-block lambda scaling (Only operates with tune 2) |
 | **LowMemory**                    | --low-memory                | [0-2]                          | 0           | Specifies whether to use params which reduce RAM consumption with potential efficiency and speed trade-offs   |
@@ -616,8 +616,8 @@ ffmpeg -y -i in.mp4 \
 
 ## Appendix B Psychovisual Parameters
 
-### `--max-tx-size [32,64]`
-`--max-tx-size` allows the encoder to restrict selection of blocks transform sizes up to a maximum size. Valid values are 32 and 64.
+### `--max-tx-size [4,32,64]`
+`--max-tx-size` allows the encoder to restrict selection of blocks transform sizes up to a maximum size. Valid values are 4, 32 and 64. Value 4 forces 4x4 luma transforms and caps luma block sizes at 16x16.
 In the AV1 standard, 64-pt transforms have the last 32 highest-frequency coefficients zeroed out during encoding, which means coded blocks can look visually blurry, especially when encoding fine noise-like textures.
 PSNR and SSIM-based RDO metrics don't seem to detect this blurriness, so this setting combats this issue by not allowing 64-pt transforms to be considered in the first place. The result is an overall increase in output quality consistency, especially for still images in the medium to high quality range.
 

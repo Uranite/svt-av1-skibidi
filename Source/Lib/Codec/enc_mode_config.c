@@ -7246,6 +7246,9 @@ void svt_aom_sig_deriv_enc_dec_common(SequenceControlSet* scs, PictureControlSet
     if (scs->static_config.max_tx_size == 32) {
         // Ensure we allow at least 32x32 transforms
         ctx->depth_removal_ctrls.disallow_below_64x64 = false;
+    } else if (scs->static_config.max_tx_size == 4) {
+        ctx->depth_removal_ctrls.disallow_below_64x64 = false;
+        ctx->depth_removal_ctrls.disallow_below_32x32 = false;
     }
 }
 

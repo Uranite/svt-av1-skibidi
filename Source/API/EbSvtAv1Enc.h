@@ -963,6 +963,7 @@ typedef struct EbSvtAv1EncConfiguration {
     bool adaptive_film_grain;
 
     /* @brief Limit transform sizes to the specified size
+     * 4: force 4x4 luma transforms (caps luma coding blocks at 16x16)
      * 32: use transform sizes up to 32x32 pixels
      * 64: use transform sizes up to 64x64 pixels
      * Default is 64
