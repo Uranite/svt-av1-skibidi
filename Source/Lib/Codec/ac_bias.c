@@ -199,6 +199,9 @@ double get_effective_ac_bias(const double ac_bias, const bool is_islice, const u
 }
 
 double get_effective_ac_bias_mds0(const double ac_bias, const bool is_islice, const uint8_t temporal_layer_index) {
+    if (ac_bias == 0.0) {
+        return 0.0;
+    }
     if (is_islice) {
         return 0.05;
     }
