@@ -1552,12 +1552,10 @@ static uint8_t get_dlf_level_default(PictureControlSet* pcs, EncMode enc_mode, u
     uint8_t modulation_mode = 0; // 0: off, 1: only towards bd-rate, 2: both sides; , 3: only towards speed
 
     if (fast_decode <= 1 || resolution <= INPUT_SIZE_360p_RANGE) { // fast-decode 0 && fast-decode 1
-        if (enc_mode <= ENC_M2) {
+        if (enc_mode <= ENC_M3) {
             dlf_level = 1;
-        } else if (enc_mode <= ENC_M3) {
-            dlf_level = 2;
         } else if (enc_mode <= ENC_M5) {
-            dlf_level = 3;
+            dlf_level = 2;
         } else if (enc_mode <= ENC_M6) {
             dlf_level = is_not_last_layer ? 3 : 6;
         } else if (enc_mode <= ENC_M7) {
