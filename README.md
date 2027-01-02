@@ -6,6 +6,12 @@ SVT-AV1-Skibidi is a personal fork. Builds are not provided, and it is not expec
 
 ## Feature Additions
 
+### SVT-AV1-Skibidi
+
+- `--sub-sb-aq-strength` *0.0 to 0.30*
+
+Intra-SB `min-4x4` `full_lambda_md` modulation (default `0.0` off; recommended: `0.10`). Stacks cleanly with `--enable-daala 2`.
+
 ### SVT-AV1-Tritium
 
 - `--mc-denoise` *0 and 1*
@@ -29,10 +35,6 @@ Enables the Daala perceptual distortion metric, combining spatial low-pass error
 - `--enable-daala-filtering` *0 to 1*
 
 Uses the Daala distortion metric for in-loop filtering decisions: **0** off, **1** loop restoration.
-
-- `--sub-sb-aq-strength` *0.0 to 0.30*
-
-Intra-SB `min-4x4` `full_lambda_md` modulation (default `0.0` off; recommended: `0.10`). Stacks cleanly with `--enable-daala 2`.
 
 ### From [SVT-AV1-Essential](https://github.com/nekotrix/SVT-AV1-Essential)
 
