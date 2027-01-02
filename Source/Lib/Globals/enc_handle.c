@@ -5355,6 +5355,7 @@ static void copy_api_from_app(SequenceControlSet* scs, EbSvtAv1EncConfiguration*
     // Daala
     scs->static_config.enable_daala           = config_struct->enable_daala;
     scs->static_config.enable_daala_filtering = config_struct->enable_daala_filtering;
+    scs->static_config.sub_sb_aq_strength     = config_struct->sub_sb_aq_strength;
 
     // Zones
     EB_FREE_ARRAY(scs->static_config.quality_zones);

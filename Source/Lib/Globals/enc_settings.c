@@ -432,6 +432,11 @@ EbErrorType svt_av1_verify_settings(SequenceControlSet* scs) {
         return_error = EB_ErrorBadParameter;
     }
 
+    if (!(config->sub_sb_aq_strength >= 0.0 && config->sub_sb_aq_strength <= 0.30)) {
+        SVT_ERROR("Invalid sub-sb-aq-strength [0.0-0.30], your input: %.4f\n", config->sub_sb_aq_strength);
+        return_error = EB_ErrorBadParameter;
+    }
+
     if (config->rate_control_mode > SVT_AV1_RC_MODE_CBR &&
         (config->pass == ENC_FIRST_PASS || config->rc_stats_buffer.buf)) {
         SVT_ERROR("Only rate control mode 0~2 are supported for 2-pass \n");
@@ -1485,6 +1490,7 @@ EbErrorType svt_av1_set_default_params(EbSvtAv1EncConfiguration* config_ptr) {
     config_ptr->alt_dlf                  = 0;
     config_ptr->enable_daala             = 0;
     config_ptr->enable_daala_filtering   = 0;
+    config_ptr->sub_sb_aq_strength       = 0.0;
     config_ptr->low_memory               = 0;
     config_ptr->hide_banner              = false;
     return return_error;
@@ -1870,6 +1876,10 @@ void svt_av1_print_lib_params(SequenceControlSet* scs) {
 
         if (config->enable_daala_filtering) {
             SVT_INFO("SVT [config]: Daala Filtering Level \t\t\t\t\t: %d\n", config->enable_daala_filtering);
+        }
+
+        if (config->sub_sb_aq_strength > 0.0) {
+            SVT_INFO("SVT [config]: Sub-SB AQ Strength \t\t\t\t\t\t: %.3f\n", config->sub_sb_aq_strength);
         }
     }
 #if DEBUG_BUFFERS
@@ -3220,6 +3230,7 @@ EB_API EbErrorType svt_av1_enc_parse_parameter(EbSvtAv1EncConfiguration* config_
     } double_opts[] = {
         {"qp-scale-compress-strength", &config_struct->qp_scale_compress_strength},
         {"ac-bias", &config_struct->ac_bias},
+        {"sub-sb-aq-strength", &config_struct->sub_sb_aq_strength},
     };
 
     const size_t double_opts_size = sizeof(double_opts) / sizeof(double_opts[0]);

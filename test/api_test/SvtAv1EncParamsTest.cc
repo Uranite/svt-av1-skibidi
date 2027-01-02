@@ -19,6 +19,7 @@
  *
  ******************************************************************************/
 
+#include <limits>
 #include "EbSvtAv1Enc.h"
 #include "gtest/gtest.h"
 #include "params.h"
@@ -340,5 +341,40 @@ PARAM_TEST(EncParamTransferCharacteristicsTest);
 /** Test case for matrix_coefficients*/
 DEFINE_PARAM_TEST_CLASS(EncParamMatrixCoefficientsTest, matrix_coefficients);
 PARAM_TEST(EncParamMatrixCoefficientsTest);
+
+TEST(EncParamSubSbAqStrengthTest, DefaultValidAndRangeValidation) {
+    auto check_value = [](double val, EbErrorType expected) {
+        EbComponentType *enc = nullptr;
+        EbSvtAv1EncConfiguration cfg{};
+        ASSERT_EQ(EB_ErrorNone, svt_av1_enc_init_handle(&enc, &cfg));
+        cfg.source_width = 1280;
+        cfg.source_height = 720;
+        cfg.sub_sb_aq_strength = val;
+        EXPECT_EQ(expected, svt_av1_enc_set_parameter(enc, &cfg))
+            << "val=" << val;
+        ASSERT_EQ(EB_ErrorNone, svt_av1_enc_deinit(enc));
+        ASSERT_EQ(EB_ErrorNone, svt_av1_enc_deinit_handle(enc));
+    };
+
+    {
+        EbComponentType *enc = nullptr;
+        EbSvtAv1EncConfiguration cfg{};
+        ASSERT_EQ(EB_ErrorNone, svt_av1_enc_init_handle(&enc, &cfg));
+        EXPECT_DOUBLE_EQ(0.0, cfg.sub_sb_aq_strength);
+        EXPECT_EQ(EB_ErrorNone,
+                  svt_av1_enc_parse_parameter(&cfg, "sub-sb-aq-strength",
+                                              "0.10"));
+        EXPECT_DOUBLE_EQ(0.10, cfg.sub_sb_aq_strength);
+        ASSERT_EQ(EB_ErrorNone, svt_av1_enc_deinit(enc));
+        ASSERT_EQ(EB_ErrorNone, svt_av1_enc_deinit_handle(enc));
+    }
+
+    check_value(0.0, EB_ErrorNone);
+    check_value(0.10, EB_ErrorNone);
+    check_value(0.30, EB_ErrorNone);
+    check_value(-0.01, EB_ErrorBadParameter);
+    check_value(0.31, EB_ErrorBadParameter);
+    check_value(std::numeric_limits<double>::quiet_NaN(), EB_ErrorBadParameter);
+}
 
 }  // namespace

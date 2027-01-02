@@ -12,6 +12,7 @@
 
 #include <stdlib.h>
 #include <stdbool.h>
+#include <math.h>
 
 #include "definitions.h"
 #include "me_sb_results.h"
@@ -8877,7 +8878,11 @@ static void md_encode_block_light_pd1(PictureControlSet* pcs, ModeDecisionContex
         int mi_row = ctx->blk_org_y / 4;
         int mi_col = ctx->blk_org_x / 4;
         aom_av1_set_ssim_rdmult(ctx, pcs, mi_row, mi_col);
+    } else if (ctx->sub_sb_aq_strength > 0.0f) {
+        ctx->full_lambda_md[EB_8_BIT_MD]  = ctx->full_sb_lambda_md[EB_8_BIT_MD];
+        ctx->full_lambda_md[EB_10_BIT_MD] = ctx->full_sb_lambda_md[EB_10_BIT_MD];
     }
+    svt_aom_apply_sub_sb_aq_lambda(ctx);
 
     // need to init xd before product_coding_loop_init_fast_loop()
     svt_aom_init_xd(pcs, ctx);
@@ -9235,7 +9240,11 @@ static void md_encode_block_internal(PictureControlSet* pcs, ModeDecisionContext
         int mi_row = ctx->blk_org_y / 4;
         int mi_col = ctx->blk_org_x / 4;
         aom_av1_set_ssim_rdmult(ctx, pcs, mi_row, mi_col);
+    } else if (ctx->sub_sb_aq_strength > 0.0f) {
+        ctx->full_lambda_md[EB_8_BIT_MD]  = ctx->full_sb_lambda_md[EB_8_BIT_MD];
+        ctx->full_lambda_md[EB_10_BIT_MD] = ctx->full_sb_lambda_md[EB_10_BIT_MD];
     }
+    svt_aom_apply_sub_sb_aq_lambda(ctx);
     ctx->tot_ref_frame_types = pcs->ppcs->tot_ref_frame_types;
     memcpy(ctx->ref_frame_type_arr, pcs->ppcs->ref_frame_type_arr, sizeof(MvReferenceFrame) * MODE_CTX_REF_FRAMES);
 
@@ -10691,6 +10700,118 @@ static void update_part_neighs(ModeDecisionContext* ctx, PC_TREE* pc_tree, const
     pc_tree->left_part_ctx = (left_byte == INVALID_NEIGHBOR_DATA) ? 0 : (PartitionContextType)left_byte;
 }
 
+static void init_sub_sb_activity_grid(SequenceControlSet* scs, PictureControlSet* pcs, ModeDecisionContext* ctx) {
+    struct SubSbActivityGrid* g = &ctx->sub_sb_grid;
+    g->active                   = 0;
+    if (ctx->sub_sb_aq_strength <= 0.0f || ctx->pd_pass == PD_PASS_0) {
+        return;
+    }
+
+    const uint32_t sb_size  = scs->sb_size;
+    const uint32_t sb_cells = sb_size >> 3;
+    if (sb_cells == 0 || sb_cells > 16) {
+        return;
+    }
+    const uint32_t frame_w = MIN(pcs->ppcs->av1_cm->frm_size.frame_width, pcs->ppcs->aligned_width);
+    const uint32_t frame_h = MIN(pcs->ppcs->av1_cm->frm_size.frame_height, pcs->ppcs->aligned_height);
+
+    const bool use_hbd = SVT_EFFECTIVE_BIT_DEPTH(ctx->encoder_bit_depth) > EB_EIGHT_BIT &&
+        pcs->input_frame16bit != NULL && ctx->hbd_pack_done;
+    DECLARE_ALIGNED(16, static const uint8_t, k_zero_row8[16])   = {0};
+    DECLARE_ALIGNED(16, static const uint16_t, k_zero_row16[16]) = {0};
+
+    float    l_grid[16][16];
+    uint8_t  in_frame[16][16];
+    uint32_t active_count = 0;
+    float    sum_l        = 0.0f;
+    float    min_l        = 1e30f;
+    float    max_l        = -1e30f;
+
+    for (uint32_t cy = 0; cy < sb_cells; cy++) {
+        const uint32_t y_abs = ctx->sb_origin_y + (cy << 3);
+        for (uint32_t cx = 0; cx < sb_cells; cx++) {
+            const uint32_t x_abs = ctx->sb_origin_x + (cx << 3);
+            if (x_abs >= frame_w || y_abs >= frame_h) {
+                in_frame[cy][cx] = 0;
+                l_grid[cy][cx]   = 0.0f;
+                continue;
+            }
+            uint32_t v0, v1, v2, v3, sse;
+            if (use_hbd) {
+                const EbPictureBufferDesc* pic = pcs->input_frame16bit;
+                const uint32_t             s   = pic->y_stride;
+                const uint16_t*            p   = (const uint16_t*)pic->y_buffer + y_abs * s + x_abs;
+                v0 = svt_aom_highbd_10_variance4x4(
+                         CONVERT_TO_BYTEPTR(p), (int)s, CONVERT_TO_BYTEPTR(k_zero_row16), 0, &sse) >>
+                    4;
+                v1 = svt_aom_highbd_10_variance4x4(
+                         CONVERT_TO_BYTEPTR(p + 4), (int)s, CONVERT_TO_BYTEPTR(k_zero_row16), 0, &sse) >>
+                    4;
+                v2 = svt_aom_highbd_10_variance4x4(
+                         CONVERT_TO_BYTEPTR(p + 4 * s), (int)s, CONVERT_TO_BYTEPTR(k_zero_row16), 0, &sse) >>
+                    4;
+                v3 = svt_aom_highbd_10_variance4x4(
+                         CONVERT_TO_BYTEPTR(p + 4 * s + 4), (int)s, CONVERT_TO_BYTEPTR(k_zero_row16), 0, &sse) >>
+                    4;
+            } else {
+                const EbPictureBufferDesc* pic = pcs->ppcs->enhanced_pic;
+                const uint32_t             s   = pic->y_stride;
+                const uint8_t*             p   = pic->y_buffer + y_abs * s + x_abs;
+                v0 = svt_aom_variance4x4(p, (int)s, k_zero_row8, 0, &sse) >> 4;
+                v1 = svt_aom_variance4x4(p + 4, (int)s, k_zero_row8, 0, &sse) >> 4;
+                v2 = svt_aom_variance4x4(p + 4 * s, (int)s, k_zero_row8, 0, &sse) >> 4;
+                v3 = svt_aom_variance4x4(p + 4 * s + 4, (int)s, k_zero_row8, 0, &sse) >> 4;
+            }
+            const uint32_t vmin = MIN(MIN(v0, v1), MIN(v2, v3));
+            const float    li   = logf((float)vmin + 8.0f);
+            in_frame[cy][cx]    = 1;
+            l_grid[cy][cx]      = li;
+            sum_l += li;
+            if (li < min_l)
+                min_l = li;
+            if (li > max_l)
+                max_l = li;
+            active_count++;
+        }
+    }
+
+    if (active_count < 2 || (max_l - min_l) < 0.35f) {
+        return;
+    }
+
+    const float mean_l      = sum_l / (float)active_count;
+    const float beta        = ctx->sub_sb_aq_strength;
+    const float k_log_w_min = logf(0.70f);
+    const float k_log_w_max = logf(1.43f);
+    g->sb_cells             = (uint8_t)sb_cells;
+    for (uint32_t i = 0; i <= sb_cells; i++) {
+        g->log_w_prefix[0][i] = 0.0f;
+        g->log_w_prefix[i][0] = 0.0f;
+    }
+    for (uint32_t cy = 0; cy < sb_cells; cy++) {
+        for (uint32_t cx = 0; cx < sb_cells; cx++) {
+            float lw = 0.0f;
+            if (in_frame[cy][cx]) {
+                lw = beta * (l_grid[cy][cx] - mean_l);
+                if (lw < k_log_w_min)
+                    lw = k_log_w_min;
+                if (lw > k_log_w_max)
+                    lw = k_log_w_max;
+            }
+            const float w  = in_frame[cy][cx] ? expf(lw) : 1.0f;
+            int32_t     q8 = (int32_t)lrintf(w * 256.0f);
+            if (q8 < 179)
+                q8 = 179;
+            if (q8 > 366)
+                q8 = 366;
+            g->w_cell_q8[cy][cx]            = (uint16_t)q8;
+            g->log_w_prefix[cy + 1][cx + 1] = lw + g->log_w_prefix[cy][cx + 1] + g->log_w_prefix[cy + 1][cx] -
+                g->log_w_prefix[cy][cx];
+        }
+    }
+    g->active = 1;
+}
+
 void svt_aom_init_sb_data(SequenceControlSet* scs, PictureControlSet* pcs, ModeDecisionContext* ctx) {
     // Update neighbour arrays for the SB
     if (ctx->pd_pass == PD_PASS_0) {
@@ -10708,6 +10829,7 @@ void svt_aom_init_sb_data(SequenceControlSet* scs, PictureControlSet* pcs, ModeD
          ctx->pd_pass == PD_PASS_1)) {
         pad_hbd_pictures(scs, pcs, ctx, pcs->ppcs->enhanced_pic);
     }
+    init_sub_sb_activity_grid(scs, pcs, ctx);
 
     ctx->coded_area_sb       = 0;
     ctx->coded_area_sb_uv    = 0;

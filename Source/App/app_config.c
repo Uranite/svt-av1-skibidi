@@ -277,6 +277,7 @@
 #define ALT_DLF_TOKEN "--enable-alt-dlf"
 #define ENABLE_DAALA_TOKEN "--enable-daala"
 #define ENABLE_DAALA_FILTERING_TOKEN "--enable-daala-filtering"
+#define SUB_SB_AQ_STRENGTH_TOKEN "--sub-sb-aq-strength"
 #define HIDE_BANNER_TOKEN "--hide-banner"
 
 static EbErrorType validate_error(EbErrorType err, const char* token, const char* value) {
@@ -1389,6 +1390,7 @@ ConfigDescription config_entry_psychovisual[] = {
      "Default is 0 [0-3]."},
     {ENABLE_DAALA_TOKEN, "Enable Daala distortion metric, default is 0 [0-2]"},
     {ENABLE_DAALA_FILTERING_TOKEN, "Enable Daala distortion in filtering decisions, default is 0 [0-1]"},
+    {SUB_SB_AQ_STRENGTH_TOKEN, "Intra-SB min-4x4 lambda modulation strength, default is 0.0 [0.0-0.30] (recommended: 0.10)"},
     // Termination
     {NULL, NULL}};
 
@@ -1690,6 +1692,7 @@ ConfigEntry config_entry[] = {
     // Daala
     {ENABLE_DAALA_TOKEN, "EnableDaala", set_cfg_generic_token},
     {ENABLE_DAALA_FILTERING_TOKEN, "EnableDaalaFiltering", set_cfg_generic_token},
+    {SUB_SB_AQ_STRENGTH_TOKEN, "SubSbAqStrength", set_cfg_generic_token},
 
     // Termination
     {NULL, NULL, NULL}};

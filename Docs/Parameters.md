@@ -334,6 +334,7 @@ both 6 and 7 map to 6. Maps with at most eight distinct offsets keep their exact
 | **CDEFScaling**                  | --cdef-scaling         | [1-30]         | 15          | Controls scaling of the CDEF strength computation                                                                                                                     |
 | **EnableDaala**                  | --enable-daala             | [0-2]          | 0           | Enables the Daala perceptual distortion metric [0: OFF, 1: CDEF, 2: 1 + TX/full-loop MD replacement (TX search, MDS3, DCT TX)]                                      |
 | **EnableDaalaFiltering**         | --enable-daala-filtering   | [0-1]          | 0           | Enable Daala distortion in in-loop filtering decisions [0: off, 1: loop restoration]                                                                                |
+| **SubSbAqStrength**              | --sub-sb-aq-strength       | [0.0-0.30]     | 0.0         | Intra-SB `min-4x4` `full_lambda_md` modulation strength (0.0: off; recommended: 0.10)                                                                               |
 | **EnableRestoration**            | --enable-restoration       | [0-1]          | 1           | Enable loop restoration filter                                                                                                                                        |
 | **Mfmv**                         | --enable-mfmv              | [-1-1]         | -1          | Motion Field Motion Vector control [-1: auto]                                                                                                                         |
 | **EnableTf**                     | --enable-tf                | [0-3]          | 1           | Temporal filtering mode [0: off, 1: manual, 2: adaptive, 3: manual on all temporal layers in random access]                                                           |
@@ -687,6 +688,9 @@ decisions on the luma plane.
 
 - **0** disables the feature, the default value.
 - **1** enables Daala for loop restoration decisions.
+
+### `--sub-sb-aq-strength [0.0-0.30]`
+Controls intra-superblock `min-4x4` variance-normalized `full_lambda_md` modulation on coding blocks (clamped to `[0.70, 1.43]`). Default is `0.0` (off); `0.10` is recommended and stacks cleanly with `--enable-daala 2`.
 
 ### `--luminance-qp-bias [0-100]`
 When enabled, the `--luminance-qp-bias` parameter enables frame-level luma bias to improve quality in dark scenes by adjusting frame-level QP based on average luminance across each frame.

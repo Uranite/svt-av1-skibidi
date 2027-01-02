@@ -1327,6 +1327,13 @@ typedef struct ModeDecisionContext {
     // SSIM_LVL_3: use ssim cost for both decisions
     SsimLevel tune_ssim_level;
     uint8_t   tune_daala_level;
+    float     sub_sb_aq_strength;
+    struct SubSbActivityGrid {
+        float    log_w_prefix[17][17];
+        uint16_t w_cell_q8[16][16];
+        uint8_t  sb_cells;
+        uint8_t  active;
+    } sub_sb_grid;
     // OBMC control signals (flags related to OBMC prediction readiness and bit depth)
     bool obmc_weighted_pred_ready; // Flag indicating if weighted prediction is prepared
     bool obmc_neighbor_luma_pred_ready; // Flag indicating if luma neighbor prediction is prepared

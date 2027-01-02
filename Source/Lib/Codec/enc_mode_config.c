@@ -7132,6 +7132,7 @@ void svt_aom_sig_deriv_enc_dec_common(SequenceControlSet* scs, PictureControlSet
     const bool is_not_last_layer = !frame_is_leaf(pcs->ppcs);
     const bool is_base           = frame_is_boosted(pcs->ppcs);
     ctx->tune_daala_level        = scs->static_config.enable_daala;
+    ctx->sub_sb_aq_strength      = (float)scs->static_config.sub_sb_aq_strength;
     set_block_based_depth_refinement_controls(ctx, pcs->pic_block_based_depth_refinement_level);
     if (allintra && enc_mode == ENC_M6 && ctx->depth_refinement_ctrls.mode == PD0_DEPTH_ADAPTIVE) {
         ctx->depth_refinement_ctrls.refine_min_size     = 32;

@@ -373,6 +373,11 @@ static void av1_encode_loop(PictureControlSet* pcs, EncDecContext* ed_ctx, uint3
             ROUND_UV_TO(tx_org_y, chroma_ss) / (1 << chroma_ss) * residual16bit->v_stride;
     }
 
+    if (md_ctx->sub_sb_aq_strength > 0.0f) {
+        md_ctx->blk_geom  = ed_ctx->blk_geom;
+        md_ctx->blk_org_x = ed_ctx->blk_org_x;
+        md_ctx->blk_org_y = ed_ctx->blk_org_y;
+    }
     if (pcs->ppcs->blk_lambda_tuning) {
         md_ctx->blk_geom  = ed_ctx->blk_geom;
         md_ctx->blk_org_x = ed_ctx->blk_org_x;
@@ -387,7 +392,11 @@ static void av1_encode_loop(PictureControlSet* pcs, EncDecContext* ed_ctx, uint3
         int mi_row        = ed_ctx->blk_org_y / 4;
         int mi_col        = ed_ctx->blk_org_x / 4;
         aom_av1_set_ssim_rdmult(md_ctx, pcs, mi_row, mi_col);
+    } else if (md_ctx->sub_sb_aq_strength > 0.0f) {
+        md_ctx->full_lambda_md[EB_8_BIT_MD]  = md_ctx->full_sb_lambda_md[EB_8_BIT_MD];
+        md_ctx->full_lambda_md[EB_10_BIT_MD] = md_ctx->full_sb_lambda_md[EB_10_BIT_MD];
     }
+    svt_aom_apply_sub_sb_aq_lambda(md_ctx);
 
     //**********************************
     // Luma

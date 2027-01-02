@@ -1309,6 +1309,8 @@ typedef struct EbSvtAv1EncConfiguration {
      */
     uint8_t enable_daala_filtering;
 
+    double sub_sb_aq_strength;
+
     /* @brief use settings which reduce memory usage
      *
      * Default is 0.

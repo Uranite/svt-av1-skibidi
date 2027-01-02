@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <limits.h>
+#include <math.h>
 
 #include "common_utils.h"
 #include "enc_dec_process.h"
@@ -3869,6 +3870,55 @@ void svt_aom_set_tuned_blk_lambda(ModeDecisionContext* ctx, PictureControlSet* p
         ppcs->scs->static_config.tune == TUNE_MS_SSIM) {
         aom_av1_set_ssim_rdmult(ctx, pcs, mi_row, mi_col);
     }
+}
+
+static INLINE uint16_t svt_get_sub_sb_w_q8(const struct SubSbActivityGrid* g, uint32_t rel_x, uint32_t rel_y,
+                                           uint32_t bw, uint32_t bh) {
+    if (!g->active) {
+        return 256;
+    }
+    const uint32_t sb_cells = g->sb_cells;
+    const uint32_t x0       = (rel_x >> 3) < sb_cells ? (rel_x >> 3) : (sb_cells - 1);
+    const uint32_t y0       = (rel_y >> 3) < sb_cells ? (rel_y >> 3) : (sb_cells - 1);
+    if (bw <= 8 && bh <= 8) {
+        return g->w_cell_q8[y0][x0];
+    }
+    uint32_t x1 = (rel_x + bw + 7) >> 3;
+    uint32_t y1 = (rel_y + bh + 7) >> 3;
+    if (x1 > sb_cells)
+        x1 = sb_cells;
+    if (y1 > sb_cells)
+        y1 = sb_cells;
+    if (x1 <= x0)
+        x1 = x0 + 1;
+    if (y1 <= y0)
+        y1 = y0 + 1;
+    const uint32_t count = (x1 - x0) * (y1 - y0);
+    const float    sum   = g->log_w_prefix[y1][x1] - g->log_w_prefix[y0][x1] - g->log_w_prefix[y1][x0] +
+        g->log_w_prefix[y0][x0];
+    int32_t q = (int32_t)lrintf(expf(sum / (float)count) * 256.0f);
+    if (q < 179)
+        q = 179;
+    if (q > 366)
+        q = 366;
+    return (uint16_t)q;
+}
+
+void svt_aom_apply_sub_sb_aq_lambda(ModeDecisionContext* ctx) {
+    if (ctx->sub_sb_aq_strength <= 0.0f || !ctx->sub_sb_grid.active) {
+        return;
+    }
+    if (ctx->full_lambda_md[EB_8_BIT_MD] == SUPERRES_INVALID_STATE) {
+        return;
+    }
+    const uint32_t rel_x = ctx->blk_org_x - ctx->sb_origin_x;
+    const uint32_t rel_y = ctx->blk_org_y - ctx->sb_origin_y;
+    const uint16_t w_q8  = svt_get_sub_sb_w_q8(
+        &ctx->sub_sb_grid, rel_x, rel_y, ctx->blk_geom->bwidth, ctx->blk_geom->bheight);
+    ctx->full_lambda_md[EB_8_BIT_MD] = (uint32_t)MAX(
+        1ULL, ((uint64_t)ctx->full_lambda_md[EB_8_BIT_MD] * (uint64_t)w_q8 + 128ULL) >> 8);
+    ctx->full_lambda_md[EB_10_BIT_MD] = (uint32_t)MAX(
+        1ULL, ((uint64_t)ctx->full_lambda_md[EB_10_BIT_MD] * (uint64_t)w_q8 + 128ULL) >> 8);
 }
 
 double svt_ssim_4x4_c(const uint8_t* s, uint32_t sp, const uint8_t* r, uint32_t rp) {

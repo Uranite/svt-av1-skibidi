@@ -178,6 +178,7 @@ MotionMode svt_aom_obmc_motion_mode_allowed(const PictureControlSet* pcs, struct
 This function will return the intra chroma TX type to be used, which is based on TX size and chroma mode. */
 TxType svt_aom_get_intra_uv_tx_type(UvPredictionMode pred_mode_uv, TxSize tx_size, int32_t reduced_tx_set);
 void   svt_aom_set_tuned_blk_lambda(struct ModeDecisionContext* ctx, PictureControlSet* pcs);
+void   svt_aom_apply_sub_sb_aq_lambda(struct ModeDecisionContext* ctx);
 
 typedef EbErrorType (*EB_INTRA_4x4_FAST_LUMA_COST_FUNC)(struct ModeDecisionContext* ctx, uint32_t pu_index,
                                                         ModeDecisionCandidateBuffer* cand_bf, uint64_t luma_distortion,
