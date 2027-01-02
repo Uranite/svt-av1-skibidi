@@ -1357,14 +1357,6 @@ typedef struct EbSvtAv1EncConfiguration {
     uint8_t enable_photon_noise_chroma;
 
     /**
-     * @brief Prevent macroblocks from being boosted to very low q.
-     * 0: disabled
-     * 1: enabled
-     * Default is 0
-     */
-    bool low_q_taper;
-
-    /**
      * @brief Container format of the output bitstream, as selected by the
      * application.
      * 0: IVF

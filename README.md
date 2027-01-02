@@ -330,12 +330,6 @@ A smarter content detection algorithm to optimize the encoder for either screen 
 
 Controls noise detection which disables CDEF/restoration when noise level is high enough. [0: off, 1: both CDEF and restoration noise-adaptive filtering are on, 2: default tune behavior, 3: noise-adaptive CDEF only, 4: noise-adaptive restoration only] The default is 2.
 
-### From [SVT-AV1-PSYEX](https://github.com/BlueSwordM/svt-av1-psyex)
-
-- `--low-q-taper` *0 and 1*
-
-Prevents the encoder from choosing extremely low quantizers for blocks/keyframes, tapering off the quantizers chosen below q11; this can greatly increase efficiency at very low CRF. The default is 0 (off).
-
 ### Modified Defaults
 
 SVT-AV1-Tritium includes SVT-AV1-HDR's Modified Defaults:
